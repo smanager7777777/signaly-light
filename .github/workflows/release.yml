@@ -9,26 +9,34 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env: { LANG: C.UTF-8, LC_ALL: C.UTF-8 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Синтаксис
+        run: node tools/check.mjs
+      - name: Модули на заглушке
         run: |
-          node --check wled.js && node --check wled-mock.js
-          python3 -c "import re;s=open('light.htm',encoding='utf-8').read();open('/tmp/inline.js','w').write(re.findall(r'<script>(.*?)</script>',s,re.S)[0])"
-          node --check /tmp/inline.js
-      - name: Модуль на заглушке
-        run: node tests/unit.js
-      - name: Страница в Chrome на заглушке
+          node tests/unit.js
+          node tests/core.js
+      - name: Сборка в один файл
+        run: |
+          TAG="v0.3.${{ github.run_number }}"  # v0.<этап>.<номер сборки>
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then TAG="$TAG-проверка"; fi
+          node tools/build.mjs "$TAG"
+          node tools/check.mjs
+      - name: Собранные страницы в Chrome на заглушке
         run: |
           npm i --no-save playwright@1
-          node tests/ui-smoke.mjs "$(which google-chrome)"
+          node tests/ui-smoke.mjs "$(which google-chrome)" dist
+          node tests/pult-smoke.mjs "$(which google-chrome)" dist
+          node tests/editor-smoke.mjs "$(which google-chrome)" dist
       - name: Релиз
         if: github.ref == 'refs/heads/main'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          TAG="v0.2.${{ github.run_number }}"  # v0.<этап>.<номер сборки>
-          zip -q signaly-light-$TAG.zip light.htm wled.js
-          gh release create "$TAG" light.htm wled.js signaly-light-$TAG.zip --target "$GITHUB_SHA" \
-            --title "Свет $TAG" --notes "Загрузите light.htm и wled.js на контроллер через http://<IP>/edit и откройте http://<IP>/light.htm (подробно — README). Коммит: $GITHUB_SHA"
+          TAG="v0.3.${{ github.run_number }}"
+          cd dist && zip -q ../signaly-light-$TAG.zip light.htm editor.htm && cd ..
+          gh release create "$TAG" dist/light.htm dist/editor.htm signaly-light-$TAG.zip --target "$GITHUB_SHA" \
+            --title "Свет $TAG" --notes "Загрузите light.htm и editor.htm на контроллер через http://<IP>/edit и откройте http://<IP>/light.htm (пульт) или http://<IP>/editor.htm (редактор, на ПК). Каждый файл — самодостаточный (все модули внутри). Подробно — README. Коммит: $GITHUB_SHA"

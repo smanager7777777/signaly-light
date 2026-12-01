@@ -1,10 +1,10 @@
-// Страница в Chrome без железа (light.htm?mock): node tests/ui-smoke.mjs [путь к Chrome]
+// Страница в Chrome без железа (light.htm?mock): node tests/ui-smoke.mjs [путь к Chrome] [папка со страницами]
 import { createRequire } from 'module';
 import path from 'path';
 import { fileURLToPath } from 'url';
 const require = createRequire(import.meta.url);
 let pw; try { pw = require('playwright'); } catch { pw = require('/opt/npm-tools/node_modules/playwright'); }
-const dir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const dir = process.argv[3] ? path.resolve(process.argv[3]) : path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const exe = process.argv[2] || '/usr/bin/google-chrome';
 const browser = await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 400, height: 900 } });
