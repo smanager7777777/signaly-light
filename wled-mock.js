@@ -6,6 +6,8 @@
  * Ведёт себя как WLED в главном: сегменты по id (новый — в конец, stop 0 — удалить, номера
  * сдвигаются), "i" замораживает сегмент и заливает его чёрным, frz: false — размораживает.
  * mockFetch.view(ip) — что горит на ленте: hex или 'fx<номер>' (эффект) по каждому светодиоду.
+ * Файлы: POST /upload (FormData) и GET /<имя>; /json/si; mockFetch.setDown(ip, true) — «нет связи»,
+ * mockFetch.reboot(ip) — перезагрузка (участки сбрасываются, uptime с нуля).
  */
 (function (root) {
   'use strict';
@@ -30,8 +32,9 @@
         info: {
           ver: '0.15.0', vid: 2410270, name: n ? 'WLED-' + (n + 1) : 'WLED-заглушка',
           leds: { count, rgbw: false, cct: false, maxpwr: 850, pwr: 300, maxseg: o.maxseg || 32 },
-          wifi: { signal: 76 }, arch: 'esp32', mac: '00000000000' + n, ip,
+          wifi: { signal: 76 }, arch: 'esp32', mac: '00000000000' + n, ip, uptime: 100,
         },
+        files: {}, boot: Date.now(), upBase: 100,
         state: { on: true, bri: 128, transition: 7, ps: -1, pl: -1, seg: [newSeg(0, 0, count)] },
         pixels: new Array(count).fill('000000'),
         nodes: o.nodes ? (o.nodes[ip] || []) : hosts.filter((h) => h !== ip),
@@ -109,17 +112,34 @@
       init = init || {};
       const m = String(url).match(/^http:\/\/([^/]+)(\/.*)$/);
       const host = m && m[1], path = m && m[2];
-      log.push({ url: String(url), host, path, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : undefined });
+      let body;
+      try { body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body ? { form: true } : undefined; } catch (e) { body = { bad: true }; }
+      log.push({ url: String(url), host, path, method: init.method || 'GET', body, at: Date.now() });
       if (!m || !devices[host] || devices[host].down) {
         // «нет устройства»: висим до таймаута, как настоящая сеть
         await new Promise((res, rej) => {
-          if (init.signal) init.signal.addEventListener('abort', () => rej(new Error('abort')));
-          setTimeout(() => rej(new Error('net')), 60000);
+          const tm = setTimeout(() => rej(new Error('net')), 60000);
+          if (tm.unref) tm.unref(); // проверки в Node не ждут этот таймер
+          if (init.signal) init.signal.addEventListener('abort', () => { clearTimeout(tm); rej(new Error('abort')); });
         });
       }
       await wait(delay);
       const d = devices[host], get = (init.method || 'GET') === 'GET';
+      d.info.uptime = d.upBase + Math.floor((Date.now() - d.boot) / 1000);
       if (path === '/json/info') return resp(d.info);
+      if (path === '/json/si') return resp({ state: d.state, info: d.info });
+      if (path === '/upload' && !get) {
+        const f = init.body && init.body.get ? init.body.get('data') : null;
+        if (!f) return { ok: false, status: 400, text: async () => 'no file', json: async () => ({}) };
+        if (d.pin) return { ok: false, status: 401, text: async () => 'locked', json: async () => ({}) };
+        d.files['/' + String(f.name || 'file').replace(/^\//, '')] = await f.text();
+        return { ok: true, status: 200, text: async () => 'File Uploaded!', json: async () => ({}) };
+      }
+      const fp = path.replace(/\?.*$/, '');
+      if (get && d.files[fp] != null && fp.indexOf('sec') < 0) {
+        const txt = d.files[fp];
+        return { ok: true, status: 200, text: async () => txt, json: async () => JSON.parse(txt) };
+      }
       if (path === '/json/eff') return resp(effects);
       if (path === '/json/nodes') {
         return resp({ nodes: d.nodes.filter((h) => devices[h]).map((h) => ({ name: devices[h].info.name, type: 32, ip: h, age: 0, vid: 2410270 })) });
@@ -135,12 +155,24 @@
         if (b.id && typeof b.id.name === 'string') d.info.name = b.id.name;
         return resp({ success: true });
       }
-      return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: false, status: 404, text: async () => 'Not found', json: async () => ({}) };
+    }
+    function setDown(ip, v) { devices[ip].down = !!v; }
+    function reboot(ip) {
+      const d = devices[ip], n = d.info.leds.count;
+      const up = d.upBase + Math.floor((Date.now() - d.boot) / 1000);
+      d.upBase = Math.max(0, up - 50); d.boot = Date.now(); // uptime стал меньше прежнего
+      d.state = { on: true, bri: 128, transition: 7, ps: -1, pl: -1, seg: [newSeg(0, 0, n)] };
+      d.state.seg[0].sel = true;
+      d.pixels = new Array(n).fill('000000');
+      if (ip === hosts[0]) mockFetch.state = d.state;
     }
     mockFetch.log = log;
     mockFetch.devices = devices;
     mockFetch.state = devices[hosts[0]].state;
     mockFetch.view = view;
+    mockFetch.setDown = setDown;
+    mockFetch.reboot = reboot;
     return mockFetch;
   }
   const api = { createMockFetch, EFFECTS };

@@ -10,6 +10,9 @@
  *   GET  /json/eff    — названия эффектов (номер в списке = fx)
  *   GET  /json/nodes  — соседние WLED в сети (нужно «Discovery» в Sync settings)
  *   POST /json/cfg    — настройки; {"id":{"name":…}} — имя контроллера
+ *   GET  /json/si     — состояние и сведения одним запросом (info.uptime — перезагрузка)
+ *   POST /upload      — записать файл в память контроллера (multipart, имя файла — из части формы)
+ *   GET  /<файл>      — прочитать файл (имена с «sec» WLED не отдаёт); /edit?func=list — список
  * Сегмент (участок): seg[{id, start, stop (не включая)}]; удалить — {"id":N,"stop":0};
  * новый получает следующий номер; после удаления номера сдвигаются.
  * Отдельные светодиоды: seg[{id, "i":[номер, "RRGGBB", начало, конец, "RRGGBB", …]}],
@@ -170,22 +173,27 @@
     const base = 'http://' + normHost(host);
     let sent = 0, last = null, info = null;
     const fx = { solid: 0, blink: 1, gradient: 46 }; // номера по умолчанию; уточняются по /json/eff
+    let effNames = null; // все названия эффектов контроллера (номер = индекс)
     let leds = {}; // отдельные светодиоды: номер на ленте → {rgb, bri}
 
-    async function req(path, body, t) {
+    async function raw(path, init, t) {
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const tm = setTimeout(() => ctrl && ctrl.abort(), t || timeout);
       try {
-        const init = body === undefined ? {} : {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        };
+        init = Object.assign({}, init);
         if (ctrl) init.signal = ctrl.signal;
         const r = await fetchFn(base + path, init);
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return await r.json();
+        if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+        return r;
       } finally { clearTimeout(tm); }
+    }
+    async function req(path, body, t) {
+      const init = body === undefined ? {} : {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      };
+      return (await raw(path, init, t)).json();
     }
     function remember(st) { if (st && Array.isArray(st.seg)) last = st; return st; }
     const count = () => (info && info.leds && info.leds.count) || segsOf(last).reduce((m, s) => Math.max(m, s.stop), 0);
@@ -286,6 +294,7 @@
       try {
         const names = await req('/json/eff');
         if (Array.isArray(names)) {
+          effNames = names.map(String);
           const b = names.indexOf('Blink'), g = names.indexOf('Gradient');
           if (b >= 0) fx.blink = b;
           if (g >= 0) fx.gradient = g;
@@ -315,6 +324,16 @@
       return send({ on: true, seg: segPatch(o.ids, f) });
     }
 
+    // номер эффекта по имени WLED; нет имени — fb
+    function effectIndex(name, fb) {
+      const i = effNames ? effNames.indexOf(name) : -1;
+      return i >= 0 ? i : (fb == null ? 0 : fb);
+    }
+    // убрать из очереди ещё не отправленные команды (аварийный свет не ждёт хвоста ползунка)
+    function clearQueue() {
+      while (queue.length) queue.shift().ws.forEach((w) => w.rej(new Error('отменено')));
+    }
+
     return {
       host: normHost(host),
       get sentCount() { return sent; },
@@ -325,7 +344,46 @@
       get count() { return count(); },
       async getInfo(t) { const j = await req('/json/info', undefined, t); if (isWledInfo(j)) info = j; return j; },
       async getState() { return remember(await req('/json/state')); },
+      // состояние и сведения одним запросом (опрос): {state, info}
+      async getSi(t) {
+        const j = await req('/json/si', undefined, t);
+        if (j && isWledInfo(j.info)) info = j.info;
+        if (j && j.state) remember(j.state);
+        return j;
+      },
       send,
+      clearQueue,
+      effectIndex,
+      get effectNames() { return effNames ? effNames.slice() : null; },
+      // команда вне очереди склейки: ждёт только текущий запрос (аварийный свет, раскладка)
+      sendNow(body) { clearQueue(); return send(body); },
+      // разложить ленту на участки: segs = [{start, stop}] → сегменты 0…k−1, лишние удаляются
+      layout(segs, extra) {
+        const n = count(), max = (info && info.leds && info.leds.maxseg) || 32;
+        const list = segs.slice(0, max).map((z, id) => Object.assign({
+          id, start: clamp(Math.round(z.start), 0, n || z.stop), stop: clamp(Math.round(z.stop), 0, n || z.stop),
+          grp: 1, spc: 0, of: 0, frz: false,
+        }, z.fields || {}));
+        const have = segsOf(last).reduce((m, s) => Math.max(m, s.id + 1), 0);
+        for (let id = Math.max(have, list.length) - 1; id >= list.length; id--) list.push({ id, stop: 0 });
+        leds = {};
+        return send(Object.assign({ on: true, seg: list }, extra || {}));
+      },
+      // картинка участка по светодиодам (команда "i"): colors — [r,g,b] на каждый светодиод участка
+      sendPixels(id, colors) { const d = {}; d[id] = colors.map((c) => c.map(byte)); return enqueue('l', d); },
+      // файлы в памяти контроллера
+      async uploadFile(name, text, t) {
+        const fd = new FormData();
+        fd.append('data', new Blob([text], { type: 'application/json' }), String(name).replace(/^\//, ''));
+        const r = await raw('/upload', { method: 'POST', body: fd }, t || 10000);
+        return r.text();
+      },
+      async readFile(name, t) {
+        try {
+          const r = await raw('/' + String(name).replace(/^\//, '') + '?t=' + Date.now(), { cache: 'no-store' }, t || timeout * 2);
+          return await r.text();
+        } catch (e) { if (e.status === 404) return null; throw e; }
+      },
       setOn: (on) => send({ on: !!on }),
       toggle: () => send({ on: 't' }),
       setBri: (bri) => send({ on: true, bri: clamp(Math.round(bri), 1, 255) }),
