@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111214">
+<title>Свет — редактор сценариев</title>
+<style>
+  :root { --bg: #111214; --card: #1b1d21; --line: #2b2e34; --text: #e9e9ec; --dim: #9a9ca3; --acc: #ffb347; --ok: #4cd08a; --bad: #ff6b6b; --wait: #f5c542; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; overflow: hidden; }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0 6px 0 0; white-space: nowrap; }
+  main { display: grid; grid-template-columns: 230px minmax(0, 1fr) 330px; min-height: 0; }
+  #left, #right { border-right: 1px solid var(--line); overflow: auto; padding: 10px; min-height: 0; }
+  #right { border-right: 0; border-left: 1px solid var(--line); }
+  #center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  footer { border-top: 1px solid var(--line); padding: 6px 10px; color: var(--dim); display: flex; gap: 10px; align-items: center; min-height: 32px; }
+  footer #status { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  footer #status.bad { color: var(--bad); }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 4px 0 8px; font-weight: 600; }
+  button { background: #262930; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer; min-height: 32px; }
+  button:hover:not(:disabled) { border-color: #4a4e57; }
+  button.main { background: var(--acc); color: #1a1300; border-color: var(--acc); font-weight: 600; }
+  button.cur { outline: 2px solid var(--acc); }
+  button:disabled { opacity: .45; cursor: default; }
+  input, select, textarea { background: #0d0e10; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: inherit; min-height: 32px; }
+  input[type=number] { width: 84px; }
+  input[type=color] { width: 40px; height: 32px; padding: 2px; }
+  input[type=range] { width: 100%; accent-color: var(--acc); }
+  textarea { width: 100%; min-height: 70px; resize: vertical; }
+  label { display: inline-flex; gap: 6px; align-items: center; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+  .grow { flex: 1 1 0; min-width: 0; }
+  .hint { color: var(--dim); font-size: 12px; margin: 4px 0 8px; }
+  .field { margin-bottom: 8px; }
+  .field > span { display: block; color: var(--dim); font-size: 12px; margin-bottom: 2px; }
+  .sep { width: 1px; height: 24px; background: var(--line); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #555; display: inline-block; flex: none; }
+  .dot.ok { background: var(--ok); } .dot.wait { background: var(--wait); } .dot.bad { background: var(--bad); }
+  #name { width: 260px; font-weight: 600; }
+  #lib .item { padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; gap: 6px; }
+  #lib .item:hover { background: #22252b; }
+  #lib .item.cur { background: #2a2d35; outline: 1px solid var(--acc); }
+  #lib .item small { color: var(--dim); white-space: nowrap; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tabs button { padding: 4px 9px; min-height: 28px; }
+  .tabs button.on { background: #33363e; border-color: var(--acc); }
+  #pv { display: block; width: 100%; background: #08090a; border-bottom: 1px solid var(--line); }
+  #transport { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #time { font: 600 18px/1 ui-monospace, Consolas, monospace; min-width: 120px; }
+  #tlBox { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; position: relative; }
+  #tl { display: block; width: 100%; outline: none; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 2px 2px; vertical-align: middle; }
+  td input[type=text] { width: 100%; }
+  td input[type=number] { width: 58px; }
+  .zbar { position: relative; height: 14px; background: #0d0e10; border: 1px solid var(--line); border-radius: 4px; margin: 4px 0 10px; }
+  .zbar i { position: absolute; top: 0; bottom: 0; opacity: .8; border-right: 1px solid #000; }
+  .warn { color: var(--wait); font-size: 12px; }
+  .dev { display: flex; gap: 6px; align-items: center; padding: 4px 0; }
+  .dev small { color: var(--dim); }
+  @media (max-width: 1050px) { main { grid-template-columns: 180px minmax(0, 1fr) 290px; } #name { width: 180px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Свет · редактор</h1>
+  <input type="text" id="name" maxlength="80" placeholder="Название сценария" title="Название сценария">
+  <span class="sep"></span>
+  <button id="undo" title="Отменить (Ctrl+Z)">↶ Отменить</button>
+  <button id="redo" title="Повторить (Ctrl+Y)">↷ Повторить</button>
+  <span class="sep"></span>
+  <label title="Отправлять сценарий на контроллеры, пока правите и играете"><input type="checkbox" id="proba"> Проба на ленте</label>
+  <span class="dot" id="hdot"></span><small id="hdev"></small>
+  <span class="grow"></span>
+  <a href="light.htm" id="toPult" style="color:var(--acc)">Пульт →</a>
+</header>
+<main>
+  <div id="left">
+    <h2>Библиотека</h2>
+    <div class="row">
+      <button id="new" class="main">+ Новый</button>
+      <button id="dup" title="Копия текущего">Копия</button>
+      <button id="del" title="Удалить текущий">Удалить</button>
+    </div>
+    <div id="lib"></div>
+    <h2 style="margin-top:14px">Файлы</h2>
+    <div class="row">
+      <button id="imp" class="grow">Импорт…</button>
+      <input type="file" id="impFile" accept=".json,application/json" multiple hidden>
+    </div>
+    <div class="row">
+      <button id="exp" class="grow" title="Текущий сценарий в файл">Экспорт</button>
+      <button id="expAll" class="grow" title="Вся библиотека одним файлом">Экспорт всех</button>
+    </div>
+    <h2 style="margin-top:14px">Контроллер</h2>
+    <div class="row"><button id="sync" class="grow" title="Слить библиотеку с файлом в памяти контроллера">⇅ Сохранить на контроллер</button></div>
+    <label class="hint"><input type="checkbox" id="autoPush"> записывать на контроллер сам (через 4 с после правки)</label>
+    <div class="hint">Пульт на телефоне берёт сценарии из памяти контроллера. Запись во флеш на миг «дёргает» эффекты — не во время показа.</div>
+  </div>
+  <div id="center">
+    <canvas id="pv" height="60"></canvas>
+    <div id="transport">
+      <button id="toStart" title="В начало (Home)">⏮</button>
+      <button id="play" class="main" title="Пуск / пауза (пробел)">▶ Пуск</button>
+      <button id="stop" title="Стоп">⏹</button>
+      <span id="time">0:00.0</span>
+      <span class="sep"></span>
+      <button id="addKey" title="Точка на выбранной дорожке в позиции курсора">+ Точка</button>
+      <button id="addMark" title="Метка в позиции курсора">+ Метка</button>
+      <span class="sep"></span>
+      <label>Привязка <select id="snap"><option value="0">нет</option><option value="10">0,01 с</option><option value="100">0,1 с</option><option value="500">0,5 с</option><option value="1000">1 с</option></select></label>
+      <button id="zoomOut" title="Мельче (Ctrl+колесо)">−</button>
+      <button id="zoomIn" title="Крупнее (Ctrl+колесо)">+</button>
+      <button id="zoomFit" title="Весь сценарий">Весь</button>
+    </div>
+    <div id="tlBox"><canvas id="tl" tabindex="0"></canvas></div>
+  </div>
+  <div id="right">
+    <div class="tabs" id="tabs">
+      <button data-tab="key" class="on">Точка</button>
+      <button data-tab="scn">Сценарий</button>
+      <button data-tab="strip">Лента</button>
+      <button data-tab="devs">Контроллеры</button>
+    </div>
+    <div id="insp"></div>
+  </div>
+</main>
+<footer><span id="status">Загрузка…</span><small>Пробел — пуск/пауза · двойной щелчок по дорожке — точка · Delete — удалить · Ctrl+C/V — копировать/вставить · стрелки — сдвиг</small></footer>
+<datalist id="wfxList"></datalist>
+
+<script src="wled.js"></script>
+<script src="wled-mock.js"></script>
+<script src="scene.js"></script>
+<script src="render.js"></script>
+<script src="player.js"></script>
+<script src="library.js"></script>
+<script src="fleet.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const EFF = Scene.EFFECTS;
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem('signaly-light.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('signaly-light.' + k, JSON.stringify(v)); } catch (e) { /* нет хранилища */ } },
+  };
+  const MOCK = /[?&]mock\b/.test(location.search);
+  let storage = null; try { storage = window.localStorage; localStorage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); }
+
+  // ---------- состояние ----------
+  const lib = Library.createLibrary({ storage });
+  const fleet = Fleet.createFleet({ store: { get: LS.get, set: LS.set } });
+  const player = Player.createPlayer({ tickMs: 40 });
+  let cur = null;                 // текущий сценарий; меняется только целиком (commit / setCur)
+  let hist = [], fut = [], lastKey = '', lastAt = 0;
+  let sel = { kind: null, keys: [], mark: -1, master: -1 };
+  let selZone = null;             // дорожка для «+ Точка» и вставки
+  let pos = 0;                    // курсор, мс
+  const view = { t0: 0, mpp: 20 };
+  let snap = +LS.get('ed.snap', 100);
+  let proba = false, clip = null, tab = 'key', dirty = false;
+  let saveTimer = null, pushTimer = null;
+  const timers = {};
+
+  function setStatus(t, bad) { $('status').textContent = t; $('status').classList.toggle('bad', !!bad); $('status').title = t; }
+  const fmt = (ms) => { ms = Math.max(0, Math.round(ms)); const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return m + ':' + s.toFixed(1).padStart(4, '0'); };
+  const secs = (ms) => +(ms / 1000).toFixed(2);
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const snapT = (t) => (snap ? Math.round(t / snap) * snap : Math.round(t));
+
+  // ---------- сценарий: правка и история ----------
+  function commit(next, o) {
+    o = o || {};
+    if (!cur) return;
+    const now = Date.now();
+    // правки одного поля подряд (набор текста, ползунок) — одна запись в истории
+    if (!(o.key && o.key === lastKey && now - lastAt < 1500)) { hist.push(JSON.stringify(cur)); if (hist.length > 200) hist.shift(); }
+    lastKey = o.key || ''; lastAt = now;
+    fut = [];
+    setCur(next, { changed: true, keepInspector: o.keepInspector });
+  }
+  function setCur(s, o) {
+    o = o || {};
+    cur = s;
+    if (o.changed) { cur.updated = new Date().toISOString(); dirty = true; scheduleSave(); }
+    fixSel();
+    player.load(cur);
+    if (proba && player.state !== 'play') player.seek(pos, { show: true });
+    renderAll(o);
+  }
+  function undo() { if (!hist.length) return; fut.push(JSON.stringify(cur)); lastKey = ''; setCur(JSON.parse(hist.pop()), { changed: true }); setStatus('Отменено'); }
+  function redo() { if (!fut.length) return; hist.push(JSON.stringify(cur)); lastKey = ''; setCur(JSON.parse(fut.pop()), { changed: true }); setStatus('Повторено'); }
+  function fixSel() {
+    if (!cur) { sel = { kind: null, keys: [], mark: -1, master: -1 }; return; }
+    sel.keys = sel.keys.filter((k) => (cur.tracks[k.zid] || []).some((m) => m.t === k.t));
+    if (sel.mark >= cur.marks.length) sel.mark = -1;
+    if (sel.master >= cur.master.length) sel.master = -1;
+    if (sel.kind === 'keys' && !sel.keys.length) sel.kind = null;
+    if (sel.kind === 'mark' && sel.mark < 0) sel.kind = null;
+    if (sel.kind === 'master' && sel.master < 0) sel.kind = null;
+    if (selZone && !cur.zones.some((z) => z.id === selZone)) selZone = null;
+    if (pos > cur.len) pos = cur.len;
+  }
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 400);
+  }
+  function saveNow() {
+    clearTimeout(saveTimer);
+    if (!cur || !dirty) return;
+    try { lib.put(cur, true); dirty = false; setStatus('Сохранено в браузере · ' + new Date().toLocaleTimeString()); }
+    catch (e) { setStatus('Не сохранено: ' + e.message, true); return; }
+    renderLib();
+    if ($('autoPush').checked) { clearTimeout(pushTimer); pushTimer = setTimeout(() => syncCtl(true), 4000); }
+  }
+  function open(id) {
+    saveNow();
+    const s = lib.get(id);
+    if (!s) return;
+    hist = []; fut = []; lastKey = '';
+    sel = { kind: null, keys: [], mark: -1, master: -1 }; selZone = null; pos = 0;
+    player.stop();
+    LS.set('ed.cur', id);
+    setCur(Scene.clone(s));
+    fitView();
+    renderAll();
+  }
+
+  // ---------- контроллеры ----------
+  function libClient() { const o = fleet.selOnline(); return (o[0] || fleet.online()[0] || {}).client || null; }
+  function mapped() { return cur ? fleet.resolve(cur.devices) : {}; }
+  function sinkResolve(key) { const d = mapped()[key]; return d && d.online ? d.client : null; }
+  async function syncCtl(push) {
+    const c = libClient();
+    if (!c) { if (!push || !$('autoPush').checked) setStatus('Нет подключённого контроллера (вкладка «Контроллеры»).', true); return; }
+    saveNow();
+    setStatus(push ? 'Записываю библиотеку на контроллер…' : 'Читаю библиотеку с контроллера…');
+    const r = await lib.sync(c, { push });
+    if (r.error) { setStatus('Контроллер: ' + r.error, true); return; }
+    setStatus((r.pushed ? 'Библиотека записана на контроллер' : 'Библиотека совпадает с контроллером') + (r.changed ? ' · пришли изменения с контроллера' : '') + (r.bad ? ' · файл на контроллере был испорчен — перезаписан' : ''));
+    if (r.changed) { const s = cur && lib.get(cur.id); if (s && !dirty && s.updated !== cur.updated) setCur(Scene.clone(s)); renderLib(); }
+  }
+
+  // ---------- левая колонка: библиотека ----------
+  function renderLib() {
+    const box = $('lib'); box.textContent = '';
+    lib.list().forEach((s) => {
+      const it = el('div', 'item' + (cur && s.id === cur.id ? ' cur' : ''));
+      it.dataset.id = s.id;
+      it.append(el('span', 'grow', s.name), el('small', '', fmt(s.len).replace(/\.0$/, '')));
+      it.onclick = () => { if (!cur || s.id !== cur.id) open(s.id); };
+      box.appendChild(it);
+    });
+    if (!lib.list().length) box.appendChild(el('div', 'hint', 'Пусто. «+ Новый» или «Импорт…».'));
+  }
+  function defaultLeds() { const o = fleet.selOnline()[0]; return (o && o.client.info && o.client.info.leds.count) || 60; }
+  $('new').onclick = () => {
+    saveNow();
+    const o = fleet.selOnline()[0];
+    const s = Scene.create({ leds: defaultLeds(), devName: o ? fleet.name(o) : '', ip: o ? o.ip : '' });
+    let n = 1; while (lib.list().some((x) => x.name === 'Сценарий ' + n)) n++;
+    s.name = 'Сценарий ' + n;
+    lib.put(s); open(s.id); setStatus('Новый сценарий: «' + s.name + '»');
+    $('name').focus(); $('name').select();
+  };
+  $('dup').onclick = () => { if (!cur) return; saveNow(); const c = lib.put(Scene.ops.copy(cur)); open(c.id); setStatus('Сделана копия'); };
+  $('del').onclick = () => {
+    if (!cur || !confirm('Удалить сценарий «' + cur.name + '»? Вернуть можно только из экспортированного файла.')) return;
+    const name = cur.name; dirty = false; lib.remove(cur.id); cur = null;
+    const rest = lib.list();
+    if (rest.length) open(rest[0].id); else $('new').onclick();
+    setStatus('Удалён «' + name + '»');
+    if ($('autoPush').checked) { clearTimeout(pushTimer); pushTimer = setTimeout(() => syncCtl(true), 4000); }
+  };
+  $('name').addEventListener('input', () => { if (!cur) return; const n = Scene.clone(cur); n.name = $('name').value.slice(0, 80); commit(n, { key: 'name', keepInspector: true }); });
+  // файлы
+  function download(name, text) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  $('exp').onclick = () => { if (!cur) return; saveNow(); download(Scene.fileName(cur.name), lib.exportOne(cur.id)); setStatus('Экспорт: ' + Scene.fileName(cur.name)); };
+  $('expAll').onclick = () => { saveNow(); download('Свет — библиотека ' + new Date().toISOString().slice(0, 10) + '.svet.json', lib.exportAll()); setStatus('Экспорт всей библиотеки: ' + lib.list().length); };
+  $('imp').onclick = () => $('impFile').click();
+  $('impFile').onchange = async () => {
+    const files = [...$('impFile').files]; $('impFile').value = '';
+    saveNow();
+    const msg = [], warn = [];
+    let first = null;
+    for (const f of files) {
+      const r = lib.importText(await f.text());
+      if (!r.ok) { msg.push(f.name + ': ' + r.errors.join('; ')); continue; }
+      if (!first) first = (r.added[0] || r.updated[0] || r.skipped[0] || {}).id;
+      msg.push(f.name + ': новых ' + r.added.length + ', обновлено ' + r.updated.length + (r.skipped.length ? ', уже есть (в библиотеке новее или такой же) ' + r.skipped.length : ''));
+      warn.push(...r.warnings);
+    }
+    renderLib();
+    if (first) open(first);
+    setStatus('Импорт — ' + msg.join(' · ') + (warn.length ? ' · исправлено: ' + warn.length : ''), msg.some((m) => /: (это|файл|в файле)/.test(m)));
+    if (warn.length) console.warn('Импорт, исправлено:\n' + warn.join('\n'));
+  };
+  $('sync').onclick = () => syncCtl(true);
+  $('autoPush').checked = LS.get('ed.autoPush', false);
+  $('autoPush').onchange = () => LS.set('ed.autoPush', $('autoPush').checked);
+
+  // ---------- проигрывание ----------
+  function renderTransport() {
+    const st = player.state;
+    $('play').textContent = st === 'play' ? '⏸ Пауза' : st === 'wait' ? '▶ Дальше' : '▶ Пуск';
+    $('time').textContent = fmt(pos) + ' / ' + fmt(cur ? cur.len : 0);
+    $('undo').disabled = !hist.length; $('redo').disabled = !fut.length;
+  }
+  function togglePlay() {
+    if (!cur) return;
+    if (player.state === 'play') { player.pause(); pos = player.time(); }
+    else if (player.state === 'wait') player.next();
+    else { if (pos >= cur.len) pos = 0; player.seek(pos); player.play(); }
+    renderTransport();
+  }
+  $('play').onclick = togglePlay;
+  $('stop').onclick = () => { player.stop(); pos = 0; renderTransport(); draw(); if (proba) player.seek(0, { show: true }); };
+  $('toStart').onclick = () => seekTo(0);
+  function seekTo(t) {
+    if (!cur) return;
+    pos = clamp(Math.round(t), 0, cur.len);
+    if (player.state === 'play') player.seek(pos); else player.seek(pos, { show: proba });
+    renderTransport(); draw();
+  }
+  player.on((type, d) => {
+    if (type === 'time' && player.state !== 'play' && typeof d === 'number') { pos = Math.min(d, cur ? cur.len : 0); renderTransport(); draw(); }
+    if (type === 'state') renderTransport();
+    if (type === 'wait') setStatus('Метка «' + d.name + '»: ждёт «Дальше» (на пульте — кнопка «Дальше»)');
+    if (type === 'end') { pos = cur ? cur.len : 0; setStatus(cur && cur.end === 'off' ? 'Конец сценария — свет погашен' : 'Конец сценария'); }
+    if (type === 'error') setStatus('Контроллер не ответил — повторю при восстановлении связи', true);
+  });
+  function frame() {
+    if (player.state === 'play') {
+      pos = Math.min(player.time(), cur ? cur.len : 0);
+      const w = tlW();
+      if (xOf(pos) > w - 30 || xOf(pos) < LABEL_W) view.t0 = Math.max(0, pos - (w - LABEL_W) * view.mpp * 0.1);
+      $('time').textContent = fmt(pos) + ' / ' + fmt(cur ? cur.len : 0);
+      draw();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // проба на ленте
+  function setProba(v) {
+    proba = !!v; $('proba').checked = proba;
+    player.setSink(proba ? Player.createWledSink(sinkResolve) : null);
+    if (proba && cur) {
+      if (player.state === 'play') cur.devices.forEach((d) => player.resync(d.key));
+      else player.seek(pos, { show: true });
+    }
+    renderHeadDev();
+    setStatus(proba ? 'Проба на ленте: включена' : 'Проба на ленте: выключена — только экран');
+  }
+  $('proba').onchange = () => setProba($('proba').checked);
+
+  // ---------- таймлайн ----------
+  const LABEL_W = 132, RULER_H = 26, MARK_H = 24, MASTER_H = 30, ROW_H = 38;
+  const tl = $('tl'), tc = tl.getContext('2d');
+  const tlW = () => tl.clientWidth || 800;
+  const xOf = (t) => LABEL_W + (t - view.t0) / view.mpp;
+  const tOf = (x) => view.t0 + (x - LABEL_W) * view.mpp;
+  function rows() {
+    if (!cur) return [];
+    let y = RULER_H;
+    const out = [{ kind: 'mark', y, h: MARK_H }]; y += MARK_H;
+    out.push({ kind: 'master', y, h: MASTER_H }); y += MASTER_H;
+    cur.zones.forEach((z) => { out.push({ kind: 'zone', y, h: ROW_H, zone: z }); y += ROW_H; });
+    return out;
+  }
+  function fitView() { if (!cur) return; view.mpp = Math.max(1, cur.len / Math.max(100, tlW() - LABEL_W - 24)); view.t0 = 0; }
+  function zoom(k, atX) {
+    const x = atX == null ? LABEL_W + (tlW() - LABEL_W) / 2 : atX, t = tOf(x);
+    view.mpp = clamp(view.mpp * k, 0.5, 5000);
+    view.t0 = Math.max(0, t - (x - LABEL_W) * view.mpp);
+    draw();
+  }
+  $('zoomIn').onclick = () => zoom(0.66); $('zoomOut').onclick = () => zoom(1.5); $('zoomFit').onclick = () => { fitView(); draw(); };
+  $('snap').value = String(snap);
+  $('snap').onchange = () => { snap = +$('snap').value; LS.set('ed.snap', snap); };
+  const lum = (h) => { const c = Scene.rgb(h); return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; };
+  function lookFill(l) { if (l.fx === 'off' || !l.bri) return '#15161a'; const c = Scene.rgb(l.c[0]).map((v) => Math.round(v * (0.35 + 0.65 * l.bri / 255))); return Render.hex(c); }
+  function rulerStep() { const want = 70 * view.mpp; return [10, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000].find((s) => s >= want) || 600000; }
+
+  function draw() { drawTimeline(); drawPreview(); }
+  function drawTimeline() {
+    const R = rows(), w = tlW(), h = (R.length ? R[R.length - 1].y + R[R.length - 1].h : RULER_H) + 8;
+    const dpr = window.devicePixelRatio || 1;
+    if (tl.width !== Math.round(w * dpr) || tl.height !== Math.round(h * dpr)) { tl.width = Math.round(w * dpr); tl.height = Math.round(h * dpr); tl.style.height = h + 'px'; }
+    tc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    tc.fillStyle = '#111214'; tc.fillRect(0, 0, w, h);
+    if (!cur) return;
+    const xEnd = xOf(cur.len);
+    // линейка
+    const st = rulerStep();
+    tc.font = '11px system-ui, sans-serif'; tc.textBaseline = 'middle';
+    for (let t = Math.floor(view.t0 / st) * st; xOf(t) < w; t += st) {
+      const x = Math.round(xOf(t)) + 0.5; if (x < LABEL_W) continue;
+      tc.fillStyle = '#2b2e34'; tc.fillRect(x, RULER_H - 7, 1, h);
+      tc.fillStyle = '#9a9ca3'; tc.fillText(st < 1000 ? (t / 1000).toFixed(st < 100 ? 2 : 1) : fmt(t).replace(/\.0$/, ''), x + 3, RULER_H / 2);
+    }
+    tc.fillStyle = 'rgba(0,0,0,.55)'; if (xEnd < w) tc.fillRect(Math.max(LABEL_W, xEnd), RULER_H, w, h);
+    // дорожки
+    R.forEach((r) => {
+      tc.fillStyle = '#16171b'; tc.fillRect(0, r.y, LABEL_W, r.h - 1);
+      tc.fillStyle = '#2b2e34'; tc.fillRect(0, r.y + r.h - 1, w, 1);
+      tc.fillStyle = r.kind === 'zone' && r.zone.id === selZone ? '#ffb347' : '#c9cad0';
+      tc.font = (r.kind === 'zone' ? '600 ' : '') + '12px system-ui, sans-serif';
+      const label = r.kind === 'mark' ? 'Метки' : r.kind === 'master' ? 'Общая яркость' : r.zone.name + ' · ' + r.zone.dev + ' ' + (r.zone.start + 1) + '–' + r.zone.stop;
+      tc.save(); tc.beginPath(); tc.rect(0, r.y, LABEL_W - 4, r.h); tc.clip(); tc.fillText(label, 8, r.y + r.h / 2); tc.restore();
+      tc.save(); tc.beginPath(); tc.rect(LABEL_W, r.y, w - LABEL_W, r.h); tc.clip();
+      if (r.kind === 'zone') drawZone(r);
+      else if (r.kind === 'master') drawMaster(r);
+      else drawMarks(r);
+      tc.restore();
+    });
+    // курсор
+    const xp = Math.round(xOf(pos)) + 0.5;
+    if (xp >= LABEL_W) { tc.fillStyle = '#ffb347'; tc.fillRect(xp - 1, 0, 2, h); tc.beginPath(); tc.moveTo(xp - 6, 0); tc.lineTo(xp + 6, 0); tc.lineTo(xp, 9); tc.fill(); }
+  }
+  function drawZone(r) {
+    const arr = cur.tracks[r.zone.id] || [];
+    arr.forEach((k, i) => {
+      const x0 = xOf(k.t), x1 = xOf(i + 1 < arr.length ? arr[i + 1].t : cur.len);
+      if (x1 < LABEL_W || x0 > tlW()) return;
+      const y = r.y + 3, hh = r.h - 7, L = k.look;
+      tc.fillStyle = lookFill(L); tc.fillRect(x0, y, x1 - x0, hh);
+      if ((EFF[L.fx] || {}).cols === 2 && L.fx !== 'off') { tc.fillStyle = lookFill({ fx: 'solid', c: [L.c[1]], bri: L.bri }); tc.fillRect(x0, y + hh - 6, x1 - x0, 6); }
+      if (L.fx === 'rainbow') { const g = tc.createLinearGradient(x0, 0, x1, 0); ['#f00', '#ff0', '#0f0', '#0ff', '#00f', '#f0f'].forEach((c, j) => g.addColorStop(j / 5, c)); tc.fillStyle = g; tc.fillRect(x0, y + hh - 6, x1 - x0, 6); }
+      if (k.fade > 0) {
+        const prev = i > 0 ? arr[i - 1].look : Scene.OFF, xf = Math.min(x1, xOf(k.t + k.fade));
+        const g = tc.createLinearGradient(x0, 0, xf, 0); g.addColorStop(0, lookFill(prev)); g.addColorStop(1, lookFill(L));
+        tc.fillStyle = g; tc.fillRect(x0, y, xf - x0, hh - 6);
+      }
+      const isSel = sel.kind === 'keys' && sel.keys.some((s) => s.zid === r.zone.id && s.t === k.t);
+      tc.fillStyle = '#e9e9ec'; tc.beginPath(); tc.moveTo(x0, y); tc.lineTo(x0 + 7, y); tc.lineTo(x0, y + 7); tc.fill();
+      if (x1 - x0 > 46) {
+        tc.fillStyle = lum(lookFill(L)) > 140 ? '#111' : '#eee'; tc.font = '11px system-ui, sans-serif';
+        tc.fillText((EFF[L.fx] ? EFF[L.fx].name : L.fx) + (L.fx === 'wled' ? ' ' + L.wfx : ''), x0 + 9, y + hh / 2 - 2, x1 - x0 - 12);
+      }
+      tc.strokeStyle = isSel ? '#ffb347' : '#000'; tc.lineWidth = isSel ? 2 : 1;
+      tc.strokeRect(x0 + 0.5, y + 0.5, Math.max(1, x1 - x0 - 1), hh - 1);
+    });
+  }
+  function drawMaster(r) {
+    const arr = cur.master, y0 = r.y + r.h - 4, H = r.h - 8;
+    const yOf = (b) => y0 - (b / 255) * H;
+    tc.strokeStyle = '#ffb347'; tc.lineWidth = 1.5; tc.beginPath();
+    tc.moveTo(LABEL_W, yOf(arr.length ? 255 : 255));
+    let lastB = 255;
+    arr.forEach((k) => { tc.lineTo(xOf(k.t), yOf(lastB)); tc.lineTo(xOf(k.t + k.fade), yOf(k.bri)); lastB = k.bri; });
+    tc.lineTo(xOf(cur.len), yOf(lastB)); tc.stroke();
+    arr.forEach((k, i) => { tc.fillStyle = sel.kind === 'master' && sel.master === i ? '#fff' : '#ffb347'; tc.beginPath(); tc.arc(xOf(k.t), yOf(k.bri), 4.5, 0, 7); tc.fill(); });
+    if (!arr.length) { tc.fillStyle = '#5c5f66'; tc.font = '11px system-ui'; tc.fillText('100 % — двойной щелчок добавит точку яркости', LABEL_W + 8, r.y + r.h / 2); }
+  }
+  function drawMarks(r) {
+    cur.marks.forEach((m, i) => {
+      const x = xOf(m.t), isSel = sel.kind === 'mark' && sel.mark === i;
+      tc.fillStyle = isSel ? '#fff' : m.stop ? '#ff6b6b' : '#7fb2ff';
+      tc.fillRect(x - 1, r.y + 2, 2, r.h - 4);
+      tc.beginPath(); tc.moveTo(x, r.y + 2); tc.lineTo(x + 9, r.y + 7); tc.lineTo(x, r.y + 12); tc.fill();
+      tc.font = '11px system-ui'; tc.fillText((m.stop ? '⏸ ' : '') + m.name, x + 11, r.y + r.h / 2);
+    });
+  }
+
+  // мышь
+  let drag = null;
+  function hit(x, y) {
+    const r = rows().find((q) => y >= q.y && y < q.y + q.h);
+    if (y < RULER_H) return { kind: 'ruler' };
+    if (!r) return { kind: 'none' };
+    const t = tOf(x);
+    if (r.kind === 'zone') {
+      if (x < LABEL_W) return { kind: 'zoneLabel', zid: r.zone.id };
+      const arr = cur.tracks[r.zone.id] || [];
+      let i = arr.findIndex((k) => Math.abs(xOf(k.t) - x) <= 5);
+      if (i < 0) i = Scene.indexAt(arr, t);
+      return { kind: 'zone', zid: r.zone.id, t, key: i >= 0 && t < cur.len ? { zid: r.zone.id, t: arr[i].t } : null };
+    }
+    if (x < LABEL_W) return { kind: 'none' };
+    if (r.kind === 'mark') { const i = cur.marks.findIndex((m) => Math.abs(xOf(m.t) - x) <= 6); return { kind: 'mark', t, i }; }
+    const i = cur.master.findIndex((k) => Math.abs(xOf(k.t) - x) <= 6);
+    return { kind: 'master', t, i };
+  }
+  const evXY = (e) => { const b = tl.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  tl.addEventListener('mousedown', (e) => {
+    if (!cur || e.button !== 0) return;
+    tl.focus();
+    const [x, y] = evXY(e), h = hit(x, y);
+    drag = null;
+    if (h.kind === 'ruler') { drag = { kind: 'scrub' }; seekTo(snapT(tOf(x))); return; }
+    if (h.kind === 'zoneLabel') { selZone = h.zid; draw(); return; }
+    if (h.kind === 'zone') {
+      selZone = h.zid;
+      if (!h.key) { sel = { kind: null, keys: [], mark: -1, master: -1 }; renderAll(); return; }
+      const has = sel.kind === 'keys' && sel.keys.some((k) => k.zid === h.key.zid && k.t === h.key.t);
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        if (sel.kind !== 'keys') sel = { kind: 'keys', keys: [], mark: -1, master: -1 };
+        sel.keys = has ? sel.keys.filter((k) => !(k.zid === h.key.zid && k.t === h.key.t)) : sel.keys.concat([h.key]);
+        if (!sel.keys.length) sel.kind = null;
+      } else if (!has) sel = { kind: 'keys', keys: [h.key], mark: -1, master: -1 };
+      tab = 'key'; renderAll();
+      if (sel.kind === 'keys' && sel.keys.length) drag = { kind: 'keys', x0: x, base: cur, keys: sel.keys.slice(), moved: false };
+      return;
+    }
+    if (h.kind === 'mark') {
+      if (h.i < 0) { sel = { kind: null, keys: [], mark: -1, master: -1 }; renderAll(); return; }
+      sel = { kind: 'mark', keys: [], mark: h.i, master: -1 }; tab = 'key'; renderAll();
+      drag = { kind: 'mark', x0: x, base: cur, i: h.i, moved: false };
+      return;
+    }
+    if (h.kind === 'master') {
+      if (h.i < 0) { sel = { kind: null, keys: [], mark: -1, master: -1 }; renderAll(); return; }
+      sel = { kind: 'master', keys: [], mark: -1, master: h.i }; tab = 'key'; renderAll();
+      drag = { kind: 'master', x0: x, base: cur, i: h.i, moved: false };
+    }
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!drag) return;
+    const [x] = evXY(e);
+    if (drag.kind === 'scrub') { seekTo(snapT(tOf(x))); return; }
+    if (!drag.moved && Math.abs(x - drag.x0) < 4) return;
+    drag.moved = true;
+    const dt = snapT((x - drag.x0) * view.mpp);
+    if (drag.kind === 'keys') {
+      // сдвиг кратен привязке и от исходного места каждой точки
+      const r = Scene.ops.moveKeys(drag.base, drag.keys, dt);
+      cur = r.scenario; sel.keys = r.keys;
+    } else if (drag.kind === 'mark') {
+      const n = Scene.clone(drag.base); const m = n.marks[drag.i];
+      m.t = clamp(snapT(m.t + dt), 0, n.len); n.marks.sort((a, b) => a.t - b.t); sel.mark = n.marks.indexOf(m); cur = n;
+    } else if (drag.kind === 'master') {
+      const n = Scene.clone(drag.base); const k = n.master[drag.i];
+      k.t = clamp(snapT(k.t + dt), 0, n.len - 1); n.master = n.master.filter((q) => q === k || q.t !== k.t).sort((a, b) => a.t - b.t); sel.master = n.master.indexOf(k); cur = n;
+    }
+    draw();
+  });
+  window.addEventListener('mouseup', () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (d.kind === 'scrub' || !d.moved) return;
+    const moved = cur; cur = d.base;
+    commit(moved);
+  });
+  tl.addEventListener('dblclick', (e) => {
+    if (!cur) return;
+    const [x, y] = evXY(e), h = hit(x, y);
+    const t = clamp(snapT(tOf(x)), 0, cur.len - 1);
+    if (h.kind === 'zone') addKeyAt(h.zid, t);
+    else if (h.kind === 'mark' && h.i < 0) addMarkAt(t);
+    else if (h.kind === 'master' && h.i < 0) {
+      const n = Scene.clone(cur); n.master.push({ t, fade: 0, bri: Scene.masterAt(cur, t) }); n.master.sort((a, b) => a.t - b.t);
+      sel = { kind: 'master', keys: [], mark: -1, master: n.master.findIndex((k) => k.t === t) }; tab = 'key';
+      commit(n);
+    }
+  });
+  tl.addEventListener('wheel', (e) => {
+    if (!cur) return;
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) { zoom(e.deltaY > 0 ? 1.25 : 0.8, evXY(e)[0]); return; }
+    view.t0 = clamp(view.t0 + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * view.mpp, 0, Math.max(0, cur.len - 1000));
+    draw();
+  }, { passive: false });
+
+  function addKeyAt(zid, t) {
+    const L = Scene.lookAt(cur, zid, t);
+    const look = L.k >= 0 ? Scene.clone(L.look) : Scene.normLook({ fx: 'solid', c: ['#FFFFFF'] });
+    const n = Scene.ops.setKey(cur, zid, t, look, 0);
+    sel = { kind: 'keys', keys: [{ zid, t: clamp(Math.round(t), 0, cur.len - 1) }], mark: -1, master: -1 }; selZone = zid; tab = 'key';
+    commit(n);
+    setStatus('Точка в ' + fmt(t) + ' — вид скопирован с предыдущей; поменяйте справа');
+  }
+  function addMarkAt(t) {
+    const n = Scene.clone(cur);
+    const m = { t, name: 'Метка ' + (cur.marks.length + 1), stop: false };
+    n.marks.push(m); n.marks.sort((a, b) => a.t - b.t);
+    sel = { kind: 'mark', keys: [], mark: n.marks.indexOf(m), master: -1 }; tab = 'key';
+    commit(n);
+  }
+  $('addKey').onclick = () => { if (!cur) return; const z = selZone || (sel.keys[0] && sel.keys[0].zid) || cur.zones[0].id; addKeyAt(z, clamp(snapT(pos), 0, cur.len - 1)); };
+  $('addMark').onclick = () => { if (cur) addMarkAt(clamp(snapT(pos), 0, cur.len)); };
+
+  // клавиатура
+  function deleteSel() {
+    if (!cur) return;
+    if (sel.kind === 'keys' && sel.keys.length) { const n = Scene.ops.removeKeys(cur, sel.keys); sel.keys = []; commit(n); setStatus('Точки удалены'); }
+    else if (sel.kind === 'mark') { const n = Scene.clone(cur); n.marks.splice(sel.mark, 1); sel.mark = -1; commit(n); }
+    else if (sel.kind === 'master') { const n = Scene.clone(cur); n.master.splice(sel.master, 1); sel.master = -1; commit(n); }
+  }
+  function copySel() {
+    if (sel.kind !== 'keys' || !sel.keys.length) return;
+    const t0 = Math.min(...sel.keys.map((k) => k.t));
+    clip = sel.keys.map((k) => { const kf = cur.tracks[k.zid].find((m) => m.t === k.t); return { zid: k.zid, dt: k.t - t0, fade: kf.fade, look: Scene.clone(kf.look) }; });
+    setStatus('Скопировано точек: ' + clip.length + ' — Ctrl+V вставит в позицию курсора');
+  }
+  function paste() {
+    if (!clip || !cur) return;
+    const zones = [...new Set(clip.map((c) => c.zid))];
+    // все дорожки есть — на свои; одна дорожка в буфере и выбрана другая — на выбранную
+    const remap = zones.length === 1 && selZone ? { [zones[0]]: selZone } : {};
+    let n = cur; const keys = [];
+    clip.forEach((c) => {
+      const zid = remap[c.zid] || c.zid;
+      if (!n.zones.some((z) => z.id === zid)) return;
+      const t = clamp(snapT(pos) + c.dt, 0, n.len - 1);
+      n = Scene.ops.setKey(n, zid, t, c.look, c.fade); keys.push({ zid, t });
+    });
+    if (!keys.length) { setStatus('Некуда вставить: таких дорожек нет — выберите дорожку щелчком по названию', true); return; }
+    sel = { kind: 'keys', keys, mark: -1, master: -1 }; tab = 'key';
+    commit(n); setStatus('Вставлено точек: ' + keys.length);
+  }
+  function nudge(dir) {
+    const step = snap || 100;
+    if (sel.kind === 'keys' && sel.keys.length) { const r = Scene.ops.moveKeys(cur, sel.keys, dir * step); sel.keys = r.keys; commit(r.scenario, { key: 'nudge' }); }
+    else seekTo(pos + dir * step);
+  }
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName) || '';
+    if (/INPUT|TEXTAREA|SELECT/.test(tag) && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (mod && (k === 'z' || k === 'я')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (mod && (k === 'y' || k === 'н')) { e.preventDefault(); redo(); return; }
+    if (mod && (k === 'c' || k === 'с')) { e.preventDefault(); copySel(); return; }
+    if (mod && (k === 'v' || k === 'м')) { e.preventDefault(); paste(); return; }
+    if (mod && (k === 's' || k === 'ы')) { e.preventDefault(); saveNow(); return; }
+    if (k === ' ') { e.preventDefault(); togglePlay(); return; }
+    if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); return; }
+    if (k === 'home') { e.preventDefault(); seekTo(0); return; }
+    if (k === 'end') { e.preventDefault(); if (cur) seekTo(cur.len); return; }
+    if (k === 'arrowleft' || k === 'arrowright') { e.preventDefault(); nudge(k === 'arrowleft' ? -1 : 1); return; }
+    if (k === 'escape') { sel = { kind: null, keys: [], mark: -1, master: -1 }; renderAll(); }
+  });
+
+  // ---------- предпросмотр ленты ----------
+  const pv = $('pv'), pc = pv.getContext('2d');
+  function drawPreview() {
+    if (!cur) return;
+    const w = pv.clientWidth || 800, n = cur.devices.length, h = 14 + n * 30, dpr = window.devicePixelRatio || 1;
+    if (pv.width !== Math.round(w * dpr) || pv.height !== Math.round(h * dpr)) { pv.width = Math.round(w * dpr); pv.height = Math.round(h * dpr); pv.style.height = h + 'px'; }
+    pc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    pc.fillStyle = '#08090a'; pc.fillRect(0, 0, w, h);
+    const t = player.state === 'play' ? Math.min(player.time(), cur.len - 1) : Math.min(pos, cur.len - 1);
+    cur.devices.forEach((d, i) => {
+      const y = 8 + i * 30, cols = Render.device(cur, d.key, t), lw = (w - 64) / Math.max(1, d.leds);
+      pc.fillStyle = '#9a9ca3'; pc.font = '600 12px system-ui'; pc.textBaseline = 'middle'; pc.fillText(d.key, 8, y + 11);
+      pc.font = '10px system-ui'; pc.fillText(String(d.leds), 26, y + 11);
+      for (let g = 0; g < d.leds; g++) {
+        const c = cols[g], x = 56 + g * lw;
+        pc.fillStyle = 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+        if (lw >= 6) { pc.beginPath(); pc.arc(x + lw / 2, y + 11, Math.min(lw * 0.42, 9), 0, 7); pc.fill(); }
+        else pc.fillRect(x, y + 3, Math.max(1, lw - 0.5), 16);
+      }
+    });
+  }
+
+  // ---------- правая колонка ----------
+  function renderTabs() { [...$('tabs').children].forEach((b) => b.classList.toggle('on', b.dataset.tab === tab)); }
+  $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.tab; renderInsp(); };
+  function field(label, node, title) { const f = el('label', 'field'); f.style.display = 'block'; f.append(el('span', '', label), node); if (title) f.title = title; return f; }
+  function num(v, step, min, max, on) { const i = el('input'); i.type = 'number'; i.step = step; i.min = min; i.max = max; i.value = v; i.addEventListener('input', () => { const x = parseFloat(i.value); if (isFinite(x)) on(x); }); return i; }
+  function range(v, min, max, on, fmtv) {
+    const w = el('div', 'row'), r = el('input'), o = el('small', '', fmtv(v));
+    r.type = 'range'; r.min = min; r.max = max; r.value = v; r.className = 'grow';
+    r.addEventListener('input', () => { o.textContent = fmtv(+r.value); on(+r.value); });
+    w.append(r, o); return w;
+  }
+  function colorPick(hex, on) {
+    const w = el('div', 'row'), c = el('input'), t = el('input');
+    c.type = 'color'; c.value = hex.toLowerCase(); t.type = 'text'; t.value = hex; t.maxLength = 7; t.style.width = '90px';
+    c.addEventListener('input', () => { t.value = c.value.toUpperCase(); on(c.value.toUpperCase()); });
+    t.addEventListener('input', () => { const v = Scene.color(t.value); if (v) { c.value = v.toLowerCase(); on(v); } });
+    w.append(c, t); return w;
+  }
+  function selKeyframes() { return sel.keys.map((k) => (cur.tracks[k.zid] || []).find((m) => m.t === k.t)).filter(Boolean); }
+  function patchSel(patch, key) {
+    const n = Scene.ops.patchKeys(cur, sel.keys, patch);
+    commit(n, { key, keepInspector: true });
+  }
+  function renderInsp() {
+    renderTabs();
+    const box = $('insp'); box.textContent = '';
+    if (!cur) return;
+    if (tab === 'key') inspKey(box);
+    else if (tab === 'scn') inspScn(box);
+    else if (tab === 'strip') inspStrip(box);
+    else inspDevs(box);
+  }
+  function inspKey(box) {
+    if (sel.kind === 'mark') {
+      const m = cur.marks[sel.mark];
+      box.append(el('h2', '', 'Метка'));
+      const nm = el('input'); nm.type = 'text'; nm.value = m.name; nm.maxLength = 40; nm.style.width = '100%';
+      nm.addEventListener('input', () => { const n = Scene.clone(cur); n.marks[sel.mark].name = nm.value; commit(n, { key: 'mname', keepInspector: true }); });
+      box.append(field('Название (видно на пульте)', nm));
+      box.append(field('Время, с', num(secs(m.t), 0.1, 0, secs(cur.len), (v) => { const n = Scene.clone(cur); const mm = n.marks[sel.mark]; mm.t = clamp(Math.round(v * 1000), 0, n.len); n.marks.sort((a, b) => a.t - b.t); sel.mark = n.marks.indexOf(mm); commit(n, { key: 'mt', keepInspector: true }); })));
+      const st = el('input'); st.type = 'checkbox'; st.checked = m.stop;
+      st.onchange = () => { const n = Scene.clone(cur); n.marks[sel.mark].stop = st.checked; commit(n, { keepInspector: true }); };
+      const l = el('label'); l.append(st, document.createTextNode('Остановиться и ждать кнопку «Дальше»')); box.append(l);
+      box.append(el('div', 'hint', 'Метки видны на пульте: по ним можно прыгать. Метка с остановкой ставит сценарий на паузу — свет и эффекты остаются, пока оператор не нажмёт «Дальше».'));
+      const d = el('button', '', 'Удалить метку'); d.onclick = deleteSel; box.append(d);
+      return;
+    }
+    if (sel.kind === 'master') {
+      const k = cur.master[sel.master];
+      box.append(el('h2', '', 'Общая яркость'));
+      const upd = (f, key) => { const n = Scene.clone(cur); f(n.master[sel.master]); n.master.sort((a, b) => a.t - b.t); commit(n, { key, keepInspector: true }); };
+      box.append(field('Время, с', num(secs(k.t), 0.1, 0, secs(cur.len), (v) => upd((q) => { q.t = clamp(Math.round(v * 1000), 0, cur.len - 1); }, 'mst'))));
+      box.append(field('Переход, с', num(secs(k.fade), 0.1, 0, 600, (v) => upd((q) => { q.fade = clamp(Math.round(v * 1000), 0, 600000); }, 'msf'))));
+      box.append(field('Яркость', range(k.bri, 0, 255, (v) => upd((q) => { q.bri = v; }, 'msb'), (v) => Math.round(v / 2.55) + ' %')));
+      box.append(el('div', 'hint', 'Умножается на яркость участков и на ползунок «Яркость сценария» на пульте.'));
+      const d = el('button', '', 'Удалить точку'); d.onclick = deleteSel; box.append(d);
+      return;
+    }
+    const kfs = selKeyframes();
+    if (!kfs.length) {
+      box.append(el('h2', '', 'Точка'));
+      box.append(el('div', 'hint', 'Двойной щелчок по дорожке — новая точка (вид копируется с предыдущей). Щелчок — выбрать, Shift — добавить к выбору, перетаскивание — сдвиг. Точка держит свой вид до следующей точки дорожки; «Переход» — плавная смена к ней.'));
+      box.append(el('div', 'hint', 'Дорожки — участки ленты (вкладка «Лента»). Верхние строки: метки и общая яркость.'));
+      return;
+    }
+    const k = kfs[0], L = k.look, E = EFF[L.fx] || EFF.solid;
+    box.append(el('h2', '', kfs.length > 1 ? 'Выбрано точек: ' + kfs.length + ' (правка — во всех)' : 'Точка · ' + (cur.zones.find((z) => z.id === sel.keys[0].zid) || {}).name));
+    if (kfs.length === 1) {
+      box.append(field('Время, с', num(secs(k.t), 0.1, 0, secs(cur.len), (v) => {
+        const now = selKeyframes()[0]; if (!now) return;
+        const r = Scene.ops.moveKeys(cur, sel.keys, clamp(Math.round(v * 1000), 0, cur.len - 1) - now.t); sel.keys = r.keys; commit(r.scenario, { key: 'kt', keepInspector: true });
+      })));
+    }
+    box.append(field('Переход от прошлой точки, с', num(secs(k.fade), 0.1, 0, 600, (v) => patchSel({ fade: Math.round(v * 1000) }, 'fade'))));
+    const fxSel = el('select'); fxSel.style.width = '100%';
+    Scene.FX_ORDER.forEach((id) => { const o = el('option', '', EFF[id].name); o.value = id; fxSel.appendChild(o); });
+    fxSel.value = L.fx;
+    fxSel.onchange = () => { patchSel({ look: { fx: fxSel.value } }); renderInsp(); };
+    box.append(field('Эффект', fxSel));
+    if (L.fx === 'wled') {
+      const w = el('input'); w.type = 'text'; w.setAttribute('list', 'wfxList'); w.value = L.wfx || ''; w.style.width = '100%';
+      w.addEventListener('input', () => patchSel({ look: { wfx: w.value } }, 'wfx'));
+      box.append(field('Эффект WLED (имя как в WLED)', w));
+      box.append(field('Палитра WLED (номер, 0 — по умолчанию)', num(L.pal || 0, 1, 0, 255, (v) => patchSel({ look: { pal: v } }, 'pal'))));
+    }
+    if (E.cols >= 1 || L.fx === 'wled') box.append(field(E.cols === 2 ? 'Цвет 1' : 'Цвет', colorPick(L.c[0], (v) => patchSel({ look: { c: [v, null] } }, 'c0'))));
+    if (E.cols === 2) box.append(field(L.fx === 'gradfix' || L.fx === 'gradient' ? 'Цвет 2 (конец градиента)' : 'Цвет 2 (фон)', colorPick(L.c[1], (v) => patchSel({ look: { c: [null, v] } }, 'c1'))));
+    if (L.fx !== 'off') box.append(field('Яркость участка', range(L.bri, 0, 255, (v) => patchSel({ look: { bri: v } }, 'bri'), (v) => Math.round(v / 2.55) + ' %')));
+    if (E.sx) box.append(field('Скорость', range(L.sx, 0, 255, (v) => patchSel({ look: { sx: v } }, 'sx'), (v) => String(v))));
+    if (E.ix) box.append(field(E.ix === 1 ? 'Сила' : E.ix, range(L.ix, 0, 255, (v) => patchSel({ look: { ix: v } }, 'ix'), (v) => String(v))));
+    const hints = {
+      glitch: 'Считает браузер: пока сценарий играет, страница должна быть открыта (на ленте — команды яркости несколько раз в секунду).',
+      gradfix: 'Картинка по светодиодам: переход «Переход» к ней не плавный.',
+      wled: 'Любой эффект контроллера по имени. На экране — условная волна, точный вид — только на ленте («Проба на ленте»).',
+    };
+    if (hints[L.fx]) box.append(el('div', 'hint', hints[L.fx]));
+    else if (E.engine === 'wled' && L.fx !== 'solid') box.append(el('div', 'hint', 'Эффект крутит контроллер; на экране — приближённо.'));
+    const r = el('div', 'row');
+    const cp = el('button', '', 'Копировать вид'); cp.onclick = () => { clip = null; window.__lookClip = Scene.clone(L); setStatus('Вид скопирован — «Вставить вид» в другой точке'); };
+    const ps = el('button', '', 'Вставить вид'); ps.onclick = () => { if (window.__lookClip) { patchSel({ look: window.__lookClip }); renderInsp(); } };
+    const d = el('button', '', 'Удалить'); d.onclick = deleteSel;
+    r.append(cp, ps, d); box.append(r);
+  }
+  function inspScn(box) {
+    box.append(el('h2', '', 'Сценарий'));
+    box.append(field('Длина, с', num(secs(cur.len), 1, 1, 14400, (v) => commit(Scene.ops.setLen(cur, Math.round(v * 1000)), { key: 'len', keepInspector: true })), 'Точки после конца удаляются (Отменить — вернёт)'));
+    const end = el('select'); [['hold', 'Оставить свет как есть'], ['loop', 'Сначала (по кругу)'], ['off', 'Погасить']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; end.appendChild(o); });
+    end.value = cur.end; end.onchange = () => { const n = Scene.clone(cur); n.end = end.value; commit(n, { keepInspector: true }); };
+    box.append(field('В конце', end));
+    const note = el('textarea'); note.value = cur.note; note.maxLength = 2000;
+    note.addEventListener('input', () => { const n = Scene.clone(cur); n.note = note.value; commit(n, { key: 'note', keepInspector: true }); });
+    box.append(field('Заметка (для себя)', note));
+    const nk = Object.keys(cur.tracks).reduce((m, z) => m + cur.tracks[z].length, 0);
+    box.append(el('div', 'hint', 'Точек: ' + nk + ' · меток: ' + cur.marks.length + ' · зон: ' + cur.zones.length + ' · контроллеров: ' + cur.devices.length));
+    box.append(el('div', 'hint', 'Изменён: ' + new Date(cur.updated).toLocaleString() + ' · номер: ' + cur.id));
+  }
+  function inspStrip(box) {
+    const upd = (f, key) => {
+      const n = Scene.clone(cur); f(n);
+      const bad = n.zones.find((z) => { const d = n.devices.find((q) => q.key === z.dev); return !(z.stop > z.start) || z.start < 0 || (d && z.stop > d.leds); });
+      if (bad) { setStatus('Зона «' + bad.name + '»: «с» должно быть не больше «по» и в пределах ленты — не применено', true); return; }
+      const r = Scene.validate(n); if (r.ok) commit(r.scenario, { key, keepInspector: !!key }); if (!key) renderInsp();
+    };
+    box.append(el('h2', '', 'Контроллеры сценария'));
+    const tdv = el('table');
+    cur.devices.forEach((d, i) => {
+      const tr = el('tr');
+      const key = el('td', '', d.key); key.style.fontWeight = '600';
+      const nm = el('input'); nm.type = 'text'; nm.value = d.name; nm.placeholder = 'имя в WLED'; nm.title = 'Имя контроллера (WLED). По нему пульт находит нужный контроллер';
+      nm.addEventListener('input', () => upd((n) => { n.devices[i].name = nm.value; }, 'dn' + i));
+      const leds = num(d.leds, 1, 1, Scene.LIMITS.leds, (v) => upd((n) => { const nn = clamp(Math.round(v), 1, Scene.LIMITS.leds); n.devices[i].leds = nn; n.zones.forEach((z) => { if (z.dev === d.key) { z.stop = Math.min(z.stop, nn); z.start = Math.min(z.start, nn - 1); } }); }, 'dl' + i));
+      leds.title = 'Светодиодов';
+      const x = el('button', '', '×'); x.title = 'Убрать контроллер (его зоны перейдут к первому)'; x.disabled = cur.devices.length < 2;
+      x.onclick = () => upd((n) => { n.devices.splice(i, 1); });
+      const a = el('td'); a.append(nm); const b = el('td'); b.append(leds); const c = el('td'); c.append(x);
+      tr.append(key, a, b, c); tdv.append(tr);
+    });
+    box.append(tdv);
+    const r1 = el('div', 'row');
+    const addD = el('button', '', '+ Контроллер'); addD.disabled = cur.devices.length >= Scene.LIMITS.devices;
+    addD.onclick = () => upd((n) => { let c = 65; while (n.devices.some((d) => d.key === String.fromCharCode(c))) c++; n.devices.push({ key: String.fromCharCode(c), name: '', ip: '', leds: 60 }); });
+    const take = el('button', '', 'Взять с подключённых');
+    take.title = 'Контроллеры сценария = отмеченные на вкладке «Контроллеры» (имя, IP, число светодиодов)';
+    take.onclick = () => {
+      const on = fleet.selOnline();
+      if (!on.length) { setStatus('Нет подключённых контроллеров (вкладка «Контроллеры»)', true); return; }
+      upd((n) => {
+        on.slice(0, Scene.LIMITS.devices).forEach((d, i) => {
+          const info = d.client.info, v = { key: (n.devices[i] && n.devices[i].key) || String.fromCharCode(65 + i), name: fleet.name(d), ip: d.ip, leds: info ? info.leds.count : 60 };
+          if (n.devices[i]) Object.assign(n.devices[i], v); else n.devices.push(v);
+        });
+        n.devices = n.devices.slice(0, Math.max(on.length, 1));
+        n.zones.forEach((z) => { const d = n.devices.find((q) => q.key === z.dev); if (d) z.stop = Math.min(z.stop, d.leds); });
+      });
+      setStatus('Контроллеры сценария взяты с подключённых: ' + on.length);
+    };
+    r1.append(addD, take); box.append(r1);
+
+    box.append(el('h2', '', 'Зоны (дорожки)'));
+    cur.devices.forEach((d) => {
+      const bar = el('div', 'zbar'); bar.title = 'Контроллер ' + d.key + ': ' + d.leds + ' светодиодов';
+      Scene.zonesOf(cur, d.key).forEach((z, i) => { const s = el('i'); s.style.left = (z.start / d.leds * 100) + '%'; s.style.width = ((z.stop - z.start) / d.leds * 100) + '%'; s.style.background = 'hsl(' + (i * 67 % 360) + ',60%,50%)'; s.title = z.name; bar.append(s); });
+      box.append(el('small', '', 'Контроллер ' + d.key), bar);
+    });
+    const tz = el('table');
+    tz.append((() => { const h = el('tr'); ['Название', 'Контр.', 'с', 'по', ''].forEach((t) => h.append(el('td', 'hint', t))); return h; })());
+    cur.zones.forEach((z, i) => {
+      const tr = el('tr');
+      const nm = el('input'); nm.type = 'text'; nm.value = z.name; nm.maxLength = 40;
+      nm.addEventListener('input', () => upd((n) => { n.zones[i].name = nm.value; }, 'zn' + i));
+      const dv = el('select'); cur.devices.forEach((d) => { const o = el('option', '', d.key); o.value = d.key; dv.append(o); }); dv.value = z.dev;
+      dv.onchange = () => upd((n) => { const d = n.devices.find((q) => q.key === dv.value); n.zones[i].dev = dv.value; n.zones[i].stop = Math.min(n.zones[i].stop, d.leds); });
+      const s0 = num(z.start + 1, 1, 1, 2000, (v) => upd((n) => { n.zones[i].start = Math.round(v) - 1; }, 'zs' + i));
+      const s1 = num(z.stop, 1, 1, 2000, (v) => upd((n) => { n.zones[i].stop = Math.round(v); }, 'ze' + i));
+      const ops = el('td'); ops.style.whiteSpace = 'nowrap';
+      const up = el('button', '', '↑'); up.title = 'Выше (нижние зоны рисуются поверх верхних)'; up.disabled = !i;
+      up.onclick = () => upd((n) => { const t = n.zones[i]; n.zones[i] = n.zones[i - 1]; n.zones[i - 1] = t; });
+      const x = el('button', '', '×'); x.title = 'Удалить зону и её точки'; x.disabled = cur.zones.length < 2;
+      x.onclick = () => { if (confirm('Удалить зону «' + z.name + '» и все её точки?')) upd((n) => { n.zones.splice(i, 1); delete n.tracks[z.id]; }); };
+      ops.append(up, x);
+      [nm, dv, s0, s1].forEach((node) => { const td = el('td'); td.append(node); tr.append(td); });
+      tr.append(ops); tz.append(tr);
+    });
+    box.append(tz);
+    const addZ = el('button', '', '+ Зона');
+    addZ.onclick = () => upd((n) => {
+      let k = n.zones.length + 1; while (n.zones.some((z) => z.id === 'z' + k)) k++;
+      const d = n.devices[0], last = Scene.zonesOf(n, d.key).reduce((m, z) => Math.max(m, z.stop), 0);
+      const start = last < d.leds ? last : 0;
+      n.zones.push({ id: 'z' + k, name: 'Зона ' + k, dev: d.key, start, stop: d.leds });
+      n.tracks['z' + k] = [{ t: 0, fade: 0, look: Scene.normLook({ fx: 'off' }) }];
+    });
+    box.append(addZ);
+    box.append(el('div', 'hint', 'Номера светодиодов — с 1, «по» включительно. Зоны одного контроллера могут перекрываться: нижняя в списке рисуется поверх. На ленте зона = участок (сегмент) WLED; при запуске сценария участки раскладываются заново. WLED: не больше 32 участков на контроллер.'));
+  }
+  function inspDevs(box) {
+    box.append(el('h2', '', 'Подключённые контроллеры'));
+    fleet.devices.forEach((d) => {
+      const row = el('div', 'dev');
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = d.sel; cb.onchange = () => fleet.select(d.ip, cb.checked);
+      const info = d.client && d.client.info;
+      row.append(cb, el('span', 'dot' + (d.online ? ' ok' : d.busy ? ' wait' : d.sel ? ' bad' : '')), el('span', 'grow', fleet.name(d)), el('small', '', d.ip + (info ? ' · ' + info.leds.count : '')));
+      const x = el('button', '', '×'); x.title = 'Убрать из списка'; x.onclick = () => { fleet.remove(d.ip); renderInsp(); };
+      row.append(x); box.append(row);
+    });
+    if (!fleet.devices.length) box.append(el('div', 'hint', 'Пусто. Добавьте IP контроллера.'));
+    const r = el('div', 'row');
+    const ip = el('input'); ip.type = 'text'; ip.placeholder = 'IP, например 192.168.1.50'; ip.className = 'grow';
+    const add = el('button', 'main', 'Добавить');
+    add.onclick = () => { const d = fleet.add(ip.value); if (d) { ip.value = ''; fleet.connect(d).then((ok) => setStatus(ok ? 'Подключено: ' + fleet.name(d) : 'Нет ответа от ' + d.ip, !ok)); } };
+    ip.addEventListener('keydown', (e) => { if (e.key === 'Enter') add.onclick(); });
+    r.append(ip, add); box.append(r);
+    const nb = el('button', '', 'Соседи из WLED');
+    nb.onclick = async () => {
+      let k = 0;
+      await Promise.all(fleet.online().map(async (d) => { try { (await d.client.getNodes(3000)).forEach((x) => { if (!fleet.get(x.ip)) { fleet.add(x.ip, { sel: false }); k++; } }); } catch (e) { /* старый WLED */ } }));
+      setStatus(k ? 'Добавлено соседей: ' + k + ' — отметьте нужные' : 'Новых соседей нет (WLED: Config → Sync Interfaces → Discovery)');
+      renderInsp();
+    };
+    box.append(nb);
+    box.append(el('h2', '', 'Куда играет сценарий'));
+    const m = mapped(), map = fleet.getMap();
+    cur.devices.forEach((sd) => {
+      const row = el('div', 'row');
+      const s = el('select'); s.className = 'grow';
+      const auto = el('option', '', 'авто: ' + (m[sd.key] ? fleet.name(m[sd.key]) : 'не найден')); auto.value = ''; s.append(auto);
+      fleet.devices.forEach((d) => { const o = el('option', '', fleet.name(d) + ' · ' + d.ip); o.value = d.ip; s.append(o); });
+      s.value = map[sd.key] && fleet.get(map[sd.key]) ? map[sd.key] : '';
+      s.onchange = () => { fleet.setMap(sd.key, s.value); if (proba) cur.devices.forEach((d) => player.resync(d.key)); renderInsp(); renderHeadDev(); };
+      row.append(el('b', '', sd.key), s); box.append(row);
+      const d = m[sd.key], info = d && d.client && d.client.info;
+      if (info && info.leds.count !== sd.leds) box.append(el('div', 'warn', 'В сценарии ' + sd.leds + ' светодиодов, у контроллера ' + info.leds.count + ' — поправьте на вкладке «Лента».'));
+    });
+    box.append(el('div', 'hint', 'Авто: по имени контроллера из вкладки «Лента», потом по IP, иначе — отмеченный. Выбор запоминается в этом браузере.'));
+    const pr = el('label'); const pc2 = el('input'); pc2.type = 'checkbox'; pc2.checked = proba; pc2.onchange = () => setProba(pc2.checked);
+    pr.append(pc2, document.createTextNode(' Проба на ленте')); box.append(pr);
+  }
+  function renderHeadDev() {
+    const on = fleet.selOnline().length, sel = fleet.selected().length;
+    $('hdot').className = 'dot' + (on ? ' ok' : sel ? ' bad' : '');
+    const m = mapped(), keys = cur ? cur.devices.map((d) => d.key) : [];
+    const miss = keys.filter((k) => !(m[k] && m[k].online));
+    $('hdev').textContent = !sel ? 'нет контроллеров' : on + ' из ' + sel + ' на связи' + (proba && miss.length ? ' · не найден: ' + miss.join(', ') : '');
+    const names = new Set();
+    fleet.online().forEach((d) => (d.client.effectNames || []).forEach((n) => names.add(n)));
+    if (!names.size && window.WledMock) WledMock.EFFECTS.forEach((n) => names.add(n));
+    const sig = [...names].join('|');
+    if ($('wfxList').dataset.sig !== sig) { $('wfxList').dataset.sig = sig; $('wfxList').textContent = ''; names.forEach((n) => { const o = el('option'); o.value = n; $('wfxList').append(o); }); }
+  }
+  function renderAll(o) {
+    o = o || {};
+    if (cur && document.activeElement !== $('name')) $('name').value = cur.name;
+    renderLib(); renderTransport(); renderHeadDev();
+    if (!o.keepInspector) renderInsp();
+    draw();
+  }
+
+  // ---------- связь ----------
+  fleet.on((type, d) => {
+    if (type === 'online' && proba && d && cur) cur.devices.forEach((sd) => { if (mapped()[sd.key] === d) player.resync(sd.key); });
+    if (type === 'reset' && proba && d && cur) cur.devices.forEach((sd) => { if (mapped()[sd.key] === d) player.resync(sd.key); });
+    if (type === 'offline') setStatus('Связь с ' + fleet.name(d) + ' потеряна — повторяю…', true);
+    if (type === 'online') { setStatus('На связи: ' + fleet.name(d)); }
+    clearTimeout(timers.dev); timers.dev = setTimeout(() => {
+      renderHeadDev();
+      const sig = JSON.stringify(fleet.devices.map((x) => [x.ip, x.online, x.busy, x.sel, fleet.name(x), x.client && x.client.info && x.client.info.leds.count]));
+      if (tab === 'devs' && sig !== timers.devSig) renderInsp();
+      timers.devSig = sig;
+    }, 150);
+  });
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'signaly-light.lib') {
+      lib.load(); renderLib();
+      const s = cur && lib.get(cur.id);
+      if (s && !dirty && s.updated !== cur.updated) { setCur(Scene.clone(s)); setStatus('Сценарий изменён в другой вкладке — загружен'); }
+    }
+  });
+  window.addEventListener('beforeunload', saveNow);
+  window.addEventListener('resize', () => draw());
+
+  // ---------- старт ----------
+  function start() {
+    if (MOCK && window.WledMock) {
+      fleet.setFetch(WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }));
+      window.__mockFetch = fleet.fetch;
+    }
+    fleet.load();
+    if (MOCK && !fleet.devices.length) fleet.add('192.168.1.50');
+    else if (!MOCK && location.protocol === 'http:' && location.host) fleet.add(location.host, { first: true });
+    fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d).then((ok) => { if (ok && d === fleet.selOnline()[0]) syncCtl(false); }); });
+    fleet.start();
+    const r = lib.load();
+    if (r && !r.ok) setStatus('Библиотека в браузере была испорчена — сохранена копия, начата новая', true);
+    let id = LS.get('ed.cur', '');
+    if (!lib.get(id)) id = (lib.list()[0] || {}).id;
+    if (id) open(id); else $('new').onclick();
+    if (!r || r.ok) setStatus('Готово · сценариев: ' + lib.list().length + (MOCK ? ' · заглушка контроллеров' : ''));
+    requestAnimationFrame(frame);
+    window.__ed = { get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, player, lib, fleet, view, xOf, rows, LABEL_W };
+  }
+  start();
+})();
+</script>
+</body>
+</html>
