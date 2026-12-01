@@ -29,6 +29,8 @@
     background: #262930; color: var(--text); border: 1px solid var(--line); border-radius: 10px;
     padding: 10px 14px; font: inherit; min-height: 44px; min-width: 44px; cursor: pointer; touch-action: manipulation; }
   button:active { transform: scale(.97); }
+  button:disabled { opacity: .4; cursor: default; }
+  label > input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); vertical-align: middle; margin: 0 8px 0 0; }
   button.main, button.cur { background: var(--acc); color: #1a1205; border-color: var(--acc); font-weight: 600; }
   .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--bad); flex: none; }
   .dot.ok { background: var(--ok); }
@@ -91,10 +93,62 @@
   .led.none { opacity: .25; }
   .led.on { outline: 2px solid #fff; outline-offset: 0; }
   #ledInfo { margin: 4px 0; }
+  /* аварийный свет и сценарии */
+  #emBar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; padding: 6px 0 10px; background: var(--bg); }
+  #emBar button { flex: 1 1 0; min-height: 56px; font-weight: 700; font-size: 17px; }
+  #emOn { background: #f4efe2; color: #121212; border-color: #f4efe2; }
+  #emOff { background: #3a1214; color: #ffc2c2; border-color: #6b2226; }
+  #emBar.on #emOn { outline: 3px solid var(--acc); outline-offset: 2px; }
+  #scnProg { height: 10px; background: #000; border-radius: 5px; overflow: hidden; margin: 10px 0 6px; border: 1px solid var(--line); }
+  #scnFill { height: 100%; width: 0; background: var(--acc); }
+  #scnPlay { font-size: 20px; min-height: 64px; }
+  #scnStop { font-size: 18px; min-height: 64px; flex: 0 0 32%; }
+  #scnTime { font-size: 24px; text-align: center; color: var(--text); margin: 2px 0 8px; }
+  #scnWait { display: none; background: #4a3300; color: #ffd27a; border-radius: 10px; padding: 10px; margin: 6px 0; font-weight: 600; text-align: center; }
+  #scnWait.on { display: block; }
+  #scnMap { font-size: 13px; color: var(--dim); }
+  #scnMap .no { color: var(--bad); font-weight: 600; }
+  #scnMsg.bad, #status.bad { color: var(--bad); }
+  #scnCard select { min-width: 0; }
+  #wakeVid { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; opacity: .01; pointer-events: none; }
+  a { color: var(--acc); }
+  /* ночной режим: всё в тусклом красном — глаза не слепнут в тёмном зале */
+  html.night { filter: brightness(.55) sepia(1) saturate(5) hue-rotate(-50deg); background: #000; }
+  html.night .dot:not(.ok) { background: transparent; border: 2px solid #ff6b6b; } /* без цвета: нет связи — пустой кружок */
 </style>
 </head>
 <body>
 <h1><span class="dot" id="dot"></span> Свет</h1>
+
+<div id="emBar">
+  <button id="emOn" title="Остановить сценарий и включить ровный свет на всех контроллерах">Аварийный свет</button>
+  <button id="emOff" title="Остановить сценарий и погасить все контроллеры">Погасить всё</button>
+</div>
+
+<section class="card" id="scnCard">
+  <h2>Сценарии</h2>
+  <div class="row">
+    <select id="scnSel" class="grow" aria-label="Сценарий"></select>
+    <button id="scnRefresh" title="Взять сценарии из памяти контроллера">⟳</button>
+    <button id="scnImp" title="Открыть файл сценария">Файл…</button>
+    <input type="file" id="scnFile" accept=".json,application/json" multiple hidden>
+  </div>
+  <div id="scnMap"></div>
+  <div id="scnProg"><div id="scnFill"></div></div>
+  <div class="val" id="scnTime">0:00 / 0:00</div>
+  <div id="scnWait"></div>
+  <div class="row">
+    <button id="scnPlay" class="main grow">▶ Пуск</button>
+    <button id="scnStop">⏹ Стоп</button>
+  </div>
+  <div class="chips" id="scnMarks" style="margin-top:10px"></div>
+  <div class="row">
+    <label for="scnDim" class="val">Яркость сценария</label>
+    <input type="range" id="scnDim" class="grow" min="5" max="100" value="100">
+    <span class="val" id="scnDimVal">100%</span>
+  </div>
+  <div id="scnMsg" class="hint"></div>
+</section>
 
 <section class="card">
   <h2>Устройства</h2>
@@ -171,10 +225,17 @@
       <button id="fxBlink" data-fx="blink">Мигание</button>
     </div>
     <div class="row" style="margin-top:8px">
+      <select id="fxMore" class="grow" aria-label="Ещё эффекты"><option value="">Ещё эффекты…</option></select>
+    </div>
+    <div class="row" style="margin-top:8px">
       <label for="fxSpeed" class="val">Скорость</label>
       <input type="range" id="fxSpeed" class="grow" min="0" max="255" value="128">
     </div>
     <div class="val" id="fxSpeedVal"></div>
+    <div class="row" style="margin-top:8px">
+      <label for="fxInt" class="val">Сила</label>
+      <input type="range" id="fxInt" class="grow" min="0" max="255" value="128">
+    </div>
     <div class="row" style="margin-top:8px">
       <input type="color" id="fxC2" value="#000000">
       <label for="fxC2" class="grow val">Второй цвет (первый — выбранный цвет выше)</label>
@@ -235,10 +296,30 @@
       <label class="grow" for="steps">Шагов яркости (ползунок и −/+)</label>
       <select id="steps"><option>20</option><option>100</option><option>255</option></select>
     </div>
+    <div class="row"><label class="grow"><input type="checkbox" id="night"> Ночной режим (тусклый красный экран)</label></div>
+    <div class="row"><label class="grow"><input type="checkbox" id="wake"> Не гасить экран телефона</label></div>
+    <div class="row" style="margin-top:6px">
+      <label class="grow" for="emColor">Аварийный свет: цвет</label>
+      <input type="color" id="emColor" value="#ffdbba">
+    </div>
+    <div class="row">
+      <label for="emBri" class="val">яркость</label>
+      <input type="range" id="emBri" class="grow" min="10" max="100" value="80">
+      <span class="val" id="emBriVal">80%</span>
+    </div>
+    <div class="hint">Полный белый на полной яркости — большой ток: ограничьте ток в WLED (Config → LED Preferences → Max current) по блоку питания.</div>
+    <div class="hint" style="margin-top:10px"><a href="editor.htm">Редактор сценариев (на компьютере) →</a></div>
   </section>
 </div>
+<video id="wakeVid" loop playsinline preload="none"></video>
 
 <script src="wled.js"></script>
+<script src="wled-mock.js"></script>
+<script src="scene.js"></script>
+<script src="render.js"></script>
+<script src="player.js"></script>
+<script src="library.js"></script>
+<script src="fleet.js"></script>
 <script>
 (function () {
   'use strict';
@@ -251,11 +332,12 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
   const MOCK = /[?&]mock\b/.test(location.search);
-  let fetchImpl = null;           // заглушка для ?mock
+  let fetchImpl = null;           // заглушка для ?mock (для поиска)
+  const fleet = Fleet.createFleet({ store: { get: LS.get, set: LS.set } });
   let steps = [20, 100, 255].indexOf(LS.get('steps', 255)) >= 0 ? LS.get('steps', 255) : 255;
   let ui = { on: false, bri: 128, rgb: [255, 160, 80] };
-  let dragging = false, pollTimer = null, scanCtl = null;
-  let devs = [];                  // {ip, name, sel, client, online, busy, renaming}
+  let dragging = false, scanCtl = null;
+  var scnReady = false;           // карточка сценариев готова (renderAll зовётся и до неё)
   let activeIp = LS.get('active', '');
   let target = 'all';             // 'all' | 'seg:<id>' | 'leds'
   let ledSel = new Set();         // выбранные светодиоды активного устройства (номера с 0)
@@ -263,38 +345,17 @@
   const sig = {};                 // подписи, чтобы не перерисовывать без нужды
 
   // ---------- устройства ----------
-  const opts = () => (fetchImpl ? { fetch: fetchImpl } : {});
-  function mkDev(ip, name, sel) { return { ip: Wled.normHost(ip), name: name || '', sel: !!sel, client: null, online: false }; }
-  function saveDevs() { LS.set('devices', devs.map((d) => ({ ip: d.ip, name: d.name || '', sel: !!d.sel }))); }
-  function loadDevs() {
-    let l = LS.get('devices', null);
-    if (!Array.isArray(l)) { const h = LS.get('host', ''); l = h ? [{ ip: h, sel: true }] : []; } // список этапа 1
-    devs = l.filter((x) => x && x.ip).map((x) => mkDev(x.ip, x.name, x.sel));
-  }
+  // список устройств, подключение, опрос и восстановление связи — fleet.js
   const info = (d) => (d.client && d.client.info) || null;
   const devName = (d) => d.name || (info(d) && info(d).name) || d.ip;
-  const selOnline = () => devs.filter((d) => d.sel && d.online);
+  const selOnline = () => fleet.selOnline();
   function active() { const s = selOnline(); return s.find((d) => d.ip === activeIp) || s[0] || null; }
 
-  async function connectDev(d) {
-    if (d.busy) return;
-    d.busy = true;
-    if (!d.client) d.client = Wled.createClient(d.ip, opts());
-    let ok = false;
-    try { ok = Wled.isWledInfo(await d.client.getInfo(3000)); } catch (e) { ok = false; }
-    if (ok) {
-      await d.client.loadEffects();
-      try { await d.client.getState(); } catch (e) { /* обновит опрос */ }
-    }
-    d.online = ok; d.busy = false;
-    renderAll();
-  }
+  const connectDev = (d) => fleet.connect(d);
   function addDevice(ip, quiet) {
     ip = Wled.normHost(ip);
     if (!ip) { setStatus('Введите IP контроллера'); return null; }
-    let d = devs.find((x) => x.ip === ip);
-    if (!d) { d = mkDev(ip, '', true); devs.push(d); } else d.sel = true;
-    saveDevs();
+    const d = fleet.add(ip);
     if (!quiet) setStatus('Подключение к ' + ip + '…');
     connectDev(d).then(() => {
       if (!quiet) setStatus(d.online ? 'Добавлено: ' + devName(d) + ' (' + ip + ')' : 'Нет ответа от ' + ip + '. Проверьте IP, Wi-Fi и способ открытия страницы (см. README).');
@@ -302,15 +363,15 @@
     renderAll();
     return d;
   }
-  function setStatus(t) { $('status').textContent = t; }
+  function setStatus(t, bad) { $('status').textContent = t; $('status').classList.toggle('bad', !!bad); }
 
   function renderDevs(force) {
-    if (!force && devs.some((d) => d.renaming)) return;
-    const s = JSON.stringify(devs.map((d) => [d.ip, devName(d), d.sel, d.online, d.busy, d.renaming, info(d) && info(d).leds.count]));
+    if (!force && fleet.devices.some((d) => d.renaming)) return;
+    const s = JSON.stringify(fleet.devices.map((d) => [d.ip, devName(d), d.sel, d.online, d.busy, d.renaming, info(d) && info(d).leds.count]));
     if (!force && s === sig.devs) return;
     sig.devs = s;
     const box = $('devs'); box.textContent = '';
-    devs.forEach((d) => {
+    fleet.devices.forEach((d) => {
       const row = el('div', 'dev'); row.dataset.ip = d.ip;
       if (d.renaming) {
         const inp = el('input', 'ren-in'); inp.type = 'text'; inp.maxLength = 32; inp.value = devName(d);
@@ -318,11 +379,11 @@
         const done = (save) => {
           d.renaming = false;
           if (save) {
-            d.name = inp.value.trim(); saveDevs();
-            if (d.online && d.name) {
-              d.client.setName(d.name).then((r) => setStatus(r ? 'Имя «' + d.name + '» записано в контроллер — его увидят все телефоны.' : 'Имя сохранено только в этом браузере.'),
+            const nm = inp.value.trim();
+            if (d.online && nm) {
+              fleet.rename(d.ip, nm).then((r) => setStatus(r ? 'Имя «' + d.name + '» записано в контроллер — его увидят все телефоны.' : 'Имя сохранено только в этом браузере.'),
                 () => setStatus('Имя сохранено только в этом браузере: контроллер не принял.'));
-            }
+            } else fleet.rename(d.ip, nm);
           }
           renderDevs(true);
         };
@@ -334,7 +395,7 @@
       }
       const lab = el('label');
       const cb = el('input', 'sel'); cb.type = 'checkbox'; cb.checked = d.sel;
-      cb.onchange = () => { d.sel = cb.checked; saveDevs(); if (d.sel && !d.online) connectDev(d); renderAll(); };
+      cb.onchange = () => { fleet.select(d.ip, cb.checked); renderAll(); };
       const dot = el('span', 'dot' + (d.online ? ' ok' : d.busy ? ' wait' : ''));
       const dn = el('span', 'dn'); const i = info(d);
       dn.append(el('b', '', devName(d)), el('small', '', d.ip + (i ? ' · ' + i.leds.count + ' светодиодов · WLED ' + i.ver : d.busy ? ' · подключение…' : ' · нет связи')));
@@ -342,31 +403,30 @@
       const ren = el('button', 'ren', '✎'); ren.title = 'Переименовать';
       ren.onclick = () => { d.renaming = true; renderDevs(true); };
       const del = el('button', 'del', '×'); del.title = 'Убрать из списка';
-      del.onclick = () => { devs = devs.filter((x) => x !== d); saveDevs(); renderAll(); };
+      del.onclick = () => { fleet.remove(d.ip); renderAll(); };
       row.append(lab, ren, del); box.appendChild(row);
     });
   }
 
   function renderHead() {
-    const on = selOnline(), sel = devs.filter((d) => d.sel);
-    $('dot').className = 'dot' + (on.length ? ' ok' : devs.some((d) => d.busy) ? ' wait' : '');
+    const on = selOnline(), sel = fleet.selected();
+    $('dot').className = 'dot' + (on.length ? ' ok' : fleet.devices.some((d) => d.busy) ? ' wait' : '');
     $('controls').classList.toggle('lock', !on.length);
-    if (!devs.length) setStatus('Добавьте контроллер: IP, «Соседи» или «Найти в сети».');
+    if (!fleet.devices.length) setStatus('Добавьте контроллер: IP, «Соседи» или «Найти в сети».');
     else if (!sel.length) setStatus('Отметьте устройство в списке.');
   }
 
-  // ---------- опрос ----------
-  function startPoll() {
-    clearInterval(pollTimer);
-    pollTimer = setInterval(async () => {
-      await Promise.all(devs.map(async (d) => {
-        if (d.busy || (d.client && !d.client.idle) || (dragging && d.sel)) return;
-        if (!d.online) { if (d.sel) await connectDev(d); return; }
-        try { await d.client.getState(); } catch (e) { d.online = false; }
-      }));
-      if (!dragging) renderAll();
-    }, 5000);
-  }
+  // ---------- опрос: fleet.js (живые — раз в 5 с, потерянные — раз в 3 с) ----------
+  let renderTimer = null;
+  function renderSoon() { if (renderTimer) return; renderTimer = setTimeout(() => { renderTimer = null; if (!dragging) renderAll(); }, 60); }
+  fleet.on((type, d) => {
+    if (type === 'offline') setStatus('Связь с «' + devName(d) + '» потеряна — повторяю…', true);
+    if (type === 'online') setStatus(d.everOnline ? 'Связь с «' + devName(d) + '» восстановлена' : 'Подключено: ' + devName(d));
+    if (type === 'online') d.everOnline = true;
+    if (type === 'reset') setStatus('Контроллер «' + devName(d) + '» перезагрузился' + (player.state !== 'stop' ? ' — сценарий отправлен заново' : ''));
+    if ((type === 'online' || type === 'reset') && d) resyncDev(d);
+    renderSoon();
+  });
 
   // ---------- состояние активного → экран ----------
   function segsA() { const a = active(); return a ? Wled.segsOf(a.client.state) : []; }
@@ -387,6 +447,7 @@
       if (s) ui.rgb = Wled.segColor(s);
     }
     renderPower(); renderBri(); renderColor(true); renderTargets(); renderFx(); renderSegs(); renderLeds();
+    if (scnReady) renderScn();
   }
   // команда устройству; ошибка — в строку состояния
   function run(p, after) {
@@ -551,7 +612,12 @@
     const a = active(); if (!a) return 'solid';
     const s = target === 'all' ? segsA()[0] : targetSeg(); if (!s) return 'solid';
     const e = a.client.effects;
-    const k = s.fx === e.blink ? 'blink' : s.fx === e.gradient ? 'gradient' : 'solid';
+    let k = s.fx === e.blink ? 'blink' : s.fx === e.gradient ? 'gradient' : 'solid';
+    if (k === 'solid' && s.fx !== e.solid) {
+      const nm = (a.client.effectNames || [])[s.fx];
+      const cat = Scene.FX_ORDER.find((id) => Scene.EFFECTS[id].wled === nm && Scene.EFFECTS[id].engine === 'wled');
+      k = cat ? 'cat:' + cat : nm ? 'wled:' + nm : 'solid';
+    }
     // неподвижный градиент на ленте — это отдельные светодиоды, по fx его не видно
     if (k === 'solid' && fxUser.kind === 'gradient' && fxUser.target === target && Object.keys(a.client.leds).length) return 'gradient';
     return k;
@@ -559,6 +625,7 @@
   function renderFx() {
     if (!dragging) fxKind = fxOfTarget();
     document.querySelectorAll('#fxBtns button').forEach((b) => b.classList.toggle('cur', b.dataset.fx === fxKind));
+    renderFxMore();
     const v = +$('fxSpeed').value;
     $('fxSpeedVal').textContent = v === 0 ? '0 — градиент стоит на месте; мигание — самое медленное' : v + ' из 255';
     $('fxHint').textContent = target === 'leds' ? 'Эффект — для всей ленты или участка: выберите их в «Цвет» выше.'
@@ -568,6 +635,15 @@
     const a = active();
     if (target === 'leds') { setStatus('Эффект — для всей ленты или участка: выберите их в «Цвет».'); return; }
     fxKind = kind; fxUser = { target, kind };
+    if (kind.indexOf(':') > 0) { // эффект из каталога (cat:…) или любой эффект WLED (wled:имя)
+      const i = kind.indexOf(':'), t = kind.slice(0, i), v = kind.slice(i + 1);
+      const look = Scene.normLook({ fx: t === 'cat' ? v : 'wled', wfx: v, c: [C.rgbToHex(ui.rgb), $('fxC2').value], sx: +$('fxSpeed').value, ix: +$('fxInt').value });
+      const put = (c, ids) => c.setSegFx(Player.segFields(c, look), ids);
+      if (target === 'all') each((c) => put(c));
+      else if (a && targetSeg()) run(put(a.client, [targetSeg().id]));
+      renderFx();
+      return;
+    }
     const o = { c1: ui.rgb, c2: C.hexToRgb($('fxC2').value) || [0, 0, 0], speed: +$('fxSpeed').value };
     if (target === 'all') each((c) => c.setEffect(kind, o));
     else if (a && targetSeg()) run(a.client.setEffect(kind, Object.assign({ ids: [targetSeg().id] }, o)));
@@ -577,6 +653,28 @@
   $('fxSpeed').addEventListener('input', () => { renderFx(); if (fxKind !== 'solid') applyFx(fxKind); });
   holdWhileDrag($('fxSpeed'));
   $('fxC2').addEventListener('input', () => { if (fxKind !== 'solid') applyFx(fxKind); });
+  $('fxInt').addEventListener('input', () => { if (fxKind.indexOf(':') > 0) applyFx(fxKind); });
+  holdWhileDrag($('fxInt'));
+  // «Ещё эффекты»: каталог (как в сценариях) и все эффекты контроллера по имени
+  function renderFxMore() {
+    const a = active(), names = (a && a.client.effectNames) || [];
+    const sg = names.join('|');
+    const sel = $('fxMore');
+    if (sel.dataset.sig !== sg) {
+      sel.dataset.sig = sg; sel.textContent = '';
+      sel.appendChild(el('option', '', 'Ещё эффекты…')).value = '';
+      const g1 = el('optgroup'); g1.label = 'Как в сценариях';
+      ['breathe', 'strobe', 'rainbow', 'running', 'sparkle', 'fire'].forEach((id) => { const o = el('option', '', Scene.EFFECTS[id].name); o.value = 'cat:' + id; g1.appendChild(o); });
+      sel.appendChild(g1);
+      if (names.length) {
+        const g2 = el('optgroup'); g2.label = 'Все эффекты WLED';
+        names.forEach((n) => { if (n && n !== 'RSVD' && n !== '-') { const o = el('option', '', n); o.value = 'wled:' + n; g2.appendChild(o); } });
+        sel.appendChild(g2);
+      }
+    }
+    sel.value = fxKind.indexOf(':') > 0 && [...sel.options].some((o) => o.value === fxKind) ? fxKind : '';
+  }
+  $('fxMore').addEventListener('change', () => { if ($('fxMore').value) applyFx($('fxMore').value); });
 
   // ---------- участки ----------
   function renderSegs() {
@@ -747,13 +845,13 @@
 
   // ---------- соседи и поиск ----------
   function offer(ip, label) {
-    if (devs.some((d) => d.ip === ip) || [...$('found').children].some((b) => b.dataset.ip === ip)) return;
+    if (fleet.get(ip) || [...$('found').children].some((b) => b.dataset.ip === ip)) return;
     const b = el('button', '', '+ ' + label); b.dataset.ip = ip;
     b.onclick = () => { b.remove(); addDevice(ip); };
     $('found').appendChild(b);
   }
   $('nodes').onclick = async () => {
-    const on = devs.filter((d) => d.online);
+    const on = fleet.online();
     if (!on.length) { setStatus('Сначала подключите хотя бы один контроллер.'); return; }
     setStatus('Спрашиваю соседей…');
     let total = 0;
@@ -782,31 +880,249 @@
   $('connect').onclick = () => { if (addDevice($('host').value)) $('host').value = ''; };
   $('host').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('connect').onclick(); });
 
+  // ---------- сценарии ----------
+  let storage = null; try { storage = window.localStorage; storage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); }
+  const lib = Library.createLibrary({ storage });
+  const player = Player.createPlayer({});
+  let scnId = LS.get('scnId', ''), emergency = false, lastTimeText = '';
+  const resyncPending = {};
+  const fmtT = (ms) => { ms = Math.max(0, Math.round(ms / 1000)); return Math.floor(ms / 60) + ':' + String(ms % 60).padStart(2, '0'); };
+  const scnSel = () => lib.get(scnId);
+  // контроллеры сценария → устройства списка (по имени, IP, выбору оператора)
+  const mapOf = (s) => (s ? fleet.resolve(s.devices) : {});
+  function clientFor(key) { const d = mapOf(player.scenario)[key]; return d && d.online ? d.client : null; }
+  player.setSink(Player.createWledSink(clientFor));
+  player.setDim(Math.round(LS.get('scnDim', 100) * 255 / 100));
+  // нужные сценарию контроллеры опрашиваются и переподключаются, даже если не отмечены
+  function markWant(s) {
+    const need = new Set(Object.values(mapOf(s)).filter(Boolean));
+    fleet.devices.forEach((d) => { d.want = need.has(d); if (d.want && !d.online) fleet.connect(d); });
+  }
+  function resyncDev(d) {
+    const s = player.scenario;
+    if (!s || player.state === 'stop' || emergency) return;
+    const m = mapOf(s);
+    Object.keys(m).forEach((k) => { if (m[k] === d) player.resync(k); });
+  }
+  function resyncAll() { const s = player.scenario; if (s && player.state !== 'stop') s.devices.forEach((sd) => player.resync(sd.key)); }
+  player.on((type, d) => {
+    if (type === 'time') renderScnTime(d);
+    if (type === 'state') renderScn();
+    if (type === 'wait') { renderScn(); if (navigator.vibrate) navigator.vibrate([80, 60, 80]); }
+    if (type === 'end') scnMsg(player.scenario && player.scenario.end === 'off' ? 'Сценарий закончился — свет погашен' : 'Сценарий закончился');
+    if (type === 'error' && d && d.dev && !resyncPending[d.dev]) {
+      // команда не дошла — через 2 с переслать всё этому контроллеру (если он снова на связи)
+      resyncPending[d.dev] = setTimeout(() => { delete resyncPending[d.dev]; const c = clientFor(d.dev); if (c && player.state !== 'stop' && !emergency) player.resync(d.dev); }, 2000);
+      scnMsg('Контроллер «' + d.dev + '» не ответил — повторю', true);
+    }
+  });
+  function scnMsg(t, bad) { $('scnMsg').textContent = t; $('scnMsg').classList.toggle('bad', !!bad); }
+  function renderScnList() {
+    const list = lib.list(), sel = $('scnSel');
+    const sg = JSON.stringify(list.map((s) => [s.id, s.name, s.len]));
+    if (sel.dataset.sig !== sg) {
+      sel.dataset.sig = sg; sel.textContent = '';
+      if (!list.length) { const o = el('option', '', 'Нет сценариев — ⟳ или «Файл…»'); o.value = ''; sel.appendChild(o); }
+      list.forEach((s) => { const o = el('option', '', s.name + ' · ' + fmtT(s.len)); o.value = s.id; sel.appendChild(o); });
+    }
+    if (!lib.get(scnId)) scnId = (list[0] || {}).id || '';
+    sel.value = scnId;
+  }
+  function renderScnTime(t) {
+    const s = player.scenario || scnSel();
+    if (!s) return;
+    if (t == null) t = player.time();
+    const txt = fmtT(Math.min(t, s.len)) + ' / ' + fmtT(s.len);
+    if (txt !== lastTimeText) { $('scnTime').textContent = txt; lastTimeText = txt; }
+    $('scnFill').style.width = (Math.min(1, t / s.len) * 100).toFixed(2) + '%';
+  }
+  function renderScn() {
+    renderScnList();
+    const st = player.state, s = scnSel(), playing = st !== 'stop' && st !== 'end';
+    $('scnSel').disabled = playing;
+    $('scnPlay').disabled = !s;
+    $('scnPlay').textContent = st === 'play' ? '⏸ Пауза' : st === 'wait' ? '▶ Дальше' : st === 'pause' ? '▶ Продолжить' : '▶ Пуск';
+    $('scnStop').disabled = !playing;
+    const ps = player.scenario && playing ? player.scenario : s;
+    const w = $('scnWait');
+    const mk = ps && st === 'wait' ? ps.marks.find((m) => m.stop && m.t === player.time()) : null;
+    w.classList.toggle('on', st === 'wait');
+    w.textContent = st === 'wait' ? 'Ждёт оператора' + (mk ? ': «' + mk.name + '»' : '') + ' — нажмите «Дальше»' : '';
+    // куда играет и метки — перестраивать только при изменении
+    const m0 = ps ? mapOf(ps) : {};
+    const sg = JSON.stringify([ps && ps.id, ps && ps.updated, ps && ps.devices.map((sd) => { const d = m0[sd.key]; return [sd.key, d && d.ip, d && d.online, d && devName(d)]; })]);
+    if (sg === renderScn.sig) { $('emBar').classList.toggle('on', emergency); renderScnTime(); return; }
+    renderScn.sig = sg;
+    const box = $('scnMap'); box.textContent = '';
+    if (ps) {
+      const m = mapOf(ps);
+      ps.devices.forEach((sd, i) => {
+        const d = m[sd.key];
+        if (i) box.appendChild(document.createTextNode(' · '));
+        box.appendChild(el('span', d && d.online ? '' : 'no', (ps.devices.length > 1 ? sd.key + ' → ' : '→ ') + (d ? devName(d) + (d.online ? '' : ' (нет связи)') : 'контроллер не найден')));
+      });
+    }
+    // метки: прыжок
+    const mb = $('scnMarks'); mb.textContent = '';
+    if (ps) ps.marks.forEach((mm) => {
+      const b = el('button', '', (mm.stop ? '⏸ ' : '→ ') + mm.name + ' · ' + fmtT(mm.t));
+      b.onclick = () => jumpTo(mm.t);
+      mb.appendChild(b);
+    });
+    $('emBar').classList.toggle('on', emergency);
+    lastTimeText = '';
+    renderScnTime();
+  }
+  function loadSel() {
+    const s = scnSel();
+    if (!s) return null;
+    player.load(Scene.clone(s));
+    markWant(s);
+    return s;
+  }
+  function startPlay(from) {
+    if (!loadSel()) return;
+    emergency = false;
+    if (from) player.seek(from);
+    player.play();
+    scnMsg('Играет «' + player.scenario.name + '»');
+  }
+  function jumpTo(t) {
+    const st = player.state;
+    if (st === 'stop' || st === 'end') { startPlay(t); return; }
+    player.seek(t);
+    if (st === 'wait' || st === 'pause') { if (emergency) { emergency = false; resyncAll(); } player.play(); }
+  }
+  $('scnPlay').onclick = () => {
+    const st = player.state;
+    if (st === 'play') { player.pause(); scnMsg('Пауза: свет и эффекты остались как есть'); }
+    else if (st === 'wait' || st === 'pause') { const was = emergency; emergency = false; player.next(); if (was) resyncAll(); scnMsg('Играет «' + player.scenario.name + '»'); }
+    else startPlay(0);
+    renderScn();
+  };
+  $('scnStop').onclick = () => { player.stop(); scnMsg('Остановлено — свет остался как есть («Погасить всё» — погасить)'); renderScn(); };
+  $('scnSel').onchange = () => { scnId = $('scnSel').value; LS.set('scnId', scnId); player.load(null); renderScn(); };
+  $('scnDim').value = LS.get('scnDim', 100);
+  function renderDim() { $('scnDimVal').textContent = $('scnDim').value + '%'; }
+  renderDim();
+  $('scnDim').addEventListener('input', () => { renderDim(); LS.set('scnDim', +$('scnDim').value); player.setDim(Math.round(+$('scnDim').value * 255 / 100)); });
+  holdWhileDrag($('scnDim'));
+  // библиотека: из памяти контроллера и из файлов
+  function libClient() { const o = fleet.selOnline(); return (o[0] || fleet.online()[0] || {}).client || null; }
+  async function syncLib(push) {
+    const c = libClient();
+    if (!c) { scnMsg('Нет подключённого контроллера: сценарии — только из этого браузера и файлов', !lib.list().length); renderScn(); return; }
+    const r = await lib.sync(c, { push });
+    if (r.error) scnMsg('Сценарии с контроллера: ' + r.error, true);
+    else scnMsg((r.remoteCount ? 'В памяти контроллера сценариев: ' + r.remoteCount : 'В памяти контроллера сценариев нет — сделайте их в редакторе («Сохранить на контроллер») или откройте файл') + (r.pushed ? ' · записано' : ''));
+    renderScn();
+  }
+  $('scnRefresh').onclick = () => syncLib(false);
+  $('scnImp').onclick = () => $('scnFile').click();
+  $('scnFile').onchange = async () => {
+    const files = [...$('scnFile').files]; $('scnFile').value = '';
+    let first = null, n = 0; const errs = [];
+    for (const f of files) {
+      const r = lib.importText(await f.text());
+      if (!r.ok) { errs.push(f.name + ': ' + r.errors.join('; ')); continue; }
+      const all = r.added.concat(r.updated, r.skipped); n += all.length;
+      if (!first && all[0]) first = all[0].id;
+    }
+    if (first && player.state === 'stop') { scnId = first; LS.set('scnId', scnId); }
+    renderScn();
+    scnMsg(errs.length ? 'Не открыт: ' + errs.join(' · ') : 'Открыто сценариев: ' + n, !!errs.length);
+    if (n && libClient()) syncLib(true); // чтобы увидели другие телефоны
+  };
+  window.addEventListener('storage', (e) => { if (e.key === 'signaly-light.lib') { lib.load(); renderScn(); } });
+
+  // ---------- аварийный свет и «погасить всё» ----------
+  function emRgb() { return C.hexToRgb($('emColor').value) || [255, 219, 186]; }
+  async function blast(kind) {
+    if (player.state === 'play' || player.state === 'wait') player.pause();
+    emergency = true;
+    const bri = Math.max(1, Math.round(+$('emBri').value * 255 / 100));
+    const body = kind === 'on' ? (d, c) => Fleet.emergencyBody(c, emRgb(), bri) : (d, c) => Fleet.blackoutBody(c);
+    renderScn();
+    setStatus(kind === 'on' ? 'Аварийный свет: отправляю…' : 'Гашу всё…');
+    const res = await fleet.broadcast(body, { tries: 20, retry: 1500 });
+    const bad = res.filter((x) => !x.ok).map((x) => x.ip);
+    const what = kind === 'on' ? 'Аварийный свет включён' : 'Всё погашено';
+    setStatus(bad.length ? what + ', кроме: ' + bad.join(', ') + ' (нет связи)' : what + (res.length ? ' на ' + res.length + ' контроллерах' : ' — нет контроллеров в списке'), !!bad.length || !res.length);
+    if (player.state !== 'stop') scnMsg('Сценарий на паузе. «▶ Продолжить» — вернуть свет сценария');
+    renderScn();
+  }
+  $('emOn').onclick = () => blast('on');
+  $('emOff').onclick = () => blast('off');
+  $('emColor').value = LS.get('emColor', '#ffdbba');
+  $('emBri').value = LS.get('emBri', 80);
+  const renderEm = () => { $('emBriVal').textContent = $('emBri').value + '%'; };
+  renderEm();
+  $('emColor').addEventListener('input', () => LS.set('emColor', $('emColor').value));
+  $('emBri').addEventListener('input', () => { renderEm(); LS.set('emBri', +$('emBri').value); });
+
+  // ---------- экран: ночной режим и «не гасить» ----------
+  function setNight(v) { document.documentElement.classList.toggle('night', !!v); LS.set('night', !!v); }
+  $('night').checked = LS.get('night', false); setNight($('night').checked);
+  $('night').onchange = () => setNight($('night').checked);
+  // Wake Lock — только по https; на http://<IP> — запасной путь: крошечное видео с тихим звуком
+  const WAKE_SRC = 'data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAg5EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggGETbuMU6uEHFO7a1Osgggj7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiECfYAAAAAAAFlSua0CmrgEAAAAAAAA414EBc8WIRBxb9Yi0ExmcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4ImwgRC6gRCagQKuAQAAAAAAAFzXgQJzxYhgImpsQqq9rJyBACK1nIN1bmSIgQCGhkFfT1BVU1aqg2MuoFa7hATEtACDgQLhkZ+BAbWIQOdwAAAAAABiZIEQY6KTT3B1c0hlYWQBATgBgLsAAAAAABJUw2dA1nNzoGPAgGfImkWjh0VOQ09ERVJEh41MYXZmNjAuMTYuMTAwc3PWY8CLY8WIRBxb9Yi0ExlnyKFFo4dFTkNPREVSRIeUTGF2YzYwLjMxLjEwMiBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAyLjAwMDAwMDAwMABzc9djwItjxYhgImpsQqq9rGfIokWjh0VOQ09ERVJEh5VMYXZjNjAuMzEuMTAyIGxpYm9wdXNnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAyLjAwODAwMDAwMAAfQ7Z1Rb3ngQCji4IAAIAIC+Y7I6tgo6OBAACAEAIAnQEqEAAQAABHCIWFiIWEiAICAAwNYAD+/6tQgKOKggAVgAgIrLMOxqOKggApgAgIrLMOxqOKggA9gAgIrLMOxqOKggBRgAgIrLMOxqOKggBlgAgIrLMOxqOKggB5gAgIrLMOxqOKggCNgAgIrLMOxqOKggChgAgIrLMOxqOKggC1gAgIrLMOxqOKggDJgAgIrLMOxqOVgQDIALEBAAEQEAAYABhYL/QACAAAo4qCAN2ACAissw7Go4qCAPGACAissw7Go4qCAQWACAissw7Go4qCARmACAissw7Go4qCAS2ACAissw7Go4qCAUGACAissw7Go4qCAVWACAissw7Go4qCAWmACAissw7Go4qCAX2ACAissw7Go4qCAZGACAissw7Go5WBAZAAsQEAARAQABgAGFgv9AAIAACjioIBpYAICKyzDsajioIBuYAICKyzDsajioIBzYAICKyzDsajioIB4YAICKyzDsajioIB9YAICKyzDsajioICCYAICKyzDsajioICHYAICKyzDsajioICMYAICKyzDsajioICRYAICKyzDsajioICWYAICKyzDsajlYECWACxAQABEBAAGAAYWC/0AAgAAKOKggJtgAgIrLMOxqOKggKBgAgIrLMOxqOKggKVgAgIrLMOxqOKggKpgAgIrLMOxqOKggK9gAgIrLMOxqOKggLRgAgIrLMOxqOKggLlgAgIrLMOxqOKggL5gAgIrLMOxqOKggMNgAgIrLMOxqOKggMhgAgIrLMOxqOVgQMgALEBAAEQEAAYABhYL/QACAAAo4qCAzWACAissw7Go4qCA0mACAissw7Go4qCA12ACAissw7Go4qCA3GACAissw7Go4qCA4WACAissw7Go4qCA5mACAissw7Go4qCA62ACAissw7Go4qCA8GACAissw7Go4qCA9WACAissw7Go4qCA+mACAissw7Go5WBA+gAsQEAARAQABgAGFgv9AAIAACjioID/YAICKyzDsajioIEEYAICKyzDsajioIEJYAICKyzDsajioIEOYAICKyzDsajioIETYAICKyzDsajioIEYYAICKyzDsajioIEdYAICKyzDsajioIEiYAICKyzDsajioIEnYAICKyzDsajioIEsYAICKyzDsajlYEEsACxAQABEBAAGAAYWC/0AAgAAKOKggTFgAgIrLMOxqOKggTZgAgIrLMOxqOKggTtgAgIrLMOxqOKggUBgAgIrLMOxqOKggUVgAgIrLMOxqOKggUpgAgIrLMOxqOKggU9gAgIrLMOxqOKggVRgAgIrLMOxqOKggVlgAgIrLMOxqOKggV5gAgIrLMOxqOVgQV4ALEBAAEQEBRgAGFgv9AAIAAAo4qCBY2ACAissw7Go4qCBaGACAissw7Go4qCBbWACAissw7Go4qCBcmACAissw7Go4qCBd2ACAissw7Go4qCBfGACAissw7Go4qCBgWACAissw7Go4qCBhmACAissw7Go4qCBi2ACAissw7Go4qCBkGACAissw7Go5WBBkAAsQEAARAQABgAGFgv9AAIAACjioIGVYAICKyzDsajioIGaYAICKyzDsajioIGfYAICKyzDsajioIGkYAICKyzDsajioIGpYAICKyzDsajioIGuYAICKyzDsajioIGzYAICKyzDsajioIG4YAICKyzDsajioIG9YAICKyzDsajioIHCYAICKyzDsajlYEHCACxAQABEBAAGAAYWC/0AAgAAKOKggcdgAgIrLMOxqOKggcxgAgIrLMOxqOKggdFgAgIrLMOxqOKggdZgAgIrLMOxqOKggdtgAgIrLMOxqOKggeBgAgIrLMOxqOKggeVgAgIrLMOxqOKggepgAgIrLMOxqOKgge9gAgIrLMOxqCToYqCB9EACAissw7GdaKEAM3+YBxTu2uRu4+zgQC3iveBAfGCAmDwgRA=';
+  let wakeLock = null;
+  async function setWake(v, quiet) {
+    LS.set('wake', !!v);
+    const vid = $('wakeVid');
+    if (!v) { if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } vid.pause(); return; }
+    if ('wakeLock' in navigator && window.isSecureContext) {
+      try { wakeLock = await navigator.wakeLock.request('screen'); return; } catch (e) { /* дальше видео */ }
+    }
+    if (!vid.src) vid.src = WAKE_SRC;
+    vid.volume = 0.01;
+    try { await vid.play(); } catch (e) { if (!quiet) setStatus('Экран: браузер не дал включить — коснитесь экрана ещё раз', true); }
+  }
+  $('wake').checked = LS.get('wake', false);
+  $('wake').onchange = () => setWake($('wake').checked);
+  if ($('wake').checked) {
+    // видео без касания не запустится — первое касание включает
+    const once = () => { document.removeEventListener('pointerdown', once, true); setWake(true, true); };
+    document.addEventListener('pointerdown', once, true);
+    if ('wakeLock' in navigator && window.isSecureContext) setWake(true, true);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if ($('wake').checked) setWake(true, true);
+    // телефон «спал»: часы сценария шли — догнать и переслать всё
+    if (player.state === 'play') { player.tick(); resyncAll(); }
+    fleet.poll(true);
+  });
+
+  function startScenarios() {
+    scnReady = true;
+    renderScn();
+    window.__pult = { player, lib, fleet };
+  }
+
   // ---------- старт ----------
   function start() {
     drawWheel(); renderPower(); renderBri(); renderColor(true); renderKel(); renderFavs(); segForm();
-    loadDevs();
     if (MOCK && window.WledMock) {
-      fetchImpl = WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } });
+      fleet.setFetch(WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }));
+      fetchImpl = fleet.fetch;
       window.__mockFetch = fetchImpl;
-      if (!devs.length) devs.push(mkDev('192.168.1.50', '', true));
-    } else if (location.protocol === 'http:' && location.host) {
+    }
+    fleet.load();
+    if (MOCK) { if (!fleet.devices.length) fleet.add('192.168.1.50'); }
+    else if (location.protocol === 'http:' && location.host) {
       // страница открыта с самого контроллера — он в списке и отмечен
       const h = Wled.normHost(location.host);
-      let d = devs.find((x) => x.ip === h);
-      if (!d) { d = mkDev(h, '', true); devs.unshift(d); }
-      if (!devs.some((x) => x.sel)) d.sel = true;
+      if (!fleet.get(h)) fleet.add(h, { first: true });
+      else if (!fleet.selected().length) fleet.select(h, true);
     }
-    saveDevs();
+    fleet.save();
     renderAll();
-    devs.forEach((d) => { if (d.sel) connectDev(d); });
-    startPoll();
+    fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d).then((ok) => { if (ok && d === fleet.selOnline()[0]) syncLib(false); }); });
+    fleet.start((d) => dragging && d.sel);
+    startScenarios();
   }
-  if (MOCK) {
-    const s = document.createElement('script');
-    s.src = 'wled-mock.js'; s.onload = start; s.onerror = start;
-    document.head.appendChild(s);
-  } else start();
+  start();
 })();
 </script>
 </body>

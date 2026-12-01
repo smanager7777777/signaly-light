@@ -390,6 +390,8 @@
       // fx: 0 — эффект «Solid», frz: false — снять заморозку после отдельных светодиодов
       setColor(rgb, ids) { dropLeds(ids); return send({ on: true, seg: segPatch(ids, { col: [rgb.map(byte)], fx: fx.solid, frz: false }) }); },
       setWhiteK(k, ids) { return this.setColor(kelvinToRgb(k), ids); },
+      // любой эффект: готовые поля сегмента {fx, col, sx, ix, pal…} к сегментам ids (нет — ко всем)
+      setSegFx(fields, ids) { dropLeds(ids); return send({ on: true, seg: segPatch(ids, Object.assign({ frz: false }, fields)) }); },
       // яркость сегмента 0–255; 0 — сегмент выключен
       setSegBri(id, bri) {
         bri = byte(bri);

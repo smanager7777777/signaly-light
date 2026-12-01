@@ -68,12 +68,12 @@
 
     // живых — раз в pollMs, потерянных (отмеченных или нужных сценарию) — раз в retryMs
     async function pollOne(d, hold, now) {
-      if (d.busy || (d.client && !d.client.idle) || (hold && hold(d))) return;
-      if (now - (d.polled || 0) < (d.online ? pollMs : retryMs) - 20) return;
+      if (d.busy || (d.client && !d.client.idle) || (hold && hold(d))) return false;
+      if (now - (d.polled || 0) < (d.online ? pollMs : retryMs) - 20) return false;
       d.polled = Date.now();
       if (!d.online) {
-        if (d.sel || d.want) await connect(d);
-        return;
+        if (d.sel || d.want) { await connect(d); return true; }
+        return false;
       }
       try {
         const j = await client(d).getSi(timeout);
@@ -83,13 +83,14 @@
         d.fails++;
         if (d.fails >= failsToOffline) setOnline(d, false);
       }
+      return true;
     }
     let hold = null;
     // force — не ждать своей очереди (проверки, кнопка «обновить»)
     async function poll(force) {
       const now = force ? Infinity : Date.now();
-      await Promise.all(devs.map((d) => pollOne(d, hold, now)));
-      emit('change', null);
+      const r = await Promise.all(devs.map((d) => pollOne(d, hold, now)));
+      if (r.some(Boolean)) emit('change', null); // опросили кого-то — перерисовать
     }
 
     const api = {
