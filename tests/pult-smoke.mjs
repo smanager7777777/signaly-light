@@ -124,7 +124,8 @@ if ((await page.$$eval('#qsBtns button', (b) => b.length)) !== nq) fail('сце�
 await page.locator('#lockBtn').scrollIntoViewIfNeeded();
 await page.click('#lockBtn');
 if (!(await page.isVisible('#lockOv'))) fail('нет блокировки');
-const blocked = await page.evaluate(() => { const b = document.getElementById('scnPlay').getBoundingClientRect(); const e = document.elementFromPoint(b.left + 5, b.top + 5); return e && e.closest('#lockOv') != null; });
+// середина экрана и любые точки ниже аварийной полосы — под блокировкой (кнопка не обязана быть на экране)
+const blocked = await page.evaluate(() => [[0.5, 0.5], [0.2, 0.3], [0.8, 0.8]].every(([fx, fy]) => { const e = document.elementFromPoint(innerWidth * fx, innerHeight * fy); return e && e.closest('#lockOv') != null; }));
 if (!blocked) fail('кнопки под блокировкой нажимаются');
 await page.click('#emOn');
 await D('d.state.on && d.state.seg.length === 1 && d.state.seg[0].col[0].join() === "255,219,186"').catch(() => fail('аварийный свет под блокировкой'));
