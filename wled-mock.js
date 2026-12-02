@@ -108,6 +108,31 @@
       return out;
     }
 
+    // розетки: plugs {ip: {kind: 'shelly2'|'shelly1'|'tasmota', cors: true}} — on, log
+    const plugs = {};
+    Object.keys(o.plugs || {}).forEach((ip) => { plugs[ip] = Object.assign({ kind: 'shelly2', cors: true, on: false, name: 'Розетка ' + ip.split('.').pop() }, o.plugs[ip]); });
+    async function plugFetch(p, path, init) {
+      await wait(delay);
+      const q = (k) => { const mm = path.match(new RegExp('[?&]' + k + '=([^&]*)')); return mm ? decodeURIComponent(mm[1]) : null; };
+      let out = null;
+      if (p.kind === 'shelly2') {
+        if (path.startsWith('/rpc/Shelly.GetDeviceInfo')) out = { id: 'shellyplugs-mock', name: p.name, gen: 2, model: 'SNPL-00112EU' };
+        else if (path.startsWith('/rpc/Switch.GetStatus')) out = { id: 0, output: p.on };
+        else if (path.startsWith('/rpc/Switch.Set')) { const was = p.on; p.on = q('on') === 'true'; out = { was_on: was }; }
+      } else if (p.kind === 'shelly1') {
+        if (path === '/shelly') out = { type: 'SHPLG-S', name: p.name };
+        else if (path.startsWith('/relay/0')) { const t = q('turn'); if (t) p.on = t === 'on'; out = { ison: p.on }; }
+      } else if (path.startsWith('/cm?cmnd=')) {
+        const c = decodeURIComponent(path.slice(9));
+        if (c === 'Status') out = { Status: { DeviceName: p.name, FriendlyName: [p.name] } };
+        else { const mm = c.match(/^Power1?(?: (On|Off))?$/i); if (mm) { if (mm[1]) p.on = /on/i.test(mm[1]); out = { POWER: p.on ? 'ON' : 'OFF' }; } }
+      }
+      log.push({ url: 'plug:' + path, host: p.ip, path, method: 'GET', at: Date.now() });
+      if (init && init.mode === 'no-cors') return { ok: false, status: 0, type: 'opaque', json: async () => { throw new Error('opaque'); } };
+      if (!p.cors) throw new TypeError('Failed to fetch');
+      if (!out) return { ok: false, status: 404, json: async () => ({}) };
+      return resp(out);
+    }
     async function mockFetch(url, init) {
       init = init || {};
       const m = String(url).match(/^http:\/\/([^/]+)(\/.*)$/);
@@ -115,6 +140,7 @@
       let body;
       try { body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body ? { form: true } : undefined; } catch (e) { body = { bad: true }; }
       log.push({ url: String(url), host, path, method: init.method || 'GET', body, at: Date.now() });
+      if (m && plugs[host] && !plugs[host].down) return plugFetch(plugs[host], path, init);
       if (!m || !devices[host] || devices[host].down) {
         // «нет устройства»: висим до таймаута, как настоящая сеть
         await new Promise((res, rej) => {
@@ -167,6 +193,8 @@
       d.pixels = new Array(n).fill('000000');
       if (ip === hosts[0]) mockFetch.state = d.state;
     }
+    Object.keys(plugs).forEach((ip) => { plugs[ip].ip = ip; });
+    mockFetch.plugs = plugs;
     mockFetch.log = log;
     mockFetch.devices = devices;
     mockFetch.state = devices[hosts[0]].state;

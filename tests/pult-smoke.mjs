@@ -79,6 +79,57 @@ if (!(await page.evaluate(() => document.documentElement.classList.contains('nig
 await page.reload();
 await W(() => document.documentElement.classList.contains('night') && document.getElementById('dot').classList.contains('ok'));
 await page.uncheck('#night');
+// розетки: добавить, вкл/выкл, сценарий с розеткой, «Погасить всё»
+await page.locator('#plugHost').scrollIntoViewIfNeeded();
+await page.fill('#plugHost', '192.168.1.60');
+await page.click('#plugAdd');
+await W(() => /Shelly/.test(document.getElementById('plugs').textContent));
+await page.click('#plugs .plug button:text("Вкл")');
+await W(() => window.__mockFetch.plugs['192.168.1.60'].on);
+await page.fill('#plugHost', '192.168.1.61');
+await page.selectOption('#plugKind', 'tasmota');
+await page.click('#plugAdd');
+await W(() => /Tasmota/.test(document.getElementById('plugs').textContent));
+await page.evaluate(() => {
+  const s = Scene.create({ leds: 60, devName: 'WLED-заглушка' });
+  s.name = 'С розеткой'; s.len = 4000;
+  s.plugs = [{ key: 'P1', name: 'Сирена', ip: '192.168.1.61' }];
+  s.ptracks = { P1: [{ t: 0, on: true }, { t: 800, on: false }] };
+  window.__pult.lib.put(Scene.validate(s).scenario);
+});
+await page.locator('#scnSel').scrollIntoViewIfNeeded();
+await W(() => /С розеткой/.test(document.getElementById('scnSel').textContent)).catch(async () => { await page.evaluate(() => document.getElementById('scnRefresh').click()); });
+await page.selectOption('#scnSel', { label: (await page.$$eval('#scnSel option', (o) => o.map((x) => x.textContent))).find((t) => /С розеткой/.test(t)) });
+await page.click('#scnPlay');
+await W(() => window.__mockFetch.plugs['192.168.1.61'].on, null, 2000).catch(() => fail('розетка сценария не включилась'));
+await W(() => !window.__mockFetch.plugs['192.168.1.61'].on, null, 3000).catch(() => fail('розетка сценария не выключилась'));
+await page.click('#plugs .plug button:text("Вкл")');
+await W(() => window.__mockFetch.plugs['192.168.1.60'].on);
+await page.click('#emOff');
+await W(() => !window.__mockFetch.plugs['192.168.1.60'].on, null, 3000).catch(() => fail('«Погасить всё» не выключило розетку'));
+// быстрые сцены: «Белый» на всю ленту
+await page.locator('#qsBtns').scrollIntoViewIfNeeded();
+await page.click('#qsBtns button:text("Белый")');
+await D('d.state.on && d.state.seg.every((s) => s.on && s.fx === 0 && s.col[0].join() === "255,255,255")');
+await page.click('#qsBtns button:text("Погашено")');
+await D('d.state.seg.every((s) => !s.on)');
+const nq = await page.$$eval('#qsBtns button', (b) => b.length);
+await page.fill('#qsName', 'Моя');
+await page.click('#qsAdd');
+if ((await page.$$eval('#qsBtns button', (b) => b.length)) !== nq + 1) fail('сцена не добавилась');
+await page.click('#qsEdit'); await page.click('#qsBtns button:text("Моя")'); await page.click('#qsEdit');
+if ((await page.$$eval('#qsBtns button', (b) => b.length)) !== nq) fail('сцена не удалилась');
+// блокировка: касания не проходят, аварийные — проходят, разблокировка удержанием
+await page.locator('#lockBtn').scrollIntoViewIfNeeded();
+await page.click('#lockBtn');
+if (!(await page.isVisible('#lockOv'))) fail('нет блокировки');
+const blocked = await page.evaluate(() => { const b = document.getElementById('scnPlay').getBoundingClientRect(); const e = document.elementFromPoint(b.left + 5, b.top + 5); return e && e.closest('#lockOv') != null; });
+if (!blocked) fail('кнопки под блокировкой нажимаются');
+await page.click('#emOn');
+await D('d.state.on && d.state.seg.length === 1 && d.state.seg[0].col[0].join() === "255,219,186"').catch(() => fail('аварийный свет под блокировкой'));
+const hb = await page.locator('#lockHold').boundingBox();
+await page.mouse.move(hb.x + 20, hb.y + 20); await page.mouse.down(); await page.waitForTimeout(1700); await page.mouse.up();
+if (await page.isVisible('#lockOv')) fail('не разблокировалось удержанием');
 await page.screenshot({ path: '/tmp/pult-smoke.png', fullPage: false });
 if (errs.length) fail('ошибки страницы: ' + errs.join(' | '));
 await browser.close();

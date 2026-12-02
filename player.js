@@ -8,8 +8,8 @@
  * и подменяемый источник живых команд (setLiveSource — задел для звука) шлют яркость зон часто,
  * но не чаще liveMinMs на зону; очередь модуля wled.js склеивает команды («последняя выигрывает»).
  *
- * Выход — «сток» (sink): {prepare(dev, zones), looks(dev, [{zone, look, tt}]), live(dev, zone, bri),
- * master(dev, bri, tt), blackout(dev)}. createWledSink(resolve) — сток на контроллеры WLED;
+ * Выход — «сток» (sink): {prepare(dev, zones), looks(dev, [{zone, look, tt}]), live(dev, zone, bri, rgb?),
+ * master(dev, bri, tt), blackout(dev), plug(key, on)} — plug: умные розетки сценария (v2, С-29). createWledSink(resolve) — сток на контроллеры WLED;
  * для проверок подходит любой объект с теми же методами.
  */
 (function (root) {
@@ -27,7 +27,7 @@
     const auto = o.auto !== false; // false — tick() вызывают снаружи (проверки)
     let sink = o.sink || null;
     let scn = null, state = 'stop', t0 = 0, pos = 0, lastT = 0, timer = null, dim = 255;
-    let sent = {}, sentLive = {}, sentMaster = {}, prepared = {};
+    let sent = {}, sentLive = {}, sentMaster = {}, prepared = {}, sentPlug = {};
     let liveSource = null;
     const listeners = [];
     const emit = (type, data) => listeners.slice().forEach((fn) => { try { fn(type, data); } catch (e) { /* чужая ошибка */ } });
@@ -43,7 +43,7 @@
     function forget(dev) {
       if (!scn) return;
       scn.zones.forEach((z) => { if (dev == null || z.dev === dev) { delete sent[z.id]; delete sentLive[z.id]; } });
-      if (dev == null) sentMaster = {}; else delete sentMaster[dev];
+      if (dev == null) { sentMaster = {}; sentPlug = {}; } else delete sentMaster[dev];
     }
     function prepare(dev) {
       if (!scn) return;
@@ -63,18 +63,25 @@
           const tt = L.kf ? Math.max(0, L.kf.fade - (t - L.kf.t)) : 0;
           (byDev[z.dev] = byDev[z.dev] || []).push({ zone: z, look: L.look, tt });
           sent[z.id] = { k: L.k };
-          sentLive[z.id] = { bri: L.look.fx === 'off' ? 0 : L.look.bri, at: -1e15 };
+          sentLive[z.id] = { sig: String(L.look.fx === 'off' ? 0 : L.look.bri), at: -1e15 };
         }
-        // «живая» яркость: эффект «Сбой» и внешний источник (этап 2)
-        let bri = null;
+        // «живая» яркость (и цвет): эффект «Сбой» и внешний источник — звук (этап 2)
+        let bri = null, rgb = null;
         if (L.look.fx === 'glitch') bri = Math.round(L.look.bri * Render.liveLevel(L.look, t, Render.seedOf(z.id)));
-        if (over && over[z.id] && over[z.id].bri != null) bri = clamp(Math.round(over[z.id].bri), 0, 255);
+        const ov = over && over[z.id];
+        if (ov && ov.bri != null) bri = clamp(Math.round(ov.bri), 0, 255);
+        if (ov && Array.isArray(ov.rgb)) { rgb = ov.rgb.map((v) => clamp(Math.round(v), 0, 255)); if (bri == null) bri = L.look.bri || 255; }
         if (bri != null) {
-          const sl = sentLive[z.id];
-          if (sl.bri !== bri && at - sl.at >= liveMinMs) { call('live', z.dev, z, bri); sentLive[z.id] = { bri, at }; }
+          const sl = sentLive[z.id], sig = bri + (rgb ? ',' + rgb.join(',') : '');
+          if (sl.sig !== sig && at - sl.at >= liveMinMs) { call('live', z.dev, z, bri, rgb); sentLive[z.id] = { sig, at }; }
         }
       });
       Object.keys(byDev).forEach((dev) => call('looks', dev, byDev[dev]));
+      // розетки: только при смене; до первой точки — не трогать
+      (scn.plugs || []).forEach((p) => {
+        const on = Scene.plugAt(scn, p.key, t);
+        if (on != null && sentPlug[p.key] !== on) { call('plug', p.key, on); sentPlug[p.key] = on; }
+      });
       // общая яркость × яркость оператора
       devKeys().forEach((dev) => {
         const arr = scn.master || [];
@@ -136,7 +143,7 @@
           sent = {}; // разослать заново: точки могли поменяться
           if (pos > s.len) pos = s.len;
           tick();
-        } else { state = 'stop'; pos = 0; lastT = 0; stopTimer(); sent = {}; sentLive = {}; sentMaster = {}; prepared = {}; emit('state', state); }
+        } else { state = 'stop'; pos = 0; lastT = 0; stopTimer(); sent = {}; sentLive = {}; sentMaster = {}; sentPlug = {}; prepared = {}; emit('state', state); }
       },
       play() {
         if (!scn || state === 'play') return;
@@ -159,7 +166,7 @@
       stop(opt) {
         stopTimer();
         const had = state !== 'stop';
-        state = 'stop'; pos = 0; lastT = 0; sent = {}; sentLive = {}; sentMaster = {};
+        state = 'stop'; pos = 0; lastT = 0; sent = {}; sentLive = {}; sentMaster = {}; sentPlug = {};
         if (opt && opt.blackout) devKeys().forEach((dev) => call('blackout', dev));
         if (had) { emit('state', state); emit('time', 0); }
       },
@@ -167,7 +174,7 @@
       seek(t, opt) {
         if (!scn) return;
         t = clamp(Math.round(t), 0, scn.len);
-        sent = {};
+        sent = {}; sentPlug = {};
         if (state === 'play') { t0 = now() - t; lastT = t; tick(); return; }
         pos = t; lastT = t;
         if (state === 'end') state = 'pause';
@@ -184,7 +191,9 @@
         apply(Math.min(time(), scn.len - 1));
       },
       setDim(v) { dim = clamp(Math.round(v), 0, 255); if (scn && state !== 'stop') apply(Math.min(time(), scn.len - 1)); },
-      // этап 2: fn(t, scenario) → {zid: {bri}} — «живая» яркость поверх сценария (звук и т. п.)
+      // переслать розетки заново (после обрыва связи с розеткой)
+      resyncPlugs() { sentPlug = {}; if (scn && state !== 'stop') apply(Math.min(time(), scn.len - 1)); },
+      // этап 2: fn(t, scenario) → {zid: {bri, rgb?}} — «живая» яркость и цвет поверх сценария (звук)
       setLiveSource(fn) { liveSource = typeof fn === 'function' ? fn : null; },
       tick,
       dispose() { stopTimer(); listeners.length = 0; },
@@ -228,12 +237,17 @@
         pix.forEach(([id, cols]) => ps.push(c.sendPixels(id, cols)));
         return Promise.all(ps);
       },
-      live(dev, zone, bri) {
+      // живые команды — по каналу живых команд (WebSocket, С-34), если он открыт; иначе обычной очередью
+      live(dev, zone, bri, rgb) {
         const c = resolve(dev);
         if (!c) return null;
         const id = segOf[zone.id] != null ? segOf[zone.id] : 0;
-        return c.send({ tt: 0, seg: [bri ? { id, on: true, bri } : { id, on: false }] });
+        const seg = bri ? { id, on: true, bri } : { id, on: false };
+        if (bri && rgb) seg.col = [rgb];
+        const patch = { tt: 0, seg: [seg] };
+        return c.live ? c.live(patch) : c.send(patch);
       },
+      plug(key, on) { return o.plug ? o.plug(key, on) : null; },
       master(dev, bri, ttMs) {
         const c = resolve(dev);
         if (!c) return null;

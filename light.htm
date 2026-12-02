@@ -94,6 +94,26 @@
   .led.on { outline: 2px solid #fff; outline-offset: 0; }
   #ledInfo { margin: 4px 0; }
   /* аварийный свет и сценарии */
+  /* быстрые сцены, розетки, блокировка */
+  #qsBtns { display: flex; flex-wrap: wrap; gap: 8px; }
+  #qsBtns button { flex: 1 1 30%; min-height: 56px; position: relative; padding: 6px 8px 6px 30px; text-align: left; }
+  #qsBtns button i { position: absolute; left: 8px; top: 50%; margin-top: -9px; width: 18px; height: 18px; border-radius: 5px; border: 1px solid #0008; }
+  #qsBtns.edit button { outline: 1px dashed var(--bad); }
+  .plug { display: grid; grid-template-columns: 12px 1fr auto auto auto; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 4px 4px 4px 10px; }
+  .plug .pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plug small { color: var(--dim); font-size: 12px; display: block; }
+  .plug button.on { background: var(--ok); color: #04210f; border-color: var(--ok); }
+  .plug label { grid-column: 2 / -1; font-size: 12px; color: var(--dim); }
+  .plug label input { width: 18px !important; height: 18px !important; }
+  #plugs { display: grid; gap: 6px; margin-bottom: 10px; }
+  #lockOv { display: none; position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.72); flex-direction: column; justify-content: center; align-items: stretch; gap: 16px; padding: 90px 20px 30px; text-align: center; touch-action: none; }
+  #lockOv.on { display: flex; }
+  #lockInfo { font-size: 22px; font-variant-numeric: tabular-nums; }
+  #lockNext { display: none; min-height: 90px; font-size: 24px; }
+  #lockNext.on { display: block; }
+  #lockHold { margin-top: auto; min-height: 64px; position: relative; overflow: hidden; }
+  #lockHold b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #ffb34755; }
+  body.locked #emBar { z-index: 60; }
   #emBar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; padding: 6px 0 10px; background: var(--bg); }
   #emBar button { flex: 1 1 0; min-height: 56px; font-weight: 700; font-size: 17px; }
   #emOn { background: #f4efe2; color: #121212; border-color: #f4efe2; }
@@ -141,6 +161,7 @@
     <button id="scnPlay" class="main grow">▶ Пуск</button>
     <button id="scnStop">⏹ Стоп</button>
   </div>
+  <div class="row" style="margin-top:8px"><button id="lockBtn" class="grow" title="Экран не реагирует на касания, кроме аварийных кнопок и «Дальше»">🔒 Блокировка экрана на время показа</button></div>
   <div class="chips" id="scnMarks" style="margin-top:10px"></div>
   <div class="row">
     <label for="scnDim" class="val">Яркость сценария</label>
@@ -148,6 +169,17 @@
     <span class="val" id="scnDimVal">100%</span>
   </div>
   <div id="scnMsg" class="hint"></div>
+</section>
+
+<section class="card" id="qsCard">
+  <h2>Быстрые сцены</h2>
+  <div id="qsBtns"></div>
+  <div class="row" style="margin-top:8px">
+    <input type="text" id="qsName" class="grow" maxlength="24" placeholder="Название новой сцены" autocomplete="off">
+    <button id="qsAdd" title="Запомнить текущий цвет, яркость и эффект кнопкой">+ Из текущего</button>
+    <button id="qsEdit" title="Удалить сцены">✎</button>
+  </div>
+  <div class="hint">Касание — вид на всю ленту или на выбранный в «Цвет» участок у отмеченных устройств. Во время сценария следующая точка сценария перекроет сцену.</div>
 </section>
 
 <section class="card">
@@ -172,6 +204,18 @@
   <div id="found"></div>
   <div id="status">Не подключено</div>
   <div class="hint">Отметьте одно или несколько устройств: вкл/выкл, яркость, цвет и эффекты «Вся лента» уходят на все отмеченные. Участки и светодиоды — у одного устройства (выбор — в «Участках»). «Соседи» — список, который WLED собирает сам (Config → Sync Interfaces → Discovery).</div>
+</section>
+
+<section class="card" id="plugCard">
+  <h2>Розетки</h2>
+  <div id="plugs"></div>
+  <div class="row">
+    <input type="text" id="plugHost" class="grow" placeholder="IP розетки" inputmode="url" autocomplete="off">
+    <select id="plugKind" aria-label="Тип розетки"><option value="auto">тип: сам</option><option value="shelly2">Shelly Gen2+</option><option value="shelly1">Shelly Gen1</option><option value="tasmota">Tasmota</option></select>
+    <button id="plugAdd">Добавить</button>
+  </div>
+  <div class="row" style="margin-top:8px"><button id="plugsOff" class="grow">Все розетки выкл</button></div>
+  <div class="hint">Розетки с управлением по Wi-Fi без облака: Shelly (Plus Plug S и др.) или с прошивкой Tasmota. Tasmota: в её консоли один раз ввести <code>CORS *</code> — иначе страница не видит состояние (вкл/выкл всё равно работают, если тип выбран вручную). «Погасить всё» выключает отмеченные розетки.</div>
 </section>
 
 <div id="controls" class="lock">
@@ -312,6 +356,11 @@
   </section>
 </div>
 <video id="wakeVid" loop playsinline preload="none"></video>
+<div id="lockOv" role="dialog" aria-label="Экран заблокирован">
+  <div id="lockInfo"></div>
+  <button id="lockNext" class="main">▶ Дальше</button>
+  <button id="lockHold">Удерживайте 1,5 с — разблокировать<b></b></button>
+</div>
 
 <script src="wled.js"></script>
 <script src="wled-mock.js"></script>
@@ -320,6 +369,7 @@
 <script src="player.js"></script>
 <script src="library.js"></script>
 <script src="fleet.js"></script>
+<script src="plug.js"></script>
 <script>
 (function () {
   'use strict';
@@ -891,7 +941,10 @@
   // контроллеры сценария → устройства списка (по имени, IP, выбору оператора)
   const mapOf = (s) => (s ? fleet.resolve(s.devices) : {});
   function clientFor(key) { const d = mapOf(player.scenario)[key]; return d && d.online ? d.client : null; }
-  player.setSink(Player.createWledSink(clientFor));
+  // розетки сценария → розетки списка (С-29); сопоставление — при загрузке сценария
+  const plugs = Plug.createPlugs({ store: { get: LS.get, set: LS.set } });
+  let plugMap = {};
+  player.setSink(Player.createWledSink(clientFor, { plug: (key, on) => { const p = plugMap[key]; return p ? plugs.set(p, on).then((ok) => { if (!ok) throw new Error('розетка не ответила'); }) : null; } }));
   player.setDim(Math.round(LS.get('scnDim', 100) * 255 / 100));
   // нужные сценарию контроллеры опрашиваются и переподключаются, даже если не отмечены
   function markWant(s) {
@@ -977,6 +1030,7 @@
     const s = scnSel();
     if (!s) return null;
     player.load(Scene.clone(s));
+    plugMap = plugs.resolve(s.plugs);
     markWant(s);
     return s;
   }
@@ -1035,6 +1089,114 @@
   };
   window.addEventListener('storage', (e) => { if (e.key === 'signaly-light.lib') { lib.load(); renderScn(); } });
 
+  // ---------- розетки ----------
+  const plugKindName = (p) => (Plug.KINDS[p.kind] || 'тип не определён');
+  function renderPlugs() {
+    const box = $('plugs');
+    const sg = JSON.stringify(plugs.list.map((p) => [p.ip, p.name, p.kind, p.online, plugs.state(p), plugs.blind(p), p.off]));
+    if (box.dataset.sig === sg) return;
+    box.dataset.sig = sg; box.textContent = '';
+    if (!plugs.list.length) box.appendChild(el('div', 'hint', 'Розеток нет — добавьте по IP.'));
+    plugs.list.forEach((p) => {
+      const on = plugs.state(p), row = el('div', 'plug');
+      row.appendChild(el('span', 'dot' + (p.online || plugs.blind(p) ? ' ok' : '')));
+      const n = el('div', 'pn', p.name || p.ip); n.appendChild(el('small', '', p.ip + ' · ' + plugKindName(p) + (plugs.blind(p) ? ' · состояние не видно' : on == null ? '' : on ? ' · включена' : ' · выключена')));
+      row.appendChild(n);
+      const bOn = el('button', on === true ? 'on' : '', 'Вкл'), bOff = el('button', on === false ? 'cur' : '', 'Выкл'), bX = el('button', '', '✕');
+      bOn.onclick = () => plugs.set(p, true).then((ok) => { if (!ok) setStatus('Розетка ' + p.ip + ' не ответила', true); });
+      bOff.onclick = () => plugs.set(p, false).then((ok) => { if (!ok) setStatus('Розетка ' + p.ip + ' не ответила', true); });
+      bX.title = 'Убрать из списка'; bX.onclick = () => { plugs.remove(p.ip); renderPlugs(); };
+      row.append(bOn, bOff, bX);
+      const lb = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = p.off;
+      cb.onchange = () => plugs.setOffAll(p.ip, cb.checked);
+      lb.append(cb, document.createTextNode('выключать по «Погасить всё»'));
+      row.appendChild(lb);
+      box.appendChild(row);
+    });
+  }
+  plugs.on(() => renderPlugs());
+  $('plugAdd').onclick = () => { const ip = $('plugHost').value.trim(); if (!ip) return; plugs.add(ip, { kind: $('plugKind').value }); $('plugHost').value = ''; renderPlugs(); };
+  $('plugHost').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('plugAdd').onclick(); });
+  $('plugsOff').onclick = () => plugs.list.forEach((p) => plugs.set(p, false));
+
+  // ---------- быстрые сцены ----------
+  const QS_DEF = [
+    { name: 'Тёплый', look: { fx: 'solid', c: ['#FFB060'], bri: 200 } },
+    { name: 'Белый', look: { fx: 'solid', c: ['#FFFFFF'], bri: 255 } },
+    { name: 'Тревога', look: { fx: 'breathe', c: ['#FF0000', '#000000'], bri: 255, sx: 170 } },
+    { name: 'Ночь', look: { fx: 'solid', c: ['#1030FF'], bri: 50 } },
+    { name: 'Погашено', look: { fx: 'off' } },
+  ];
+  let quick = LS.get('quick', null);
+  if (!Array.isArray(quick)) quick = QS_DEF;
+  quick = quick.filter((q) => q && q.look).map((q) => ({ name: String(q.name || 'Сцена').slice(0, 24), look: Scene.normLook(q.look) }));
+  function renderQuick() {
+    const box = $('qsBtns'); box.textContent = '';
+    quick.forEach((q, i) => {
+      const b = el('button', '', q.name), sw = el('i');
+      sw.style.background = q.look.fx === 'off' || !q.look.bri ? '#000' : q.look.c[0];
+      b.prepend(sw);
+      b.title = (Scene.EFFECTS[q.look.fx] || {}).name || '';
+      b.onclick = () => {
+        if (box.classList.contains('edit')) { quick.splice(i, 1); LS.set('quick', quick); renderQuick(); return; }
+        applyQuick(q);
+      };
+      box.appendChild(b);
+    });
+  }
+  function applyQuick(q) {
+    const a = active();
+    if (target === 'leds') setTarget('all');
+    const put = (c, ids) => c.setSegFx(Player.segFields(c, q.look), ids);
+    if (target !== 'all' && a && targetSeg()) run(put(a.client, [targetSeg().id]));
+    else if (!selOnline().length) { setStatus('Нет отмеченных устройств на связи', true); return; }
+    else each((c) => put(c));
+    setStatus('Сцена «' + q.name + '»' + (player.state === 'play' ? ' — сценарий играет и перекроет её следующей точкой' : ''));
+  }
+  $('qsAdd').onclick = () => {
+    let look;
+    const c1 = C.rgbToHex(ui.rgb), c2 = $('fxC2').value, sx = +$('fxSpeed').value, ix = +$('fxInt').value;
+    if (fxKind.indexOf(':') > 0) { const i = fxKind.indexOf(':'), t = fxKind.slice(0, i), v = fxKind.slice(i + 1); look = t === 'cat' ? { fx: v, c: [c1, c2], sx, ix } : { fx: 'wled', wfx: v, c: [c1, c2], sx, ix }; }
+    else look = { fx: Scene.EFFECTS[fxKind] ? fxKind : 'solid', c: [c1, c2], sx, ix };
+    look.bri = ui.on ? ui.bri : 0;
+    if (!look.bri) look.fx = 'off';
+    const name = $('qsName').value.trim() || 'Сцена ' + (quick.length + 1);
+    quick.push({ name: name.slice(0, 24), look: Scene.normLook(look) });
+    LS.set('quick', quick); $('qsName').value = ''; renderQuick();
+    setStatus('Сцена «' + name + '» добавлена');
+  };
+  $('qsEdit').onclick = () => { const e = $('qsBtns').classList.toggle('edit'); $('qsEdit').classList.toggle('cur', e); setStatus(e ? 'Касание сцены — удалить её; ✎ — закончить' : ''); };
+  renderQuick();
+
+  // ---------- блокировка экрана на время показа (кроме аварийных кнопок и «Дальше») ----------
+  let lockTimer = null;
+  function setLock(v) {
+    document.body.classList.toggle('locked', !!v);
+    $('lockOv').classList.toggle('on', !!v);
+    renderLock();
+  }
+  function renderLock() {
+    if (!$('lockOv').classList.contains('on')) return;
+    const s = player.scenario;
+    $('lockInfo').textContent = s ? '«' + s.name + '» · ' + $('scnTime').textContent + (player.state === 'pause' ? ' · пауза' : player.state === 'wait' ? ' · ждёт «Дальше»' : '') : 'Сценарий не выбран';
+    $('lockNext').classList.toggle('on', player.state === 'wait');
+  }
+  $('lockBtn').onclick = () => setLock(true);
+  $('lockNext').onclick = () => { if (player.state === 'wait') $('scnPlay').onclick(); renderLock(); };
+  const holdEnd = () => { if (lockTimer) { clearInterval(lockTimer); lockTimer = null; } $('lockHold').firstElementChild.style.width = '0'; };
+  $('lockHold').addEventListener('pointerdown', (e) => {
+    e.preventDefault(); holdEnd();
+    const t0 = Date.now();
+    lockTimer = setInterval(() => {
+      const p = (Date.now() - t0) / 1500;
+      $('lockHold').firstElementChild.style.width = Math.min(100, p * 100) + '%';
+      if (p >= 1) { holdEnd(); setLock(false); }
+    }, 50);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => $('lockHold').addEventListener(ev, holdEnd));
+  $('lockOv').addEventListener('contextmenu', (e) => e.preventDefault());
+  player.on((type) => { if (type === 'time' || type === 'state' || type === 'wait') renderLock(); });
+
   // ---------- аварийный свет и «погасить всё» ----------
   function emRgb() { return C.hexToRgb($('emColor').value) || [255, 219, 186]; }
   async function blast(kind) {
@@ -1044,6 +1206,7 @@
     const body = kind === 'on' ? (d, c) => Fleet.emergencyBody(c, emRgb(), bri) : (d, c) => Fleet.blackoutBody(c);
     renderScn();
     setStatus(kind === 'on' ? 'Аварийный свет: отправляю…' : 'Гашу всё…');
+    if (kind === 'off') plugs.list.filter((p) => p.off).forEach((p) => plugs.set(p, false));
     const res = await fleet.broadcast(body, { tries: 20, retry: 1500 });
     const bad = res.filter((x) => !x.ok).map((x) => x.ip);
     const what = kind === 'on' ? 'Аварийный свет включён' : 'Всё погашено';
@@ -1097,17 +1260,19 @@
   function startScenarios() {
     scnReady = true;
     renderScn();
-    window.__pult = { player, lib, fleet };
+    window.__pult = { player, lib, fleet, plugs };
   }
 
   // ---------- старт ----------
   function start() {
     drawWheel(); renderPower(); renderBri(); renderColor(true); renderKel(); renderFavs(); segForm();
     if (MOCK && window.WledMock) {
-      fleet.setFetch(WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }));
+      fleet.setFetch(WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 }, plugs: { '192.168.1.60': { kind: 'shelly2' }, '192.168.1.61': { kind: 'tasmota' } } }));
       fetchImpl = fleet.fetch;
       window.__mockFetch = fetchImpl;
+      plugs.setFetch(fetchImpl);
     }
+    plugs.start(); renderPlugs();
     fleet.load();
     if (MOCK) { if (!fleet.devices.length) fleet.add('192.168.1.50'); }
     else if (location.protocol === 'http:' && location.host) {

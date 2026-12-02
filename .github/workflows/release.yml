@@ -20,6 +20,7 @@ jobs:
         run: |
           node tests/unit.js
           node tests/core.js
+          node tests/plug.js
       - name: Сборка в один файл
         run: |
           TAG="v0.3.${{ github.run_number }}"  # v0.<этап>.<номер сборки>
