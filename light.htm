@@ -114,6 +114,18 @@
   #lockHold { margin-top: auto; min-height: 64px; position: relative; overflow: hidden; }
   #lockHold b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #ffb34755; }
   body.locked #emBar { z-index: 60; }
+  /* звук → свет */
+  #sndOn { width: 100%; min-height: 56px; font-weight: 600; font-size: 17px; }
+  #sndOn.on { background: var(--acc); color: #1a1205; border-color: var(--acc); }
+  #sndList { display: grid; gap: 4px; margin: 8px 0; }
+  #sndList .tr { display: flex; gap: 6px; align-items: center; }
+  #sndList .tr button.n { flex: 1 1 0; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 38px; padding: 6px 10px; font-size: 14px; }
+  #sndList .tr button.cur { border-color: var(--acc); color: var(--acc); background: #262930; }
+  #sndList .tr button.x { min-height: 38px; min-width: 38px; padding: 0; }
+  #sndMeter { width: 100%; height: 46px; display: block; background: #000; border-radius: 8px; border: 1px solid var(--line); margin: 8px 0; }
+  .sl { display: grid; grid-template-columns: 118px 1fr 52px; gap: 6px; align-items: center; }
+  .sl label { color: var(--dim); font-size: 14px; }
+  .sl .val { text-align: right; }
   #emBar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; padding: 6px 0 10px; background: var(--bg); }
   #emBar button { flex: 1 1 0; min-height: 56px; font-weight: 700; font-size: 17px; }
   #emOn { background: #f4efe2; color: #121212; border-color: #f4efe2; }
@@ -180,6 +192,42 @@
     <button id="qsEdit" title="Удалить сцены">✎</button>
   </div>
   <div class="hint">Касание — вид на всю ленту или на выбранный в «Цвет» участок у отмеченных устройств. Во время сценария следующая точка сценария перекроет сцену.</div>
+</section>
+
+<section class="card" id="sndCard">
+  <h2>Звук → свет</h2>
+  <button id="sndOn">Свет от звука: выключен</button>
+  <div class="row wrap" style="margin-top:8px">
+    <button id="sndAdd" class="grow">+ Музыка (файлы)…</button>
+    <input type="file" id="sndFile" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.opus" multiple hidden>
+    <button id="sndCap" class="grow" title="Звук другой вкладки Chrome или всего экрана (Windows). На телефонах не работает">Звук вкладки / ПК</button>
+  </div>
+  <div id="sndList"></div>
+  <div class="row">
+    <button id="sndPrev" aria-label="Предыдущий">⏮</button>
+    <button id="sndPlay" class="grow">▶ Играть</button>
+    <button id="sndNext" aria-label="Следующий">⏭</button>
+  </div>
+  <input type="range" id="sndPos" min="0" max="1000" value="0" aria-label="Место в треке">
+  <div class="val" id="sndTime"></div>
+  <canvas id="sndMeter"></canvas>
+  <div class="row"><label class="val" for="sndMode">Режим</label><select id="sndMode" class="grow"></select></div>
+  <div class="row" style="margin-top:6px"><label class="val" for="sndWhere">Куда</label><select id="sndWhere" class="grow">
+    <option value="scn">поверх играющего сценария (его зоны)</option><option value="1">вся лента</option><option value="2">2 части ленты</option><option value="3">3 части</option><option value="4">4 части</option><option value="6">6 частей</option><option value="8">8 частей</option>
+  </select></div>
+  <div class="sl" style="margin-top:6px"><label for="sndSens">Чувствительность</label><input type="range" id="sndSens" min="25" max="400" value="100"><span class="val" id="sndSensV"></span></div>
+  <div class="sl"><label for="sndSmooth">Сглаживание</label><input type="range" id="sndSmooth" min="0" max="97" value="85"><span class="val" id="sndSmoothV"></span></div>
+  <div class="sl"><label for="sndThr">Порог</label><input type="range" id="sndThr" min="0" max="80" value="10"><span class="val" id="sndThrV"></span></div>
+  <div class="sl"><label for="sndFloor">Яркость: от</label><input type="range" id="sndFloor" min="0" max="60" value="5"><span class="val" id="sndFloorV"></span></div>
+  <div class="sl"><label for="sndMax">до</label><input type="range" id="sndMax" min="10" max="100" value="100"><span class="val" id="sndMaxV"></span></div>
+  <div class="sl"><label for="sndOff">Сдвиг света, мс</label><input type="range" id="sndOff" min="-300" max="500" step="10" value="0"><span class="val" id="sndOffV"></span></div>
+  <div class="sl"><label for="sndVol">Громкость</label><input type="range" id="sndVol" min="0" max="100" value="100"><span class="val" id="sndVolV"></span></div>
+  <div class="row" style="margin-top:6px">
+    <input type="color" id="sndC1" value="#ff5a1e"><label for="sndC1" class="val">цвет 1 (бас, сильная доля)</label>
+    <input type="color" id="sndC2" value="#1e6bff"><label for="sndC2" class="val">цвет 2</label>
+  </div>
+  <div class="hint" id="sndStat"></div>
+  <div class="hint">Звук играет на этом телефоне или компьютере (не микрофон). Свет идёт по WebSocket (если контроллер не даёт — по обычным командам, медленнее). «Сдвиг света»: плюс — свет позже, минус — звук позже (для Bluetooth-колонок). Страница должна быть открыта: при погашенном экране телефон может приостановить звук.</div>
 </section>
 
 <section class="card">
@@ -371,6 +419,8 @@
 <script src="library.js"></script>
 <script src="fleet.js"></script>
 <script src="plug.js"></script>
+<script src="audio.js"></script>
+<script src="reactive.js"></script>
 <script>
 (function () {
   'use strict';
@@ -1205,6 +1255,170 @@
   $('lockOv').addEventListener('contextmenu', (e) => e.preventDefault());
   player.on((type) => { if (type === 'time' || type === 'state' || type === 'wait') renderLock(); });
 
+  // ---------- звук → свет (этап 2) ----------
+  const SND = Object.assign({ mode: 'pulse', where: 'scn', sens: 100, smooth: 85, thr: 10, floor: 5, max: 100, off: 0, vol: 100, c1: '#ff5a1e', c2: '#1e6bff' }, LS.get('snd', {}));
+  const react = Reactive.createReactive();
+  let engine = null, sndOn = false, sndTemp = false, lastFrame = null, delays = { light: 0, sound: 0, lat: 0, out: 0 };
+  const sndFifo = [];
+  function sndSettings() {
+    react.set({ mode: SND.mode, sens: SND.sens / 100, smooth: SND.smooth / 100, thresh: SND.thr / 100, floor: SND.floor, max: SND.max, c1: SND.c1, c2: SND.c2 });
+    LS.set('snd', SND);
+  }
+  function eng() {
+    if (engine) return engine;
+    engine = Audio2.createEngine({ onFrame: sndFrame, detector: { nBands: 8 } });
+    engine.setVolume(SND.vol / 100);
+    engine.on((type) => { if (type !== 'frame') renderSnd(); });
+    return engine;
+  }
+  // задержки: свет видно через L мс (сеть + WLED), звук слышно через O мс (вывод звука); сдвиг оператора U
+  function calcDelays() {
+    const s = player.scenario, m = s ? mapOf(s) : {};
+    let rtt = null;
+    Object.values(m).forEach((d) => { if (d && d.client && d.client.liveInfo) { const li = d.client.liveInfo(); if (li.rtt != null) rtt = Math.max(rtt || 0, li.rtt); } });
+    const L = Math.round((rtt == null ? 40 : rtt / 2) + 25), O = engine && engine.mode === 'file' ? engine.outLatencyMs() : 0;
+    const need = O - L + SND.off; // свет позже звука на need
+    delays = { lat: L, out: O, light: Math.max(0, need), sound: engine && engine.mode === 'file' ? Math.max(0, -need) : 0 };
+    if (engine) engine.setSoundDelay(delays.sound);
+  }
+  function sndFrame(f) {
+    lastFrame = f;
+    if (!sndOn) return;
+    if (delays.light > 0) { sndFifo.push(f); while (sndFifo.length && f.t - sndFifo[0].t >= delays.light) react.update(sndFifo.shift()); }
+    else { sndFifo.length = 0; react.update(f); }
+  }
+  // временный сценарий «Свет от звука»: отмеченные контроллеры, каждая лента — на N частей
+  function soundScenario(parts) {
+    const devs = selOnline().slice(0, 8), s = Scene.create({ name: 'Свет от звука' });
+    s.id = 'snd-live'; s.len = Scene.LIMITS.len[1]; s.end = 'loop';
+    s.devices = devs.map((d, i) => ({ key: String.fromCharCode(65 + i), name: (info(d) && info(d).name) || '', ip: d.ip, leds: (d.client && d.client.count) || 60 }));
+    s.zones = []; s.tracks = {};
+    s.devices.forEach((sd) => {
+      for (let k = 0; k < parts; k++) {
+        const id = sd.key + (k + 1), a = Math.floor((sd.leds * k) / parts), b = Math.floor((sd.leds * (k + 1)) / parts);
+        if (b <= a) continue;
+        s.zones.push({ id, name: 'Звук ' + (k + 1), dev: sd.key, start: a, stop: b });
+        s.tracks[id] = [{ t: 0, fade: 0, look: { fx: 'solid', c: [SND.c1.toUpperCase(), '#000000'], bri: 255 } }];
+      }
+    });
+    return Scene.validate(s).scenario;
+  }
+  function bindSound() {
+    if (!sndOn) return;
+    const st = player.state, ps = player.scenario;
+    const overScn = SND.where === 'scn' && ps && !sndTemp && st !== 'stop' && st !== 'end';
+    if (!overScn && !(sndTemp && ps && ps.id === 'snd-live' && +SND.where === bindSound.parts)) {
+      if (!selOnline().length) { sndMsg('Нет отмеченных контроллеров на связи', true); return; }
+      const parts = SND.where === 'scn' ? 1 : +SND.where;
+      player.load(soundScenario(parts)); bindSound.parts = parts; sndTemp = true; plugMap = {};
+      markWant(player.scenario); player.play();
+      if (SND.where === 'scn') sndMsg('Сценарий не играет — звук на всю ленту отмеченных контроллеров');
+    }
+    const zs = player.scenario ? player.scenario.zones.map((z) => z.id) : [];
+    react.setZones(zs);
+    if (engine && engine.detector) engine.detector.setBands(Math.max(1, Math.min(16, zs.length)));
+    player.setLiveSource(react.source);
+    player.setTiming({ tickMs: 20, liveMinMs: 33 });
+  }
+  function setSound(v) {
+    sndOn = !!v;
+    if (sndOn) { eng(); sndSettings(); calcDelays(); bindSound(); if (!engine.mode || engine.mode === 'none') sndMsg('Свет от звука включён — включите музыку или звук вкладки'); }
+    else {
+      player.setLiveSource(null); player.setTiming({ tickMs: 50, liveMinMs: 60 });
+      if (sndTemp && player.scenario && player.scenario.id === 'snd-live') { player.stop(); player.load(null); }
+      else resyncAll(); // вернуть зонам сценария их вид
+      sndTemp = false; react.reset(); sndFifo.length = 0;
+      sndMsg('Свет от звука выключен — свет остался как есть');
+    }
+    renderSnd(); renderScn();
+  }
+  function sndMsg(t, bad) { $('sndStat').textContent = t; $('sndStat').classList.toggle('bad', !!bad); sndMsg.at = Date.now(); }
+  const fmtS = (ms) => { ms = Math.max(0, Math.round(ms / 1000)); return Math.floor(ms / 60) + ':' + String(ms % 60).padStart(2, '0'); };
+  function renderSnd() {
+    $('sndOn').textContent = sndOn ? 'Свет от звука: включён — выключить' : 'Свет от звука: выключен — включить';
+    $('sndOn').classList.toggle('on', sndOn);
+    const e = engine, list = e ? e.list : [];
+    const box = $('sndList'), sg = JSON.stringify([list.map((x) => x.name), e && e.index]);
+    if (box.dataset.sig !== sg) {
+      box.dataset.sig = sg; box.textContent = '';
+      list.forEach((x, i) => {
+        const r = el('div', 'tr'), b = el('button', 'n' + (e.index === i ? ' cur' : ''), (i + 1) + '. ' + x.name), xx = el('button', 'x', '✕');
+        b.onclick = () => e.play(i).catch((er) => sndMsg('Не играет: ' + er.message, true));
+        xx.onclick = () => { e.remove(i); renderSnd(); };
+        r.append(b, xx); box.appendChild(r);
+      });
+    }
+    const playing = e && e.mode === 'file' && e.media && !e.media.paused;
+    $('sndPlay').textContent = e && e.mode === 'capture' ? '⏹ Остановить захват' : playing ? '⏸ Пауза' : '▶ Играть';
+    $('sndPlay').disabled = !(e && (list.length || e.mode === 'capture'));
+    $('sndCap').disabled = !!(e && e.mode === 'capture');
+  }
+  function renderSndTime() {
+    const e = engine;
+    if (!e || !e.media || e.mode !== 'file') { $('sndTime').textContent = e && e.mode === 'capture' ? 'Захват звука' : ''; return; }
+    const d = e.media.duration * 1000 || 0, t = e.media.currentTime * 1000;
+    if (!dragging) $('sndPos').value = d ? Math.round((t / d) * 1000) : 0;
+    $('sndTime').textContent = fmtS(t) + ' / ' + fmtS(d) + (lastFrame && lastFrame.bpm ? ' · ' + Math.round(lastFrame.bpm) + ' уд/мин' : '');
+  }
+  // индикатор: полосы, громкость, доля
+  const mc = $('sndMeter'), mx = mc.getContext('2d');
+  function drawMeter() {
+    const w = mc.clientWidth || 300, h = mc.clientHeight || 46, dpr = window.devicePixelRatio || 1;
+    if (mc.width !== Math.round(w * dpr)) { mc.width = Math.round(w * dpr); mc.height = Math.round(h * dpr); }
+    mx.setTransform(dpr, 0, 0, dpr, 0, 0); mx.fillStyle = '#000'; mx.fillRect(0, 0, w, h);
+    const f = lastFrame;
+    if (!f) return;
+    const b = f.bands || [], n = b.length || 1, bw = (w - 60) / n;
+    b.forEach((v, i) => { mx.fillStyle = '#ffb347'; mx.fillRect(4 + i * bw, h - 4 - v * (h - 8), bw - 3, v * (h - 8)); });
+    mx.fillStyle = '#4cd08a'; mx.fillRect(w - 50, h - 4 - f.level * (h - 8), 14, f.level * (h - 8));
+    if (f.beat || drawMeter.flash > Date.now()) { if (f.beat) drawMeter.flash = Date.now() + 90; mx.fillStyle = f.downbeat ? '#fff' : '#ff6b6b'; mx.beginPath(); mx.arc(w - 18, h / 2, 9, 0, 7); mx.fill(); }
+  }
+  function sndLoop() {
+    if (engine && engine.mode !== 'none') { drawMeter(); renderSndTime(); }
+    if (sndOn && (!sndLoop.d || Date.now() - sndLoop.d > 1000)) {
+      sndLoop.d = Date.now(); calcDelays();
+      if (Date.now() - (sndMsg.at || 0) > 4000) {
+        const s = player.scenario, m = s ? mapOf(s) : {}, ch = [];
+        Object.values(m).forEach((d) => { if (d && d.client && d.client.liveInfo) { const li = d.client.liveInfo(); ch.push(li.channel === 'ws' ? 'WebSocket' : li.channel === 'http' ? 'HTTP (медленнее)' : li.channel); } });
+        $('sndStat').classList.remove('bad');
+        $('sndStat').textContent = (ch.length ? 'Канал: ' + [...new Set(ch)].join(', ') + ' · ' : '') + 'задержка света ≈ ' + delays.lat + ' мс, звука ≈ ' + delays.out + ' мс' + (delays.light ? ' · свет задержан на ' + delays.light + ' мс' : '') + (delays.sound ? ' · звук задержан на ' + delays.sound + ' мс' : '');
+      }
+    }
+    requestAnimationFrame(sndLoop);
+  }
+  // управление
+  Reactive.MODE_ORDER.forEach((k) => { const o = el('option', '', Reactive.MODES[k].name); o.value = k; $('sndMode').appendChild(o); });
+  $('sndMode').value = SND.mode; $('sndWhere').value = SND.where;
+  [['sndSens', 'sens', (v) => v + '%'], ['sndSmooth', 'smooth', (v) => v + '%'], ['sndThr', 'thr', (v) => v + '%'], ['sndFloor', 'floor', (v) => v + '%'], ['sndMax', 'max', (v) => v + '%'], ['sndOff', 'off', (v) => (v > 0 ? '+' : '') + v], ['sndVol', 'vol', (v) => v + '%']].forEach(([id, k, fv]) => {
+    const r = $(id); r.value = SND[k]; $(id + 'V').textContent = fv(+r.value);
+    r.addEventListener('input', () => { SND[k] = +r.value; $(id + 'V').textContent = fv(SND[k]); sndSettings(); if (k === 'vol' && engine) engine.setVolume(SND.vol / 100); if (k === 'off') calcDelays(); });
+    holdWhileDrag(r);
+  });
+  $('sndC1').value = SND.c1; $('sndC2').value = SND.c2;
+  ['sndC1', 'sndC2'].forEach((id) => $(id).addEventListener('input', () => { SND[id === 'sndC1' ? 'c1' : 'c2'] = $(id).value; sndSettings(); }));
+  $('sndMode').onchange = () => { SND.mode = $('sndMode').value; sndSettings(); };
+  $('sndWhere').onchange = () => { SND.where = $('sndWhere').value; sndSettings(); if (sndOn) { if (sndTemp && SND.where === 'scn') { /* остаётся вся лента, пока не запущен сценарий */ } bindSound(); } };
+  $('sndOn').onclick = () => setSound(!sndOn);
+  $('sndAdd').onclick = () => $('sndFile').click();
+  $('sndFile').onchange = () => { const fs = [...$('sndFile').files]; $('sndFile').value = ''; if (!fs.length) return; const e = eng(); const was = e.list.length; e.add(fs); renderSnd(); if (!was) e.play(0).catch((er) => sndMsg('Не играет: ' + er.message, true)); };
+  $('sndPlay').onclick = () => {
+    const e = eng();
+    if (e.mode === 'capture') { e.stopCapture(); renderSnd(); return; }
+    if (e.media && !e.media.paused) e.pause(); else e.play().catch((er) => sndMsg('Не играет: ' + er.message, true));
+    renderSnd();
+  };
+  $('sndNext').onclick = () => { if (engine) engine.next(); };
+  $('sndPrev').onclick = () => { if (engine) engine.prev(); };
+  $('sndPos').addEventListener('input', () => { const e = engine; if (e && e.media && e.media.duration) e.seek((+$('sndPos').value / 1000) * e.media.duration * 1000); });
+  holdWhileDrag($('sndPos'));
+  $('sndCap').onclick = async () => {
+    try { const lab = await eng().capture(); sndMsg('Захват звука: ' + lab + (sndOn ? '' : ' — включите «Свет от звука»')); }
+    catch (er) { sndMsg(er && er.name === 'NotAllowedError' ? 'Захват отменён' : 'Захват звука не работает: ' + (er.message || er), true); }
+    renderSnd();
+  };
+  player.on((type) => { if (sndOn && type === 'state') { const ps = player.scenario; if (ps && ps.id !== 'snd-live') sndTemp = false; if (SND.where === 'scn' && ps && ps.id !== 'snd-live' && player.state === 'play') bindSound(); } });
+  renderSnd(); requestAnimationFrame(sndLoop);
+
   // ---------- аварийный свет и «погасить всё» ----------
   function emRgb() { return C.hexToRgb($('emColor').value) || [255, 219, 186]; }
   async function blast(kind) {
@@ -1268,7 +1482,7 @@
   function startScenarios() {
     scnReady = true;
     renderScn();
-    window.__pult = { player, lib, fleet, plugs };
+    window.__pult = { player, lib, fleet, plugs, react, get engine() { return engine; }, get sndOn() { return sndOn; }, get delays() { return delays; } };
   }
 
   // ---------- старт ----------

@@ -112,9 +112,13 @@
       return [m, Math.sqrt(d / arr.length)];
     }
     // темп: автокорреляция огибающей атак за последние секунды, с предпочтением ~120 уд/мин
-    function tempo(frameMs) {
+    function tempo() {
       if (env.length < 64) return 0;
-      const e = env.map((x) => x[1]);
+      // кадры в браузере приходят неровно (таймер): разложить огибающую по ровной сетке (максимум в ячейке)
+      const t0 = env[0][0], span = env[env.length - 1][0] - t0;
+      const frameMs = Math.max(5, span / (env.length - 1));
+      const e = new Array(Math.floor(span / frameMs) + 1).fill(0);
+      env.forEach(([t, v]) => { const i = Math.round((t - t0) / frameMs); if (i < e.length && v > e[i]) e[i] = v; });
       const [m] = stats(e);
       const z = e.map((v) => v - m);
       let best = 0, bestLag = 0;
@@ -177,8 +181,8 @@
       while (env.length && t - env[0][0] > 8000) env.shift();
       if (t - lastTempoAt >= 500) {
         lastTempoAt = t;
-        const b = tempo(frameMs);
-        if (b) { bpm = bpm ? bpm * 0.7 + b * 0.3 : b; if (Math.abs(b - bpm) > 8) bpm = b; period = 60000 / bpm; }
+        const b = tempo();
+        if (b) { bpm = bpm ? bpm * 0.6 + b * 0.4 : b; if (Math.abs(b - bpm) > 6) bpm = b; period = 60000 / bpm; }
       }
       // доли: «маховик» с темпом из автокорреляции; фазу подтягивают удары в басу (без них — атаки)
       f.beat = false; f.downbeat = false;
@@ -188,7 +192,7 @@
         if (ev) {
           let pred = nextBeat; if (pred - t > period / 2) pred -= period;
           const err = t - pred;
-          if (Math.abs(err) < period * 0.45) nextBeat += err * 0.35;
+          if (Math.abs(err) <= period * 0.5) nextBeat += err * (Math.abs(err) > period * 0.4 ? 0.5 : 0.35); // и «в противофазе» — тоже тянуть
         }
         if (ev && Math.abs(t - nextBeat) <= period * 0.2 && t - lastBeat > period * 0.6) { f.beat = true; lastBeat = t; nextBeat = t + period; }
         else if (t >= nextBeat) { f.beat = true; lastBeat = t; nextBeat += period; } // доля без удара (пауза в музыке)
@@ -334,7 +338,7 @@
       if (!an) return;
       an.getFloatFrequencyData(buf);
       for (let k = 0; k < buf.length; k++) mag[k] = isFinite(buf[k]) ? Math.pow(10, buf[k] / 20) : 0;
-      const f = det.step(mag, performance.now());
+      const f = det.step(mag, ctx.currentTime * 1000); // часы звука: темп — по времени музыки, не по таймеру страницы
       f.src = mode;
       if (o.onFrame) o.onFrame(f);
       emit('frame', f);
