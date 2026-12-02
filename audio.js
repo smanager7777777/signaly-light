@@ -391,7 +391,8 @@
       // звук вкладки или всего экрана (Chrome на ПК; на Android — нет, С-37). Звук не выводится второй раз.
       async capture() {
         ensure();
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) throw new Error('этот браузер не умеет захват звука (нужен Chrome на компьютере)');
+        if (root.isSecureContext === false) throw new Error('со страницы http://<IP> захват запрещён браузером — откройте пульт из файла на компьютере (light.htm из архива релиза двойным щелчком)');
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) throw new Error('этот браузер не умеет захват звука: нужен Chrome на компьютере (на телефонах Android его нет)');
         const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' });
         const at = s.getAudioTracks();
         if (!at.length) { s.getTracks().forEach((x) => x.stop()); throw new Error('звук не выбран: в окне выбора отметьте «Поделиться звуком» (вкладка или весь экран)'); }
