@@ -115,6 +115,12 @@
       <button id="zoomOut" title="Мельче (Ctrl+колесо)">−</button>
       <button id="zoomIn" title="Крупнее (Ctrl+колесо)">+</button>
       <button id="zoomFit" title="Весь сценарий">Весь</button>
+      <span class="sep"></span>
+      <button id="audBtn" title="Звук к сценарию: играет вместе со светом, по нему — «Аудио → сценарий» (вкладка «Звук»)">♪ Звук…</button>
+      <input type="file" id="audFile" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.opus" hidden>
+      <button id="midBtn" title="MIDI-файл: ноты → точки (вкладка «Звук»)">MIDI…</button>
+      <input type="file" id="midFile" accept=".mid,.midi,.rmi,audio/midi" hidden>
+      <span id="audName" class="hint"></span>
     </div>
     <div id="tlBox"><canvas id="tl" tabindex="0"></canvas></div>
   </div>
@@ -124,6 +130,7 @@
       <button data-tab="scn">Сценарий</button>
       <button data-tab="strip">Лента</button>
       <button data-tab="devs">Контроллеры</button>
+      <button data-tab="snd">Звук</button>
     </div>
     <div id="insp"></div>
   </div>
@@ -139,6 +146,9 @@
 <script src="library.js"></script>
 <script src="fleet.js"></script>
 <script src="plug.js"></script>
+<script src="audio.js"></script>
+<script src="reactive.js"></script>
+<script src="midi.js"></script>
 <script>
 (function () {
   'use strict';
@@ -229,6 +239,9 @@
     player.stop();
     LS.set('ed.cur', id);
     setCur(Scene.clone(s));
+    // звук: свой файл этого сценария (если открывали в этой вкладке), иначе — убрать чужой
+    if (audCache[id] && audCache[id] !== aud.file) loadAudio(audCache[id], true);
+    else if (!audCache[id] && aud.file && !(s.audio && s.audio.name === aud.name)) dropAudio();
     fitView();
     renderAll();
   }
@@ -317,12 +330,15 @@
     $('play').textContent = st === 'play' ? '⏸ Пауза' : st === 'wait' ? '▶ Дальше' : '▶ Пуск';
     $('time').textContent = fmt(pos) + ' / ' + fmt(cur ? cur.len : 0);
     $('undo').disabled = !hist.length; $('redo').disabled = !fut.length;
+    const an = aud.name ? '♪ ' + aud.name : cur && cur.audio && cur.audio.name ? 'звук сценария: «' + cur.audio.name + '» — не открыт' : '';
+    if ($('audName').textContent !== an) $('audName').textContent = an;
   }
   function togglePlay() {
     if (!cur) return;
     if (player.state === 'play') { player.pause(); pos = player.time(); }
     else if (player.state === 'wait') player.next();
     else { if (pos >= cur.len) pos = 0; player.seek(pos); player.play(); }
+    if (player.state === 'play') audStart(); else if (aud.el) aud.el.pause();
     renderTransport();
   }
   $('play').onclick = togglePlay;
@@ -331,18 +347,19 @@
   function seekTo(t) {
     if (!cur) return;
     pos = clamp(Math.round(t), 0, cur.len);
-    if (player.state === 'play') player.seek(pos); else player.seek(pos, { show: proba });
+    if (player.state === 'play') { player.seek(pos); audStart(); } else player.seek(pos, { show: proba });
     renderTransport(); draw();
   }
   player.on((type, d) => {
     if (type === 'time' && player.state !== 'play' && typeof d === 'number') { pos = Math.min(d, cur ? cur.len : 0); renderTransport(); draw(); }
-    if (type === 'state') renderTransport();
+    if (type === 'state') { renderTransport(); if (player.state !== 'play' && aud.el) aud.el.pause(); }
     if (type === 'wait') setStatus('Метка «' + d.name + '»: ждёт «Дальше» (на пульте — кнопка «Дальше»)');
     if (type === 'end') { pos = cur ? cur.len : 0; setStatus(cur && cur.end === 'off' ? 'Конец сценария — свет погашен' : 'Конец сценария'); }
     if (type === 'error') setStatus('Контроллер не ответил — повторю при восстановлении связи', true);
   });
   function frame() {
     if (player.state === 'play') {
+      audFrame();
       pos = Math.min(player.time(), cur ? cur.len : 0);
       const w = tlW();
       if (xOf(pos) > w - 30 || xOf(pos) < LABEL_W) view.t0 = Math.max(0, pos - (w - LABEL_W) * view.mpp * 0.1);
@@ -366,7 +383,7 @@
   $('proba').onchange = () => setProba($('proba').checked);
 
   // ---------- таймлайн ----------
-  const LABEL_W = 132, RULER_H = 26, MARK_H = 24, MASTER_H = 30, ROW_H = 38, PLUG_H = 26;
+  const LABEL_W = 132, RULER_H = 26, MARK_H = 24, MASTER_H = 30, ROW_H = 38, PLUG_H = 26, AUD_H = 36;
   const tl = $('tl'), tc = tl.getContext('2d');
   const tlW = () => tl.clientWidth || 800;
   const xOf = (t) => LABEL_W + (t - view.t0) / view.mpp;
@@ -374,7 +391,9 @@
   function rows() {
     if (!cur) return [];
     let y = RULER_H;
-    const out = [{ kind: 'mark', y, h: MARK_H }]; y += MARK_H;
+    const out = [];
+    if (aud.an) { out.push({ kind: 'audio', y, h: AUD_H }); y += AUD_H; }
+    out.push({ kind: 'mark', y, h: MARK_H }); y += MARK_H;
     out.push({ kind: 'master', y, h: MASTER_H }); y += MASTER_H;
     cur.zones.forEach((z) => { out.push({ kind: 'zone', y, h: ROW_H, zone: z }); y += ROW_H; });
     (cur.plugs || []).forEach((p) => { out.push({ kind: 'plug', y, h: PLUG_H, plug: p }); y += PLUG_H; });
@@ -418,10 +437,11 @@
       tc.fillStyle = '#2b2e34'; tc.fillRect(0, r.y + r.h - 1, w, 1);
       tc.fillStyle = r.kind === 'zone' && r.zone.id === selZone ? '#ffb347' : '#c9cad0';
       tc.font = (r.kind === 'zone' ? '600 ' : '') + '12px system-ui, sans-serif';
-      const label = r.kind === 'mark' ? 'Метки' : r.kind === 'master' ? 'Общая яркость' : r.kind === 'plug' ? '⏻ ' + r.plug.name : r.zone.name + ' · ' + r.zone.dev + ' ' + (r.zone.start + 1) + '–' + r.zone.stop;
+      const label = r.kind === 'audio' ? '♪ ' + aud.name : r.kind === 'mark' ? 'Метки' : r.kind === 'master' ? 'Общая яркость' : r.kind === 'plug' ? '⏻ ' + r.plug.name : r.zone.name + ' · ' + r.zone.dev + ' ' + (r.zone.start + 1) + '–' + r.zone.stop;
       tc.save(); tc.beginPath(); tc.rect(0, r.y, LABEL_W - 4, r.h); tc.clip(); tc.fillText(label, 8, r.y + r.h / 2); tc.restore();
       tc.save(); tc.beginPath(); tc.rect(LABEL_W, r.y, w - LABEL_W, r.h); tc.clip();
       if (r.kind === 'zone') drawZone(r);
+      else if (r.kind === 'audio') drawAudio(r);
       else if (r.kind === 'plug') drawPlug(r);
       else if (r.kind === 'master') drawMaster(r);
       else drawMarks(r);
@@ -463,6 +483,22 @@
       if (isSel) { const xf = xOf(k.t + k.fade); tc.fillStyle = '#fff'; tc.fillRect(xf - 4, y + hh - 9, 8, 8); tc.strokeStyle = '#000'; tc.strokeRect(xf - 3.5, y + hh - 8.5, 7, 7); }
     });
   }
+  // звук: громкость (столбики), доли и первые доли тактов
+  function drawAudio(r) {
+    const an = aud.an, off = audOffset(), w = tlW();
+    const fr = an.frames, y0 = r.y + r.h - 3, H = r.h - 6;
+    tc.fillStyle = '#3a6fb0';
+    let last = -1;
+    for (let x = LABEL_W; x < w; x++) {
+      const t = tOf(x) - off; if (t < 0 || t > an.len) continue;
+      const i = Math.round(t / an.frameMs); if (i === last || i >= fr.length) continue; last = i;
+      const hgt = Math.max(1, fr[i].level * H); tc.fillRect(x, y0 - hgt, 1, hgt);
+    }
+    an.beats.forEach((b) => {
+      const x = xOf(b + off); if (x < LABEL_W || x > w) return;
+      const d = aud.down.has(b); tc.fillStyle = d ? '#ffffff' : '#ffb34788'; tc.fillRect(Math.round(x), r.y + 2, d ? 2 : 1, d ? 8 : 5);
+    });
+  }
   function drawPlug(r) {
     const arr = (cur.ptracks || {})[r.plug.key] || [], ps = sel.kind === 'keys' ? sel.pkeys || [] : [];
     if (!arr.length) { tc.fillStyle = '#5c5f66'; tc.font = '11px system-ui'; tc.fillText('двойной щелчок — точка вкл/выкл', LABEL_W + 8, r.y + r.h / 2); }
@@ -500,7 +536,7 @@
   let drag = null;
   function hit(x, y) {
     const r = rows().find((q) => y >= q.y && y < q.y + q.h);
-    if (y < RULER_H) return { kind: 'ruler' };
+    if (y < RULER_H || (r && r.kind === 'audio')) return { kind: 'ruler' };
     if (!r) return { kind: 'none' };
     const t = tOf(x);
     if (r.kind === 'zone') {
@@ -752,6 +788,130 @@
     });
   }
 
+  // ---------- звук сценария (этап 2): файл в сценарий не пишется — только имя, длина, темп, начало (С-38) ----------
+  const aud = { name: '', file: null, el: null, dec: null, an: null, bands: 0, down: new Set() };
+  const audCache = {};             // id сценария → файл звука (в этой вкладке)
+  let actx = null, midi = null;
+  let audLag = +LS.get('ed.audLag', 0), audVol = +LS.get('ed.audVol', 100);
+  const audOffset = () => (cur && cur.audio && cur.audio.offset) || 0;
+  async function loadAudio(file, quiet) {
+    setStatus('Разбираю звук «' + file.name + '»…');
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      const b = await actx.decodeAudioData(await file.arrayBuffer());
+      const ch = []; for (let c = 0; c < b.numberOfChannels; c++) ch.push(b.getChannelData(c));
+      let x = Audio2.mono(ch), sr = b.sampleRate;
+      if (sr > 24000) { x = Audio2.downsample(x, sr, sr / 2); sr /= 2; }
+      if (aud.el) { aud.el.pause(); URL.revokeObjectURL(aud.el.src); }
+      aud.el = new Audio(URL.createObjectURL(file)); aud.el.preload = 'auto'; aud.el.volume = audVol / 100;
+      aud.dec = { samples: x, sampleRate: sr, len: Math.round(b.duration * 1000) };
+      aud.name = file.name; aud.file = file; aud.an = null; aud.bands = 0;
+      await analyzeAudio();
+      if (cur) {
+        audCache[cur.id] = file;
+        if (!cur.audio || cur.audio.name !== file.name || cur.audio.bpm !== aud.an.bpm) {
+          const n = Scene.clone(cur);
+          n.audio = Object.assign({}, n.audio || {}, { name: file.name, len: aud.dec.len, bpm: aud.an.bpm, offset: (n.audio && n.audio.offset) || 0 });
+          commit(n, { keepInspector: true });
+        }
+      }
+      if (!quiet) setStatus('Звук «' + file.name + '»: ' + fmt(aud.dec.len) + ', темп ≈ ' + Math.round(aud.an.bpm) + ' уд/мин, долей ' + aud.an.beats.length + ' — играет вместе со светом; «Аудио → сценарий» — вкладка «Звук»');
+    } catch (e) { setStatus('Звук не открыт: ' + (e && e.message || e), true); }
+    renderAll();
+  }
+  async function analyzeAudio() {
+    const nb = Math.max(1, Math.min(16, cur ? cur.zones.length : 4));
+    if (aud.an && aud.bands === nb) return aud.an;
+    await new Promise((r) => setTimeout(r, 0));
+    aud.an = Audio2.analyze(aud.dec.samples, aud.dec.sampleRate, { nBands: nb });
+    aud.bands = nb; aud.down = new Set(aud.an.downbeats);
+    return aud.an;
+  }
+  function dropAudio() { if (aud.el) { aud.el.pause(); URL.revokeObjectURL(aud.el.src); } Object.assign(aud, { name: '', file: null, el: null, dec: null, an: null, bands: 0, down: new Set() }); }
+  // свет — по часам проигрывателя, звук догоняет; когда звук играет — он главный (свет подстраивается)
+  function audStart() {
+    if (!aud.el || player.state !== 'play') return;
+    const want = player.time() - audOffset() + audLag;
+    if (want < 0 || want >= aud.dec.len) { aud.el.pause(); return; }
+    aud.el.currentTime = want / 1000;
+    aud.el.play().catch(() => setStatus('Браузер не дал включить звук — нажмите «Пуск» ещё раз', true));
+  }
+  function audFrame() {
+    if (!aud.el || player.state !== 'play') return;
+    const want = player.time() - audOffset() + audLag;
+    if (aud.el.paused) { if (want >= 0 && want < aud.dec.len && !aud.el.seeking) audStart(); return; }
+    const target = aud.el.currentTime * 1000 + audOffset() - audLag;
+    if (Math.abs(player.time() - target) > 60) player.seek(target);
+  }
+  $('audBtn').onclick = () => $('audFile').click();
+  $('audFile').onchange = () => { const f = $('audFile').files[0]; $('audFile').value = ''; if (f) loadAudio(f); };
+  $('midBtn').onclick = () => $('midFile').click();
+  $('midFile').onchange = async () => {
+    const f = $('midFile').files[0]; $('midFile').value = '';
+    if (!f) return;
+    try { midi = Midi.parse(await f.arrayBuffer()); midi.name = f.name; tab = 'snd'; renderAll(); setStatus('MIDI «' + f.name + '»: нот ' + midi.notes.length + ', ' + fmt(midi.len) + ' — вкладка «Звук» → «MIDI → сценарий»'); }
+    catch (e) { setStatus('MIDI не прочитан: ' + e.message, true); }
+  };
+  function inspSnd(box) {
+    const A2S = Object.assign({ mode: 'flash', c1: '#FF5A1E', c2: '#1E6BFF', decay: 250, floor: 5, max: 100, rate: 8, marks: true }, LS.get('ed.a2s', {}));
+    const saveA = () => LS.set('ed.a2s', A2S);
+    box.append(el('h2', '', 'Звук сценария'));
+    if (!aud.an) box.append(el('div', 'hint', cur.audio && cur.audio.name ? 'Сценарий сделан под «' + cur.audio.name + '» (' + fmt(cur.audio.len || 0) + ') — откройте этот файл кнопкой «♪ Звук…».' : 'Звука нет. «♪ Звук…» — файл с компьютера (mp3, wav, ogg, m4a). В сценарий записываются только имя, длина и темп — сам файл открывайте при работе.'));
+    else {
+      box.append(el('div', 'hint', '«' + aud.name + '» · ' + fmt(aud.dec.len) + ' · ≈ ' + Math.round(aud.an.bpm) + ' уд/мин · долей ' + aud.an.beats.length + ' · тактов ' + aud.an.downbeats.length));
+      box.append(field('Начало звука в сценарии, с', num(secs(audOffset()), 0.01, -600, 600, (v) => { const n = Scene.clone(cur); n.audio = Object.assign({}, n.audio, { offset: Math.round(v * 1000) }); commit(n, { key: 'aoff', keepInspector: true }); }), 'Звук начинается в этот момент сценария (минус — звук начат раньше)'));
+      box.append(field('Сдвиг света, мс (плюс — свет позже)', num(audLag, 10, -1000, 1000, (v) => { audLag = Math.round(v); LS.set('ed.audLag', audLag); }), 'Подстройка под задержку сети и колонок'));
+      box.append(field('Громкость', range(audVol, 0, 100, (v) => { audVol = v; LS.set('ed.audVol', v); if (aud.el) aud.el.volume = v / 100; }, (v) => v + ' %')));
+      const rm = el('button', '', 'Убрать звук'); rm.onclick = () => { dropAudio(); delete audCache[cur.id]; renderAll(); }; box.append(rm);
+      // «Аудио → сценарий»
+      box.append(el('h2', '', 'Аудио → сценарий'));
+      const ms = el('select'); ms.id = 'a2sMode'; ms.style.width = '100%';
+      [['flash', 'Вспышки на долях (первая доля — цвет 1)'], ['chase', 'Бег по зонам на долях'], ['spectrum', 'Частоты → зоны (низкие — первая зона)'], ['level', 'Громкость → яркость'], ['sections', 'Части по 8 тактов: смена цвета и яркость']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; ms.appendChild(o); });
+      ms.value = A2S.mode; ms.onchange = () => { A2S.mode = ms.value; saveA(); };
+      box.append(field('Как', ms));
+      const cr = el('div', 'row');
+      [['c1', 'цвет 1'], ['c2', 'цвет 2']].forEach(([k, t]) => { const c = el('input'); c.type = 'color'; c.value = A2S[k].toLowerCase(); c.addEventListener('input', () => { A2S[k] = c.value.toUpperCase(); saveA(); }); cr.append(c, el('small', '', t)); });
+      box.append(field('Цвета', cr));
+      box.append(field('Спад вспышки, мс', num(A2S.decay, 10, 30, 2000, (v) => { A2S.decay = v; saveA(); })));
+      box.append(field('Яркость от, %', num(A2S.floor, 1, 0, 100, (v) => { A2S.floor = v; saveA(); })));
+      box.append(field('Яркость до, %', num(A2S.max, 1, 1, 100, (v) => { A2S.max = v; saveA(); })));
+      const mk = el('input'); mk.type = 'checkbox'; mk.checked = A2S.marks; mk.onchange = () => { A2S.marks = mk.checked; saveA(); };
+      const ml = el('label'); ml.append(mk, document.createTextNode('Метки «Часть N» каждые 8 тактов')); box.append(ml);
+      const br = el('div', 'row'), go = el('button', 'main', 'Заменить точки зон'), nw = el('button', '', 'В новый сценарий');
+      go.id = 'a2sGo'; nw.id = 'a2sNew';
+      const make = async (asNew) => {
+        const an = await analyzeAudio();
+        const r = Reactive.fromAnalysis(an, cur, Object.assign({}, A2S, { name: aud.name }));
+        r.scenario.audio.offset = 0;
+        if (asNew) { const n = Scene.ops.copy(r.scenario); n.name = aud.name.replace(/\.[^.]+$/, '').slice(0, 60) || n.name; lib.put(n); audCache[n.id] = aud.file; open(n.id); }
+        else { commit(r.scenario); fitView(); draw(); }
+        setStatus('Из звука: точек ' + r.keys + (r.scenario.marks.length ? ', меток ' + r.scenario.marks.length : '') + ' — поправьте вручную; Ctrl+Z — вернуть как было');
+      };
+      go.onclick = () => make(false); nw.onclick = () => make(true);
+      br.append(go, nw); box.append(br);
+      box.append(el('div', 'hint', 'Длина сценария станет равна длине звука, точки зон заменятся. Контроллеры и зоны — те же (вкладка «Лента»).'));
+    }
+    // MIDI
+    box.append(el('h2', '', 'MIDI → сценарий'));
+    if (!midi) { box.append(el('div', 'hint', '«MIDI…» — файл .mid: ноты станут вспышками зон (высота или канал → зона, громкость ноты → яркость).')); return; }
+    box.append(el('div', 'hint', '«' + midi.name + '» · нот ' + midi.notes.length + ' · ' + fmt(midi.len) + ' · ' + midi.bpm + ' уд/мин' + (midi.tracks.filter((t) => t.notes).length > 1 ? ' · дорожек с нотами ' + midi.tracks.filter((t) => t.notes).length : '')));
+    const M2S = Object.assign({ map: 'pitch', color: 'pitch', c1: '#FFFFFF', decay: 150 }, LS.get('ed.m2s', {}));
+    const saveM = () => LS.set('ed.m2s', M2S);
+    const mm = el('select'); mm.id = 'm2sMap'; mm.style.width = '100%';
+    [['pitch', 'По высоте: низкие ноты — первая зона'], ['channel', 'По каналам MIDI'], ['all', 'Все зоны вместе']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; mm.appendChild(o); });
+    mm.value = M2S.map; mm.onchange = () => { M2S.map = mm.value; saveM(); };
+    box.append(field('Ноты → зоны', mm));
+    const mc = el('select'); mc.style.width = '100%';
+    [['pitch', 'Цвет по ноте (до — красный … си — фиолетовый)'], ['fixed', 'Один цвет']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; mc.appendChild(o); });
+    mc.value = M2S.color; mc.onchange = () => { M2S.color = mc.value; saveM(); };
+    box.append(field('Цвет', mc));
+    box.append(field('Один цвет', colorPick(M2S.c1, (v) => { M2S.c1 = v; saveM(); })));
+    box.append(field('Спад после ноты, мс', num(M2S.decay, 10, 0, 3000, (v) => { M2S.decay = v; saveM(); })));
+    const mg = el('button', 'main', 'Заменить точки зон нотами'); mg.id = 'm2sGo';
+    mg.onclick = () => { const r = Reactive.fromMidi(midi, cur, Object.assign({}, M2S, { name: midi.name })); commit(r.scenario); fitView(); draw(); setStatus('Из MIDI: нот ' + r.notes + ', точек ' + r.keys + '; Ctrl+Z — вернуть'); };
+    box.append(mg);
+  }
+
   // ---------- правая колонка ----------
   function renderTabs() { [...$('tabs').children].forEach((b) => b.classList.toggle('on', b.dataset.tab === tab)); }
   $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.tab; renderInsp(); };
@@ -782,6 +942,7 @@
     if (tab === 'key') inspKey(box);
     else if (tab === 'scn') inspScn(box);
     else if (tab === 'strip') inspStrip(box);
+    else if (tab === 'snd') inspSnd(box);
     else inspDevs(box);
   }
   function inspKey(box) {
@@ -1108,7 +1269,7 @@
     if (id) open(id); else $('new').onclick();
     if (!r || r.ok) setStatus('Готово · сценариев: ' + lib.list().length + (MOCK ? ' · заглушка контроллеров' : ''));
     requestAnimationFrame(frame);
-    window.__ed = { get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, player, lib, fleet, plugs, view, xOf, rows, LABEL_W, seekTo };
+    window.__ed = { get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, get audio() { return aud; }, get midi() { return midi; }, player, lib, fleet, plugs, view, xOf, rows, LABEL_W, seekTo };
   }
   start();
 })();

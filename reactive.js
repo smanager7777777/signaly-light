@@ -183,7 +183,7 @@
     const n = Scene.clone(s), zs = n.zones, Z = zs.length;
     const notes = midi.notes.filter((x) => !o.tracks || !o.tracks.length || o.tracks.indexOf(x.track) >= 0);
     const lenMs = Math.max(1000, ...notes.map((x) => x.t + x.dur + o.decay + 100));
-    n.len = clamp(Math.ceil(lenMs / 100) * 100, Scene.LIMITS.len[0], Scene.LIMITS.len[1]);
+    n.len = clamp(Math.max(s.len, Math.ceil(lenMs / 100) * 100), Scene.LIMITS.len[0], Scene.LIMITS.len[1]); // не короче сценария (под звук)
     let pMin = 127, pMax = 0; notes.forEach((x) => { pMin = Math.min(pMin, x.note); pMax = Math.max(pMax, x.note); });
     const chans = [...new Set(notes.map((x) => x.ch))].sort((a, b) => a - b);
     const zoneOf = (x) => {

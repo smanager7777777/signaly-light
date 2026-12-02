@@ -392,11 +392,11 @@
       async capture() {
         ensure();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) throw new Error('этот браузер не умеет захват звука (нужен Chrome на компьютере)');
-        if (media) media.pause();
         const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' });
         const at = s.getAudioTracks();
         if (!at.length) { s.getTracks().forEach((x) => x.stop()); throw new Error('звук не выбран: в окне выбора отметьте «Поделиться звуком» (вкладка или весь экран)'); }
         s.getVideoTracks().forEach((x) => x.stop()); // картинка не нужна
+        if (media) media.pause(); // свой плеер — на паузу, пока слушаем чужой звук
         if (ctx.state === 'suspended') await ctx.resume();
         stream = s;
         srcStream = ctx.createMediaStreamSource(new MediaStream(at));
