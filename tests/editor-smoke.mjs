@@ -23,7 +23,7 @@ await page.waitForFunction(() => window.__ed && window.__ed.cur && window.__ed.f
 async function at(t, rowKind, zid) {
   const b = await page.locator('#tl').boundingBox();
   const p = await page.evaluate(([t, rowKind, zid]) => {
-    const r = window.__ed.rows().find((q) => q.kind === rowKind && (!zid || q.zone.id === zid));
+    const r = window.__ed.rows().find((q) => q.kind === rowKind && (!zid || (q.zone ? q.zone.id : q.plug.key) === zid));
     return [window.__ed.xOf(t), r.y + r.h / 2];
   }, [t, rowKind, zid]);
   return [b.x + p[0], b.y + p[1]];
@@ -140,6 +140,58 @@ await page.selectOption('#insp select', 'wled');
 await page.locator('#insp input[list=wfxList]').fill('Aurora');
 await page.waitForFunction((z) => window.__ed.cur.tracks[z].some((k) => k.look.fx === 'wled' && k.look.wfx === 'Aurora'), z1);
 
+// ---- Свет-04: розетки, рамка, переход мышью, сдвиг, шаблоны, буфер между сценариями ----
+await page.click('#tabs button[data-tab=strip]');
+await page.click('#addPlug');
+await page.waitForFunction(() => window.__ed.cur.plugs.length === 1);
+await page.locator('#insp input[placeholder=IP]').fill('192.168.1.60');
+await page.waitForFunction(() => window.__ed.cur.plugs[0].ip === '192.168.1.60');
+[x, y] = await at(3000, 'plug', 'P1');
+await page.mouse.dblclick(x, y);
+await page.waitForFunction(() => (window.__ed.cur.ptracks.P1 || []).length === 1 && window.__ed.cur.ptracks.P1[0].on === true).catch(() => fail('точка розетки'));
+[x, y] = await at(6000, 'plug', 'P1');
+await page.mouse.dblclick(x, y);
+await page.waitForFunction(() => window.__ed.cur.ptracks.P1.length === 2 && window.__ed.cur.ptracks.P1[1].on === false).catch(() => fail('вторая точка розетки — выкл'));
+// рамка: Alt+перетаскивание через зону и розетку
+const zq = await page.evaluate((z) => window.__ed.cur.tracks[z].map((k) => k.t), z1);
+const [bx0, by0] = await at(500, 'zone', z1); const [bx1, by1] = await at(7000, 'plug', 'P1');
+await page.keyboard.down('Alt'); await page.mouse.move(bx0, by0 - 15); await page.mouse.down(); await page.mouse.move(bx1, by1 + 10, { steps: 5 }); await page.mouse.up(); await page.keyboard.up('Alt');
+const nsel = await page.evaluate(() => [window.__ed.sel.keys.length, window.__ed.sel.pkeys.length]);
+const inBox = await page.evaluate(() => window.__ed.sel.keys.every((k) => k.t >= 300 && k.t <= 7300));
+if (nsel[1] !== 2 || !inBox) fail('рамка: ' + nsel + ' / ' + zq);
+await page.keyboard.press('Escape');
+// переход мышью: выбрать точку, тянуть белый квадрат
+await page.evaluate(() => window.__ed.seekTo(9000));
+await page.click('#addKey');
+const kq = await page.evaluate(() => window.__ed.sel.keys[0]);
+const ft = await page.evaluate((k) => { const r = window.__ed.rows().find((q) => q.zone && q.zone.id === k.zid); return [window.__ed.xOf(k.t), r.y + r.h - 7]; }, kq);
+const tb = await page.locator('#tl').boundingBox();
+await page.mouse.move(tb.x + ft[0], tb.y + ft[1]); await page.mouse.down(); await page.mouse.move(tb.x + ft[0] + 60, tb.y + ft[1], { steps: 4 }); await page.mouse.up();
+const fq = await page.evaluate((k) => window.__ed.cur.tracks[k.zid].find((m) => m.t === k.t).fade, kq);
+if (!(fq > 500)) fail('переход мышью: ' + fq);
+// шаблон вида
+await page.click('#insp button:text("+ Шаблон")');
+await page.waitForFunction(() => document.querySelectorAll('#tplSel option').length === 2);
+// сдвиг всего после курсора
+const len0 = await page.evaluate(() => window.__ed.cur.len);
+await page.evaluate(() => window.__ed.seekTo(5000));
+await page.click('#tabs button[data-tab=scn]');
+await page.fill('#shiftSec', '2');
+await page.click('#shiftBtn');
+const sh = await page.evaluate(() => [window.__ed.cur.len, window.__ed.cur.ptracks.P1.map((k) => k.t).join()]);
+if (sh[0] !== len0 + 2000 || sh[1] !== '3000,8000') fail('сдвиг: ' + sh);
+// буфер между сценариями
+await page.evaluate((k) => { window.__ed.seekTo(0); }, kq);
+[x, y] = await at(9000 + 2000, 'zone', z1);
+await page.mouse.click(x + 3, y);
+await page.keyboard.press('Control+c');
+const id0 = await page.evaluate(() => window.__ed.cur.id);
+await page.click('#new');
+await page.waitForFunction((n) => window.__ed.cur.id !== n, id0);
+await page.evaluate(() => window.__ed.seekTo(1000));
+await page.locator('#tl').focus();
+await page.keyboard.press('Control+v');
+await page.waitForFunction(() => Object.values(window.__ed.cur.tracks).some((a) => a.some((k) => k.t === 1000)), null, { timeout: 3000 }).catch(async () => fail('вставка в другой сценарий: ' + await page.textContent('#status') + ' ' + await page.evaluate(() => localStorage.getItem('signaly-light.ed.clip'))));
 await page.screenshot({ path: '/tmp/editor-smoke.png' });
 if (errs.length) fail('ошибки страницы: ' + errs.join(' | '));
 await browser.close();

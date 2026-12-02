@@ -128,7 +128,7 @@
     <div id="insp"></div>
   </div>
 </main>
-<footer><span id="status">Загрузка…</span><small>Пробел — пуск/пауза · двойной щелчок по дорожке — точка · Delete — удалить · Ctrl+C/V — копировать/вставить · стрелки — сдвиг</small></footer>
+<footer><span id="status">Загрузка…</span><small>Пробел — пуск/пауза · двойной щелчок по дорожке — точка · Delete — удалить · Ctrl+C/V — копировать/вставить (и в другой сценарий) · Alt+перетаскивание или с пустого места — рамка · белый квадрат точки — тянуть переход · стрелки — сдвиг</small></footer>
 <datalist id="wfxList"></datalist>
 
 <script src="wled.js"></script>
@@ -138,6 +138,7 @@
 <script src="player.js"></script>
 <script src="library.js"></script>
 <script src="fleet.js"></script>
+<script src="plug.js"></script>
 <script>
 (function () {
   'use strict';
@@ -155,6 +156,7 @@
   const lib = Library.createLibrary({ storage });
   const fleet = Fleet.createFleet({ store: { get: LS.get, set: LS.set } });
   const player = Player.createPlayer({ tickMs: 40 });
+  const plugs = Plug.createPlugs({ store: { get: LS.get, set: LS.set } }); // общий список с пультом (тот же адрес страницы)
   let cur = null;                 // текущий сценарий; меняется только целиком (commit / setCur)
   let hist = [], fut = [], lastKey = '', lastAt = 0;
   let sel = { kind: null, keys: [], mark: -1, master: -1 };
@@ -197,9 +199,10 @@
   function fixSel() {
     if (!cur) { sel = { kind: null, keys: [], mark: -1, master: -1 }; return; }
     sel.keys = sel.keys.filter((k) => (cur.tracks[k.zid] || []).some((m) => m.t === k.t));
+    sel.pkeys = (sel.pkeys || []).filter((k) => ((cur.ptracks || {})[k.key] || []).some((m) => m.t === k.t));
     if (sel.mark >= cur.marks.length) sel.mark = -1;
     if (sel.master >= cur.master.length) sel.master = -1;
-    if (sel.kind === 'keys' && !sel.keys.length) sel.kind = null;
+    if (sel.kind === 'keys' && !sel.keys.length && !sel.pkeys.length) sel.kind = null;
     if (sel.kind === 'mark' && sel.mark < 0) sel.kind = null;
     if (sel.kind === 'master' && sel.master < 0) sel.kind = null;
     if (selZone && !cur.zones.some((z) => z.id === selZone)) selZone = null;
@@ -352,7 +355,7 @@
   // проба на ленте
   function setProba(v) {
     proba = !!v; $('proba').checked = proba;
-    player.setSink(proba ? Player.createWledSink(sinkResolve) : null);
+    player.setSink(proba ? Player.createWledSink(sinkResolve, { plug: (key, on) => { const p = cur && plugs.resolve(cur.plugs)[key]; return p ? plugs.set(p, on) : null; } }) : null);
     if (proba && cur) {
       if (player.state === 'play') cur.devices.forEach((d) => player.resync(d.key));
       else player.seek(pos, { show: true });
@@ -363,7 +366,7 @@
   $('proba').onchange = () => setProba($('proba').checked);
 
   // ---------- таймлайн ----------
-  const LABEL_W = 132, RULER_H = 26, MARK_H = 24, MASTER_H = 30, ROW_H = 38;
+  const LABEL_W = 132, RULER_H = 26, MARK_H = 24, MASTER_H = 30, ROW_H = 38, PLUG_H = 26;
   const tl = $('tl'), tc = tl.getContext('2d');
   const tlW = () => tl.clientWidth || 800;
   const xOf = (t) => LABEL_W + (t - view.t0) / view.mpp;
@@ -374,6 +377,7 @@
     const out = [{ kind: 'mark', y, h: MARK_H }]; y += MARK_H;
     out.push({ kind: 'master', y, h: MASTER_H }); y += MASTER_H;
     cur.zones.forEach((z) => { out.push({ kind: 'zone', y, h: ROW_H, zone: z }); y += ROW_H; });
+    (cur.plugs || []).forEach((p) => { out.push({ kind: 'plug', y, h: PLUG_H, plug: p }); y += PLUG_H; });
     return out;
   }
   function fitView() { if (!cur) return; view.mpp = Math.max(1, cur.len / Math.max(100, tlW() - LABEL_W - 24)); view.t0 = 0; }
@@ -414,14 +418,21 @@
       tc.fillStyle = '#2b2e34'; tc.fillRect(0, r.y + r.h - 1, w, 1);
       tc.fillStyle = r.kind === 'zone' && r.zone.id === selZone ? '#ffb347' : '#c9cad0';
       tc.font = (r.kind === 'zone' ? '600 ' : '') + '12px system-ui, sans-serif';
-      const label = r.kind === 'mark' ? 'Метки' : r.kind === 'master' ? 'Общая яркость' : r.zone.name + ' · ' + r.zone.dev + ' ' + (r.zone.start + 1) + '–' + r.zone.stop;
+      const label = r.kind === 'mark' ? 'Метки' : r.kind === 'master' ? 'Общая яркость' : r.kind === 'plug' ? '⏻ ' + r.plug.name : r.zone.name + ' · ' + r.zone.dev + ' ' + (r.zone.start + 1) + '–' + r.zone.stop;
       tc.save(); tc.beginPath(); tc.rect(0, r.y, LABEL_W - 4, r.h); tc.clip(); tc.fillText(label, 8, r.y + r.h / 2); tc.restore();
       tc.save(); tc.beginPath(); tc.rect(LABEL_W, r.y, w - LABEL_W, r.h); tc.clip();
       if (r.kind === 'zone') drawZone(r);
+      else if (r.kind === 'plug') drawPlug(r);
       else if (r.kind === 'master') drawMaster(r);
       else drawMarks(r);
       tc.restore();
     });
+    // рамка выделения
+    if (drag && drag.kind === 'box' && drag.moved) {
+      tc.fillStyle = 'rgba(255,179,71,.12)'; tc.strokeStyle = '#ffb347'; tc.lineWidth = 1;
+      const bx = Math.min(drag.x0, drag.x1), by = Math.min(drag.y0, drag.y1);
+      tc.fillRect(bx, by, Math.abs(drag.x1 - drag.x0), Math.abs(drag.y1 - drag.y0)); tc.strokeRect(bx + 0.5, by + 0.5, Math.abs(drag.x1 - drag.x0), Math.abs(drag.y1 - drag.y0));
+    }
     // курсор
     const xp = Math.round(xOf(pos)) + 0.5;
     if (xp >= LABEL_W) { tc.fillStyle = '#ffb347'; tc.fillRect(xp - 1, 0, 2, h); tc.beginPath(); tc.moveTo(xp - 6, 0); tc.lineTo(xp + 6, 0); tc.lineTo(xp, 9); tc.fill(); }
@@ -448,6 +459,20 @@
       }
       tc.strokeStyle = isSel ? '#ffb347' : '#000'; tc.lineWidth = isSel ? 2 : 1;
       tc.strokeRect(x0 + 0.5, y + 0.5, Math.max(1, x1 - x0 - 1), hh - 1);
+      // ручка длительности перехода (тянуть мышью)
+      if (isSel) { const xf = xOf(k.t + k.fade); tc.fillStyle = '#fff'; tc.fillRect(xf - 4, y + hh - 9, 8, 8); tc.strokeStyle = '#000'; tc.strokeRect(xf - 3.5, y + hh - 8.5, 7, 7); }
+    });
+  }
+  function drawPlug(r) {
+    const arr = (cur.ptracks || {})[r.plug.key] || [], ps = sel.kind === 'keys' ? sel.pkeys || [] : [];
+    if (!arr.length) { tc.fillStyle = '#5c5f66'; tc.font = '11px system-ui'; tc.fillText('двойной щелчок — точка вкл/выкл', LABEL_W + 8, r.y + r.h / 2); }
+    arr.forEach((k, i) => {
+      const x0 = xOf(k.t), x1 = xOf(i + 1 < arr.length ? arr[i + 1].t : cur.len);
+      if (x1 < LABEL_W || x0 > tlW()) return;
+      const y = r.y + 3, hh = r.h - 7, isSel = ps.some((q) => q.key === r.plug.key && q.t === k.t);
+      tc.fillStyle = k.on ? '#2e7d4f' : '#24262b'; tc.fillRect(x0, y, x1 - x0, hh);
+      tc.fillStyle = k.on ? '#d8ffe6' : '#9a9ca3'; tc.font = '11px system-ui'; if (x1 - x0 > 30) tc.fillText(k.on ? 'вкл' : 'выкл', x0 + 6, y + hh / 2, x1 - x0 - 8);
+      tc.strokeStyle = isSel ? '#ffb347' : '#000'; tc.lineWidth = isSel ? 2 : 1; tc.strokeRect(x0 + 0.5, y + 0.5, Math.max(1, x1 - x0 - 1), hh - 1);
     });
   }
   function drawMaster(r) {
@@ -481,9 +506,20 @@
     if (r.kind === 'zone') {
       if (x < LABEL_W) return { kind: 'zoneLabel', zid: r.zone.id };
       const arr = cur.tracks[r.zone.id] || [];
+      if (sel.kind === 'keys' && y >= r.y + r.h - 16) {
+        const f = arr.find((k) => sel.keys.some((q) => q.zid === r.zone.id && q.t === k.t) && Math.abs(xOf(k.t + k.fade) - x) <= 6);
+        if (f) return { kind: 'fade', zid: r.zone.id, t: f.t, fade: f.fade };
+      }
       let i = arr.findIndex((k) => Math.abs(xOf(k.t) - x) <= 5);
       if (i < 0) i = Scene.indexAt(arr, t);
       return { kind: 'zone', zid: r.zone.id, t, key: i >= 0 && t < cur.len ? { zid: r.zone.id, t: arr[i].t } : null };
+    }
+    if (r.kind === 'plug') {
+      if (x < LABEL_W) return { kind: 'none' };
+      const arr = (cur.ptracks || {})[r.plug.key] || [];
+      let i = arr.findIndex((k) => Math.abs(xOf(k.t) - x) <= 5);
+      if (i < 0) i = Scene.indexAt(arr, t);
+      return { kind: 'plug', key: r.plug.key, t, pk: i >= 0 && t < cur.len ? { key: r.plug.key, t: arr[i].t } : null };
     }
     if (x < LABEL_W) return { kind: 'none' };
     if (r.kind === 'mark') { const i = cur.marks.findIndex((m) => Math.abs(xOf(m.t) - x) <= 6); return { kind: 'mark', t, i }; }
@@ -497,6 +533,26 @@
     const [x, y] = evXY(e), h = hit(x, y);
     drag = null;
     if (h.kind === 'ruler') { drag = { kind: 'scrub' }; seekTo(snapT(tOf(x))); return; }
+    const none = { kind: null, keys: [], pkeys: [], mark: -1, master: -1 };
+    // рамка: Alt + перетаскивание, или перетаскивание с пустого места дорожки
+    if (x >= LABEL_W && (e.altKey || (h.kind === 'zone' && !h.key) || (h.kind === 'plug' && !h.pk))) {
+      if (!(e.shiftKey || e.ctrlKey || e.metaKey)) sel = none;
+      drag = { kind: 'box', x0: x, y0: y, x1: x, y1: y, moved: false, add: { keys: sel.keys.slice(), pkeys: (sel.pkeys || []).slice() } };
+      if (h.zid) selZone = h.zid;
+      renderAll(); return;
+    }
+    if (h.kind === 'fade') { drag = { kind: 'fade', x0: x, base: cur, zid: h.zid, t: h.t, f0: h.fade, moved: false }; return; }
+    if (h.kind === 'plug') {
+      const has = sel.kind === 'keys' && (sel.pkeys || []).some((k) => k.key === h.pk.key && k.t === h.pk.t);
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        if (sel.kind !== 'keys') sel = Object.assign({}, none, { kind: 'keys' });
+        sel.pkeys = has ? sel.pkeys.filter((k) => !(k.key === h.pk.key && k.t === h.pk.t)) : (sel.pkeys || []).concat([h.pk]);
+        if (!sel.keys.length && !sel.pkeys.length) sel.kind = null;
+      } else if (!has) sel = Object.assign({}, none, { kind: 'keys', pkeys: [h.pk] });
+      tab = 'key'; renderAll();
+      if (sel.kind === 'keys') drag = { kind: 'keys', x0: x, base: cur, keys: sel.keys.slice(), pkeys: (sel.pkeys || []).slice(), moved: false };
+      return;
+    }
     if (h.kind === 'zoneLabel') { selZone = h.zid; draw(); return; }
     if (h.kind === 'zone') {
       selZone = h.zid;
@@ -506,9 +562,9 @@
         if (sel.kind !== 'keys') sel = { kind: 'keys', keys: [], mark: -1, master: -1 };
         sel.keys = has ? sel.keys.filter((k) => !(k.zid === h.key.zid && k.t === h.key.t)) : sel.keys.concat([h.key]);
         if (!sel.keys.length) sel.kind = null;
-      } else if (!has) sel = { kind: 'keys', keys: [h.key], mark: -1, master: -1 };
+      } else if (!has) sel = { kind: 'keys', keys: [h.key], pkeys: [], mark: -1, master: -1 };
       tab = 'key'; renderAll();
-      if (sel.kind === 'keys' && sel.keys.length) drag = { kind: 'keys', x0: x, base: cur, keys: sel.keys.slice(), moved: false };
+      if (sel.kind === 'keys' && sel.keys.length) drag = { kind: 'keys', x0: x, base: cur, keys: sel.keys.slice(), pkeys: (sel.pkeys || []).slice(), moved: false };
       return;
     }
     if (h.kind === 'mark') {
@@ -525,15 +581,34 @@
   });
   window.addEventListener('mousemove', (e) => {
     if (!drag) return;
-    const [x] = evXY(e);
+    const [x, y] = evXY(e);
     if (drag.kind === 'scrub') { seekTo(snapT(tOf(x))); return; }
+    if (drag.kind === 'box') {
+      drag.x1 = x; drag.y1 = y;
+      if (!drag.moved && Math.abs(x - drag.x0) + Math.abs(y - drag.y0) < 4) return;
+      drag.moved = true;
+      const ta = tOf(Math.min(drag.x0, x)), tb = tOf(Math.max(drag.x0, x)), ya = Math.min(drag.y0, y), yb = Math.max(drag.y0, y);
+      const keys = drag.add.keys.slice(), pkeys = drag.add.pkeys.slice();
+      rows().forEach((r) => {
+        if (r.y + r.h < ya || r.y > yb) return;
+        if (r.kind === 'zone') (cur.tracks[r.zone.id] || []).forEach((k) => { if (k.t >= ta && k.t <= tb && !keys.some((q) => q.zid === r.zone.id && q.t === k.t)) keys.push({ zid: r.zone.id, t: k.t }); });
+        if (r.kind === 'plug') ((cur.ptracks || {})[r.plug.key] || []).forEach((k) => { if (k.t >= ta && k.t <= tb && !pkeys.some((q) => q.key === r.plug.key && q.t === k.t)) pkeys.push({ key: r.plug.key, t: k.t }); });
+      });
+      sel = { kind: keys.length || pkeys.length ? 'keys' : null, keys, pkeys, mark: -1, master: -1 };
+      draw(); return;
+    }
     if (!drag.moved && Math.abs(x - drag.x0) < 4) return;
     drag.moved = true;
     const dt = snapT((x - drag.x0) * view.mpp);
     if (drag.kind === 'keys') {
-      // сдвиг кратен привязке и от исходного места каждой точки
+      // сдвиг кратен привязке и от исходного места каждой точки (точки зон и розеток вместе)
       const r = Scene.ops.moveKeys(drag.base, drag.keys, dt);
-      cur = r.scenario; sel.keys = r.keys;
+      const rp = (drag.pkeys || []).length ? Scene.ops.movePlugKeys(r.scenario, drag.pkeys, dt) : { scenario: r.scenario, keys: [] };
+      cur = rp.scenario; sel.keys = r.keys; sel.pkeys = rp.keys;
+    } else if (drag.kind === 'fade') {
+      const f = clamp(snapT(drag.f0 + (x - drag.x0) * view.mpp), 0, Scene.LIMITS.fade[1]);
+      cur = Scene.ops.patchKeys(drag.base, [{ zid: drag.zid, t: drag.t }], { fade: f });
+      setStatus('Переход: ' + secs(f) + ' с');
     } else if (drag.kind === 'mark') {
       const n = Scene.clone(drag.base); const m = n.marks[drag.i];
       m.t = clamp(snapT(m.t + dt), 0, n.len); n.marks.sort((a, b) => a.t - b.t); sel.mark = n.marks.indexOf(m); cur = n;
@@ -546,6 +621,7 @@
   window.addEventListener('mouseup', () => {
     if (!drag) return;
     const d = drag; drag = null;
+    if (d.kind === 'box') { renderAll(); if (sel.kind === 'keys') setStatus('Выделено точек: ' + (sel.keys.length + sel.pkeys.length)); return; }
     if (d.kind === 'scrub' || !d.moved) return;
     const moved = cur; cur = d.base;
     commit(moved);
@@ -555,6 +631,12 @@
     const [x, y] = evXY(e), h = hit(x, y);
     const t = clamp(snapT(tOf(x)), 0, cur.len - 1);
     if (h.kind === 'zone') addKeyAt(h.zid, t);
+    else if (h.kind === 'plug') {
+      const on = Scene.plugAt(cur, h.key, t);
+      const n = Scene.ops.setPlugKey(cur, h.key, t, !on);
+      sel = { kind: 'keys', keys: [], pkeys: [{ key: h.key, t }], mark: -1, master: -1 }; tab = 'key';
+      commit(n); setStatus('Розетка: ' + (!on ? 'включить' : 'выключить') + ' в ' + fmt(t));
+    }
     else if (h.kind === 'mark' && h.i < 0) addMarkAt(t);
     else if (h.kind === 'master' && h.i < 0) {
       const n = Scene.clone(cur); n.master.push({ t, fade: 0, bri: Scene.masterAt(cur, t) }); n.master.sort((a, b) => a.t - b.t);
@@ -591,18 +673,27 @@
   // клавиатура
   function deleteSel() {
     if (!cur) return;
-    if (sel.kind === 'keys' && sel.keys.length) { const n = Scene.ops.removeKeys(cur, sel.keys); sel.keys = []; commit(n); setStatus('Точки удалены'); }
+    if (sel.kind === 'keys' && (sel.keys.length || (sel.pkeys || []).length)) { const n = Scene.ops.removePlugKeys(Scene.ops.removeKeys(cur, sel.keys), sel.pkeys || []); sel.keys = []; sel.pkeys = []; commit(n); setStatus('Точки удалены'); }
     else if (sel.kind === 'mark') { const n = Scene.clone(cur); n.marks.splice(sel.mark, 1); sel.mark = -1; commit(n); }
     else if (sel.kind === 'master') { const n = Scene.clone(cur); n.master.splice(sel.master, 1); sel.master = -1; commit(n); }
   }
   function copySel() {
     if (sel.kind !== 'keys' || !sel.keys.length) return;
     const t0 = Math.min(...sel.keys.map((k) => k.t));
-    clip = sel.keys.map((k) => { const kf = cur.tracks[k.zid].find((m) => m.t === k.t); return { zid: k.zid, dt: k.t - t0, fade: kf.fade, look: Scene.clone(kf.look) }; });
-    setStatus('Скопировано точек: ' + clip.length + ' — Ctrl+V вставит в позицию курсора');
+    clip = sel.keys.map((k) => { const kf = cur.tracks[k.zid].find((m) => m.t === k.t), zi = cur.zones.findIndex((z) => z.id === k.zid); return { zid: k.zid, zname: cur.zones[zi].name, zidx: zi, dt: k.t - t0, fade: kf.fade, look: Scene.clone(kf.look) }; });
+    LS.set('ed.clip', clip); // буфер виден и в других сценариях и вкладках
+    setStatus('Скопировано точек: ' + clip.length + ' — Ctrl+V вставит в позицию курсора (и в другом сценарии)');
   }
   function paste() {
+    const saved = LS.get('ed.clip', null);
+    if (Array.isArray(saved) && saved.length) clip = saved;
     if (!clip || !cur) return;
+    // другой сценарий: дорожка по номеру зоны → по имени → по порядку
+    clip = clip.map((c) => {
+      if (cur.zones.some((z) => z.id === c.zid)) return c;
+      const byName = cur.zones.find((z) => z.name === c.zname), byIdx = cur.zones[c.zidx];
+      return Object.assign({}, c, { zid: (byName || byIdx || {}).id || c.zid });
+    });
     const zones = [...new Set(clip.map((c) => c.zid))];
     // все дорожки есть — на свои; одна дорожка в буфере и выбрана другая — на выбранную
     const remap = zones.length === 1 && selZone ? { [zones[0]]: selZone } : {};
@@ -720,6 +811,23 @@
       return;
     }
     const kfs = selKeyframes();
+    const pks = sel.kind === 'keys' ? sel.pkeys || [] : [];
+    if (!kfs.length && pks.length) {
+      // точки розеток
+      const p0 = pks[0], pl = cur.plugs.find((q) => q.key === p0.key) || {}, k0 = (cur.ptracks[p0.key] || []).find((m) => m.t === p0.t);
+      box.append(el('h2', '', pks.length > 1 ? 'Точек розеток: ' + pks.length : 'Розетка · ' + (pl.name || p0.key)));
+      if (pks.length === 1 && k0) box.append(field('Время, с', num(secs(k0.t), 0.1, 0, secs(cur.len), (v) => {
+        const r = Scene.ops.movePlugKeys(cur, [p0], clamp(Math.round(v * 1000), 0, cur.len - 1) - p0.t); sel.pkeys = r.keys; commit(r.scenario, { key: 'pt', keepInspector: true });
+      })));
+      const r = el('div', 'row');
+      const bOn = el('button', k0 && k0.on ? 'main' : '', 'Включить'), bOff = el('button', k0 && !k0.on ? 'main' : '', 'Выключить');
+      const setOn = (v) => { let n = cur; pks.forEach((q) => { n = Scene.ops.setPlugKey(n, q.key, q.t, v); }); commit(n, { keepInspector: false }); };
+      bOn.onclick = () => setOn(true); bOff.onclick = () => setOn(false);
+      const d = el('button', '', 'Удалить'); d.onclick = deleteSel;
+      r.append(bOn, bOff, d); box.append(r);
+      box.append(el('div', 'hint', 'Розетка держит состояние до следующей точки; до первой точки сценарий её не трогает. «Погасить всё» на пульте выключает розетки, отмеченные в их списке.'));
+      return;
+    }
     if (!kfs.length) {
       box.append(el('h2', '', 'Точка'));
       box.append(el('div', 'hint', 'Двойной щелчок по дорожке — новая точка (вид копируется с предыдущей). Щелчок — выбрать, Shift — добавить к выбору, перетаскивание — сдвиг. Точка держит свой вид до следующей точки дорожки; «Переход» — плавная смена к ней.'));
@@ -763,6 +871,18 @@
     const ps = el('button', '', 'Вставить вид'); ps.onclick = () => { if (window.__lookClip) { patchSel({ look: window.__lookClip }); renderInsp(); } };
     const d = el('button', '', 'Удалить'); d.onclick = deleteSel;
     r.append(cp, ps, d); box.append(r);
+    // шаблоны видов (хранятся в браузере, общие для всех сценариев)
+    const tpl = LS.get('ed.tpl', []);
+    const tr = el('div', 'row'); tr.style.marginTop = '10px';
+    const ts = el('select'); ts.className = 'grow'; ts.id = 'tplSel';
+    const o0 = el('option', '', tpl.length ? 'Шаблон вида…' : 'Шаблонов нет'); o0.value = ''; ts.appendChild(o0);
+    tpl.forEach((x, i) => { const o = el('option', '', x.name); o.value = String(i); ts.appendChild(o); });
+    ts.onchange = () => { const x = tpl[+ts.value]; if (ts.value !== '' && x) { patchSel({ look: Scene.normLook(x.look) }); renderInsp(); setStatus('Шаблон «' + x.name + '» применён'); } };
+    const ta = el('button', '', '+ Шаблон'); ta.title = 'Запомнить вид этой точки как шаблон';
+    ta.onclick = () => { const nm = (EFF[L.fx] || {}).name + ' ' + (L.fx === 'off' ? '' : L.c[0]) + ' ' + Math.round(L.bri * 100 / 255) + '%'; tpl.push({ name: nm.trim(), look: Scene.clone(L) }); LS.set('ed.tpl', tpl.slice(-40)); renderInsp(); setStatus('Шаблон «' + nm.trim() + '» сохранён'); };
+    const tx = el('button', '', '×'); tx.title = 'Удалить выбранный шаблон';
+    tx.onclick = () => { if (ts.value === '') { setStatus('Выберите шаблон в списке, затем ×'); return; } tpl.splice(+ts.value, 1); LS.set('ed.tpl', tpl); renderInsp(); };
+    tr.append(ts, ta, tx); box.append(field('Шаблоны видов', tr));
   }
   function inspScn(box) {
     box.append(el('h2', '', 'Сценарий'));
@@ -770,6 +890,11 @@
     const end = el('select'); [['hold', 'Оставить свет как есть'], ['loop', 'Сначала (по кругу)'], ['off', 'Погасить']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; end.appendChild(o); });
     end.value = cur.end; end.onchange = () => { const n = Scene.clone(cur); n.end = end.value; commit(n, { keepInspector: true }); };
     box.append(field('В конце', end));
+    const sh = el('div', 'row'); const shv = num(1, 0.1, -600, 600, () => {}); shv.id = 'shiftSec';
+    const shb = el('button', '', 'Сдвинуть'); shb.id = 'shiftBtn';
+    shb.onclick = () => { const dt = Math.round(parseFloat(shv.value) * 1000); if (!dt) return; commit(Scene.ops.shiftAfter(cur, pos, dt), { keepInspector: false }); setStatus('Всё от ' + fmt(pos) + ' сдвинуто на ' + secs(dt) + ' с' + (dt > 0 ? ' (сценарий удлинён)' : '')); };
+    sh.append(shv, shb);
+    box.append(field('Сдвинуть всё от курсора на, с (минус — назад)', sh, 'Точки зон и розеток, общая яркость и метки от курсора и правее'));
     const note = el('textarea'); note.value = cur.note; note.maxLength = 2000;
     note.addEventListener('input', () => { const n = Scene.clone(cur); n.note = note.value; commit(n, { key: 'note', keepInspector: true }); });
     box.append(field('Заметка (для себя)', note));
@@ -855,6 +980,30 @@
     });
     box.append(addZ);
     box.append(el('div', 'hint', 'Номера светодиодов — с 1, «по» включительно. Зоны одного контроллера могут перекрываться: нижняя в списке рисуется поверх. На ленте зона = участок (сегмент) WLED; при запуске сценария участки раскладываются заново. WLED: не больше 32 участков на контроллер.'));
+    // розетки сценария (v2)
+    box.append(el('h2', '', 'Розетки сценария'));
+    const tp = el('table');
+    (cur.plugs || []).forEach((p, i) => {
+      const tr = el('tr');
+      const key = el('td', '', p.key); key.style.fontWeight = '600';
+      const nm = el('input'); nm.type = 'text'; nm.value = p.name; nm.placeholder = 'название'; nm.style.width = '100%';
+      nm.addEventListener('input', () => upd((n) => { n.plugs[i].name = nm.value; }, 'pn' + i));
+      const ip = el('input'); ip.type = 'text'; ip.value = p.ip; ip.placeholder = 'IP'; ip.style.width = '100%';
+      ip.addEventListener('input', () => upd((n) => { n.plugs[i].ip = ip.value.trim(); }, 'pi' + i));
+      const x = el('button', '', '×'); x.title = 'Убрать розетку и её точки';
+      x.onclick = () => upd((n) => { delete n.ptracks[n.plugs[i].key]; n.plugs.splice(i, 1); });
+      const a = el('td'); a.append(nm); const b = el('td'); b.append(ip); const c = el('td'); c.append(x);
+      tr.append(key, a, b, c); tp.append(tr);
+    });
+    box.append(tp);
+    const pr = el('div', 'row');
+    const addP = el('button', '', '+ Розетка'); addP.id = 'addPlug';
+    const nextKey = (n) => { let i = 1; while (n.plugs.some((q) => q.key === 'P' + i)) i++; return 'P' + i; };
+    addP.onclick = () => upd((n) => { n.plugs.push({ key: nextKey(n), name: 'Розетка ' + (n.plugs.length + 1), ip: '', ch: 0 }); });
+    const fromP = el('button', '', 'Взять из пульта'); fromP.title = 'Розетки из списка пульта (тот же адрес страницы)';
+    fromP.onclick = () => { plugs.load(); const l = plugs.list.filter((q) => !(cur.plugs || []).some((x) => x.ip === q.ip)); if (!l.length) { setStatus('В списке пульта нет новых розеток (пульт открыт с того же адреса?)', true); return; } upd((n) => { l.forEach((q) => n.plugs.push({ key: nextKey(n), name: q.name || q.ip, ip: q.ip, ch: q.ch })); }); };
+    pr.append(addP, fromP); box.append(pr);
+    box.append(el('div', 'hint', 'Розетка — дорожка «⏻» под зонами: двойной щелчок ставит точку «вкл/выкл». Пульт ищет розетку по IP, затем по названию.'));
   }
   function inspDevs(box) {
     box.append(el('h2', '', 'Подключённые контроллеры'));
@@ -959,7 +1108,7 @@
     if (id) open(id); else $('new').onclick();
     if (!r || r.ok) setStatus('Готово · сценариев: ' + lib.list().length + (MOCK ? ' · заглушка контроллеров' : ''));
     requestAnimationFrame(frame);
-    window.__ed = { get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, player, lib, fleet, view, xOf, rows, LABEL_W };
+    window.__ed = { get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, player, lib, fleet, plugs, view, xOf, rows, LABEL_W, seekTo };
   }
   start();
 })();
