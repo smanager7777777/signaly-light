@@ -32,7 +32,7 @@
         info: {
           ver: '0.15.0', vid: 2410270, name: n ? 'WLED-' + (n + 1) : 'WLED-заглушка',
           leds: { count, rgbw: false, cct: false, maxpwr: 850, pwr: 300, maxseg: o.maxseg || 32 },
-          wifi: { signal: 76 }, arch: 'esp32', mac: '00000000000' + n, ip, uptime: 100,
+          wifi: { signal: 76 }, fs: { u: 220, t: 983 }, arch: 'esp32', mac: '00000000000' + n, ip, uptime: 100,
         },
         files: {}, boot: Date.now(), upBase: 100,
         state: { on: true, bri: 128, transition: 7, ps: -1, pl: -1, seg: [newSeg(0, 0, count)] },

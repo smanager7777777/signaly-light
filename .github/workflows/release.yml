@@ -38,6 +38,6 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           TAG="v0.3.${{ github.run_number }}"
-          cd dist && zip -q ../signaly-light-$TAG.zip light.htm editor.htm && cd ..
-          gh release create "$TAG" dist/light.htm dist/editor.htm signaly-light-$TAG.zip --target "$GITHUB_SHA" \
-            --title "Свет $TAG" --notes "Загрузите light.htm и editor.htm на контроллер через http://<IP>/edit и откройте http://<IP>/light.htm (пульт) или http://<IP>/editor.htm (редактор, на ПК). Каждый файл — самодостаточный (все модули внутри). Подробно — README. Коммит: $GITHUB_SHA"
+          cd dist && zip -q ../signaly-light-$TAG.zip light.htm editor.htm light.htm.gz editor.htm.gz && cd ..
+          gh release create "$TAG" dist/light.htm dist/editor.htm dist/light.htm.gz dist/editor.htm.gz signaly-light-$TAG.zip --target "$GITHUB_SHA" \
+            --title "Свет $TAG" --notes "Загрузите на контроллер через http://<IP>/edit light.htm.gz и editor.htm.gz (сжатые, в 3 раза меньше; обычные light.htm и editor.htm с контроллера тогда удалите — иначе WLED отдаёт их) или обычные light.htm и editor.htm, и откройте http://<IP>/light.htm (пульт) или http://<IP>/editor.htm (редактор, на ПК). Каждый файл — самодостаточный (все модули внутри). Подробно — README. Коммит: $GITHUB_SHA"

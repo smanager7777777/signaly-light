@@ -79,6 +79,7 @@ if (!(await page.evaluate(() => document.documentElement.classList.contains('nig
 await page.reload();
 await W(() => document.documentElement.classList.contains('night') && document.getElementById('dot').classList.contains('ok'));
 await page.uncheck('#night');
+if (!/свободно 763 КБ из 983/.test(await page.textContent('#fsInfo'))) fail('память контроллера: ' + await page.textContent('#fsInfo'));
 // розетки: добавить, вкл/выкл, сценарий с розеткой, «Погасить всё»
 await page.locator('#plugHost').scrollIntoViewIfNeeded();
 await page.fill('#plugHost', '192.168.1.60');

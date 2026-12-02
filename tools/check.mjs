@@ -3,6 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let bad = 0;
@@ -16,6 +17,11 @@ for (const dir of ['.', 'dist']) {
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     if (!scripts.length) { bad++; console.error(p + ': нет встроенного скрипта'); }
     scripts.forEach((code, i) => check(path.join(dir, page) + '#' + i, code));
+    if (dir === 'dist') {
+      const gz = p + '.gz';
+      if (!fs.existsSync(gz)) { bad++; console.error(gz + ': нет сжатой копии'); }
+      else if (zlib.gunzipSync(fs.readFileSync(gz)).toString('utf8') !== html) { bad++; console.error(gz + ': не совпадает со страницей'); }
+    }
   }
 }
 if (bad) process.exit(1);

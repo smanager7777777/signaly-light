@@ -352,6 +352,7 @@
       <span class="val" id="emBriVal">80%</span>
     </div>
     <div class="hint">Полный белый на полной яркости — большой ток: ограничьте ток в WLED (Config → LED Preferences → Max current) по блоку питания.</div>
+    <div class="hint" id="fsInfo"></div>
     <div class="hint" style="margin-top:10px"><a href="editor.htm">Редактор сценариев (на компьютере) →</a> · версия <span id="ver">исходники</span></div>
   </section>
 </div>
@@ -485,7 +486,14 @@
     const id = +target.slice(4);
     return segsA().find((s) => s.id === id) || null;
   }
+  // память контроллера (info.fs: КБ): сжатые страницы .htm.gz занимают втрое меньше (С-33)
+  function renderFs() {
+    const a = active(), fs = a && info(a) && info(a).fs;
+    const t = fs && fs.t ? 'Память «' + devName(a) + '»: свободно ' + Math.max(0, fs.t - fs.u) + ' КБ из ' + fs.t + (fs.t - fs.u < 120 ? ' — мало: загрузите сжатые страницы (.htm.gz), обычные удалите' : '') : '';
+    if ($('fsInfo').textContent !== t) $('fsInfo').textContent = t;
+  }
   function renderAll() {
+    renderFs();
     renderDevs(); renderHead();
     const a = active();
     if (target.indexOf('seg:') === 0 && !targetSeg()) target = 'all';
