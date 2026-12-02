@@ -22,8 +22,9 @@
   function createPlayer(o) {
     o = o || {};
     const now = o.now || (() => Date.now());
-    const tickMs = o.tickMs || 50;
-    const liveMinMs = o.liveMinMs == null ? 60 : o.liveMinMs;
+    let tickMs = o.tickMs || 50;
+    let liveMinMs = o.liveMinMs == null ? 60 : o.liveMinMs; // живые команды — не чаще, на контроллер (пачкой по всем его зонам)
+    let liveAt = {};
     const auto = o.auto !== false; // false — tick() вызывают снаружи (проверки)
     let sink = o.sink || null;
     let scn = null, state = 'stop', t0 = 0, pos = 0, lastT = 0, timer = null, dim = 255;
@@ -43,7 +44,7 @@
     function forget(dev) {
       if (!scn) return;
       scn.zones.forEach((z) => { if (dev == null || z.dev === dev) { delete sent[z.id]; delete sentLive[z.id]; } });
-      if (dev == null) { sentMaster = {}; sentPlug = {}; } else delete sentMaster[dev];
+      if (dev == null) { sentMaster = {}; sentPlug = {}; liveAt = {}; } else { delete sentMaster[dev]; delete liveAt[dev]; }
     }
     function prepare(dev) {
       if (!scn) return;
@@ -54,7 +55,7 @@
     // разослать то, что должно гореть в момент t (только изменения)
     function apply(t) {
       if (!scn) return;
-      const at = now(), byDev = {};
+      const at = now(), byDev = {}, lives = {};
       const over = liveSource ? safeLive(t) : null;
       scn.zones.forEach((z) => {
         const L = Scene.lookAt(scn, z.id, t);
@@ -72,9 +73,18 @@
         if (ov && ov.bri != null) bri = clamp(Math.round(ov.bri), 0, 255);
         if (ov && Array.isArray(ov.rgb)) { rgb = ov.rgb.map((v) => clamp(Math.round(v), 0, 255)); if (bri == null) bri = L.look.bri || 255; }
         if (bri != null) {
-          const sl = sentLive[z.id], sig = bri + (rgb ? ',' + rgb.join(',') : '');
-          if (sl.sig !== sig && at - sl.at >= liveMinMs) { call('live', z.dev, z, bri, rgb); sentLive[z.id] = { sig, at }; }
+          const sig = bri + (rgb ? ',' + rgb.join(',') : '');
+          if (sentLive[z.id].sig !== sig) (lives[z.dev] = lives[z.dev] || []).push({ zone: z, bri, rgb, sig });
         }
+      });
+      // живые команды: пачкой на контроллер, не чаще liveMinMs (остальное — на следующем такте)
+      Object.keys(lives).forEach((dev) => {
+        if (at - (liveAt[dev] == null ? -1e15 : liveAt[dev]) < liveMinMs) return;
+        liveAt[dev] = at;
+        const list = lives[dev];
+        if (sink && sink.liveMany) call('liveMany', dev, list.map((x) => ({ zone: x.zone, bri: x.bri, rgb: x.rgb })));
+        else list.forEach((x) => call('live', dev, x.zone, x.bri, x.rgb));
+        list.forEach((x) => { sentLive[x.zone.id] = { sig: x.sig, at }; });
       });
       Object.keys(byDev).forEach((dev) => call('looks', dev, byDev[dev]));
       // розетки: только при смене; до первой точки — не трогать
@@ -143,7 +153,7 @@
           sent = {}; // разослать заново: точки могли поменяться
           if (pos > s.len) pos = s.len;
           tick();
-        } else { state = 'stop'; pos = 0; lastT = 0; stopTimer(); sent = {}; sentLive = {}; sentMaster = {}; sentPlug = {}; prepared = {}; emit('state', state); }
+        } else { state = 'stop'; pos = 0; lastT = 0; stopTimer(); sent = {}; sentLive = {}; sentMaster = {}; sentPlug = {}; liveAt = {}; prepared = {}; emit('state', state); }
       },
       play() {
         if (!scn || state === 'play') return;
@@ -195,6 +205,14 @@
       resyncPlugs() { sentPlug = {}; if (scn && state !== 'stop') apply(Math.min(time(), scn.len - 1)); },
       // этап 2: fn(t, scenario) → {zid: {bri, rgb?}} — «живая» яркость и цвет поверх сценария (звук)
       setLiveSource(fn) { liveSource = typeof fn === 'function' ? fn : null; },
+      get liveSource() { return liveSource; },
+      // частота: такт проигрывателя и живых команд (звук → свет — чаще: 20 и 33 мс)
+      setTiming(t) {
+        if (t.tickMs) tickMs = Math.max(10, t.tickMs | 0);
+        if (t.liveMinMs != null) liveMinMs = Math.max(0, t.liveMinMs | 0);
+        if (timer) { stopTimer(); startTimer(); }
+      },
+      get timing() { return { tickMs, liveMinMs }; },
       tick,
       dispose() { stopTimer(); listeners.length = 0; },
     };
@@ -245,6 +263,19 @@
         const seg = bri ? { id, on: true, bri } : { id, on: false };
         if (bri && rgb) seg.col = [rgb];
         const patch = { tt: 0, seg: [seg] };
+        return c.live ? c.live(patch) : c.send(patch);
+      },
+      // все зоны контроллера одной командой (звук → свет: десятки команд в секунду)
+      liveMany(dev, list) {
+        const c = resolve(dev);
+        if (!c) return null;
+        const seg = list.map((x) => {
+          const id = segOf[x.zone.id] != null ? segOf[x.zone.id] : 0;
+          const g = x.bri ? { id, on: true, bri: x.bri } : { id, on: false };
+          if (x.bri && x.rgb) g.col = [x.rgb];
+          return g;
+        });
+        const patch = { tt: 0, seg };
         return c.live ? c.live(patch) : c.send(patch);
       },
       plug(key, on) { return o.plug ? o.plug(key, on) : null; },

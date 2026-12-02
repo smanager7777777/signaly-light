@@ -13,6 +13,9 @@
  *   GET  /json/si     — состояние и сведения одним запросом (info.uptime — перезагрузка)
  *   POST /upload      — записать файл в память контроллера (multipart, имя файла — из части формы)
  *   GET  /<файл>      — прочитать файл (имена с «sec» WLED не отдаёт); /edit?func=list — список
+ *   ws://<IP>/ws      — WebSocket: тот же JSON состояния (канал живых команд, С-34); "p" → "pong" (замер задержки).
+ *                       WLED отвечает не на каждую команду (рассылает состояние раз в ~1 с), поэтому без ожидания ответа:
+ *                       не чаще liveGap и только при пустом буфере сокета. Нет WebSocket — те же команды по HTTP без "v".
  * Сегмент (участок): seg[{id, start, stop (не включая)}]; удалить — {"id":N,"stop":0};
  * новый получает следующий номер; после удаления номера сдвигаются.
  * Отдельные светодиоды: seg[{id, "i":[номер, "RRGGBB", начало, конец, "RRGGBB", …]}],
@@ -207,14 +210,15 @@
       return new Promise((res, rej) => {
         const tail = queue[queue.length - 1];
         if (tail && tail.kind === kind) {
-          const m = kind === 'p' ? mergePatch(tail.data, data) : Object.assign({}, tail.data, data);
+          const m = kind !== 'l' ? mergePatch(tail.data, data) : Object.assign({}, tail.data, data);
           if (m) { tail.data = m; tail.ws.push({ res, rej }); return; }
         }
         queue.push({ kind, data, ws: [{ res, rej }] });
         pump();
       });
     }
-    async function post(body) {
+    async function post(body, quiet) {
+      if (quiet) { sent++; await raw('/json/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return last; }
       body = Object.assign({}, body, { v: true });
       if (tt != null && body.tt == null) body.tt = tt;
       sent++;
@@ -227,6 +231,7 @@
       try {
         let st;
         if (it.kind === 'p') st = await post(it.data);
+        else if (it.kind === 'q') st = await post(it.data, true);
         else {
           for (const id of Object.keys(it.data)) {
             const chunks = chunkI(encodeEntries(it.data[id]), maxEntries);
@@ -245,6 +250,53 @@
       pump();
     }
     function send(patch) { return enqueue('p', patch); }
+
+    // ---------- канал живых команд (С-34): WebSocket ws://<IP>/ws, запасной — HTTP без ответа состоянием ----------
+    const WSC = opts.WebSocket || (opts.fetch && opts.fetch.WebSocket) || root.WebSocket || null;
+    const liveGap = opts.liveGap == null ? 33 : opts.liveGap; // ≈30 команд в секунду
+    const clock = opts.now || (() => Date.now());
+    let ws = null, wsState = 'off', wsDownUntil = 0, livePend = null, liveTimer = null, lastLive = -1e15, pingAt = 0, lastPing = -1e15, rtt = null;
+    const liveStat = { ws: 0, http: 0, wait: 0 };
+    function wsOpen() {
+      if (!WSC || ws || clock() < wsDownUntil || opts.noWs) return;
+      try { ws = new WSC('ws://' + normHost(host) + '/ws'); } catch (e) { wsFail(); return; }
+      wsState = 'connecting';
+      const me = ws;
+      ws.onopen = () => { if (ws !== me) return; wsState = 'open'; ping(); flushLive(); };
+      ws.onclose = () => { if (ws === me) wsFail(); };
+      ws.onerror = () => {};
+      ws.onmessage = (ev) => { if (ev.data === 'pong' && pingAt) { const r = clock() - pingAt; rtt = rtt == null ? r : Math.round(rtt * 0.7 + r * 0.3); pingAt = 0; } };
+    }
+    function wsFail() { ws = null; wsState = 'down'; wsDownUntil = clock() + 5000; pingAt = 0; }
+    function ping() { if (ws && wsState === 'open' && (!pingAt || clock() - pingAt > 3000)) { pingAt = clock(); lastPing = pingAt; try { ws.send('p'); } catch (e) { wsFail(); } } }
+    function scheduleLive(ms) { if (!liveTimer) liveTimer = setTimeout(flushLive, Math.max(0, ms == null ? lastLive + liveGap - clock() : ms)); }
+    function flushLive() {
+      liveTimer = null;
+      if (!livePend) return;
+      if (clock() - lastLive < liveGap) { scheduleLive(); return; }
+      if (ws && wsState === 'open') {
+        if (ws.bufferedAmount > 0) { liveStat.wait++; scheduleLive(liveGap); return; } // сеть не успевает — ждать, склеивая
+        const body = JSON.stringify(livePend);
+        livePend = null; lastLive = clock(); liveStat.ws++;
+        try { ws.send(body); } catch (e) { wsFail(); }
+        if (clock() - lastPing > 2000) ping();
+        return;
+      }
+      if (wsState === 'connecting') { scheduleLive(liveGap); return; }
+      const p = livePend; livePend = null; lastLive = clock(); liveStat.http++;
+      if (busy || queue.length) { livePend = p; liveStat.http--; lastLive = clock() - liveGap / 2; scheduleLive(liveGap); return; } // HTTP занят — не копить очередь
+      enqueue('q', p).catch(() => {});
+    }
+    // живая команда: «последняя выигрывает», не ждёт ответа
+    function live(patch) {
+      livePend = livePend ? (mergePatch(livePend, patch) || patch) : patch;
+      wsOpen();
+      scheduleLive();
+    }
+    function liveInfo() {
+      return { channel: wsState === 'open' ? 'ws' : wsState === 'connecting' ? 'подключение' : 'http', rtt, sent: Object.assign({}, liveStat) };
+    }
+    function liveClose() { if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; } livePend = null; if (ws) { const w = ws; ws = null; wsState = 'off'; try { w.close(); } catch (e) { /* уже закрыт */ } } }
 
     // команда к сегментам ids (не задано — ко всем известным); сегменты неизвестны — к выбранным в WLED
     function segPatch(ids, fields) {
@@ -340,6 +392,7 @@
       get idle() { return !busy && !queue.length; },
       get state() { return last; },
       get info() { return info; },
+      live, liveInfo, liveClose,
       get effects() { return Object.assign({}, fx); },
       get count() { return count(); },
       async getInfo(t) { const j = await req('/json/info', undefined, t); if (isWledInfo(j)) info = j; return j; },

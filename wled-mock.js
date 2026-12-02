@@ -8,6 +8,8 @@
  * mockFetch.view(ip) — что горит на ленте: hex или 'fx<номер>' (эффект) по каждому светодиоду.
  * Файлы: POST /upload (FormData) и GET /<имя>; /json/si; mockFetch.setDown(ip, true) — «нет связи»,
  * mockFetch.reboot(ip) — перезагрузка (участки сбрасываются, uptime с нуля).
+ * mockFetch.WebSocket — заглушка ws://<IP>/ws (канал живых команд): JSON → состояние, "p" → "pong";
+ * o.noWs: [ip] — контроллеры без WebSocket (соединение закрывается). Розетки — o.plugs.
  */
 (function (root) {
   'use strict';
@@ -194,7 +196,32 @@
       if (ip === hosts[0]) mockFetch.state = d.state;
     }
     Object.keys(plugs).forEach((ip) => { plugs[ip].ip = ip; });
+    // WebSocket ws://<IP>/ws
+    const noWs = o.noWs || [];
+    class MockWS {
+      constructor(url) {
+        const mm = String(url).match(/^ws:\/\/([^/]+)\/ws$/);
+        this.url = url; this.host = mm && mm[1]; this.readyState = 0; this.bufferedAmount = 0;
+        this.onopen = this.onclose = this.onmessage = this.onerror = null;
+        const d = devices[this.host];
+        setTimeout(() => {
+          if (!d || d.down || noWs.indexOf(this.host) >= 0) { this.readyState = 3; if (this.onerror) this.onerror({}); if (this.onclose) this.onclose({}); return; }
+          this.readyState = 1; if (this.onopen) this.onopen({});
+        }, delay);
+      }
+      send(data) {
+        if (this.readyState !== 1) throw new Error('сокет закрыт');
+        const d = devices[this.host];
+        if (data === 'p') { setTimeout(() => this.onmessage && this.onmessage({ data: 'pong' }), delay); return; }
+        let b = {}; try { b = JSON.parse(data); } catch (e) { return; }
+        log.push({ url: 'ws://' + this.host + '/ws', host: this.host, path: '/ws', method: 'WS', body: b, at: Date.now() });
+        if (d.down) return;
+        apply(d, b);
+      }
+      close() { this.readyState = 3; setTimeout(() => this.onclose && this.onclose({}), 0); }
+    }
     mockFetch.plugs = plugs;
+    mockFetch.WebSocket = MockWS;
     mockFetch.log = log;
     mockFetch.devices = devices;
     mockFetch.state = devices[hosts[0]].state;
