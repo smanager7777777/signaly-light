@@ -118,7 +118,7 @@
       const q = (k) => { const mm = path.match(new RegExp('[?&]' + k + '=([^&]*)')); return mm ? decodeURIComponent(mm[1]) : null; };
       let out = null;
       if (p.kind === 'shelly2') {
-        if (path.startsWith('/rpc/Shelly.GetDeviceInfo')) out = { id: 'shellyplugs-mock', name: p.name, gen: 2, model: 'SNPL-00112EU' };
+        if (path.startsWith('/rpc/Shelly.GetDeviceInfo') || path === '/shelly') out = { id: 'shellyplugs-mock', name: p.name, gen: 2, model: 'SNPL-00112EU' };
         else if (path.startsWith('/rpc/Switch.GetStatus')) out = { id: 0, output: p.on };
         else if (path.startsWith('/rpc/Switch.Set')) { const was = p.on; p.on = q('on') === 'true'; out = { was_on: was }; }
       } else if (p.kind === 'shelly1') {
