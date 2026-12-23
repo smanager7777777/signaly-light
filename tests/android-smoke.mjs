@@ -24,8 +24,7 @@ fs.writeFileSync(file, Pack.build({ name: 'Проба', scenarios: [s] }));
 try {
   adb('install', '-r', process.argv[2]);
   adb('logcat', '-c');
-  adb('push', file, '/sdcard/Download/proba.svetpack');
-  // «Открыть в…» с холодного старта (проводник отдаёт content://, здесь — файл с разрешением чтения через медиатеку)
+  const pushed = await until(() => { try { adb('push', file, '/sdcard/Download/proba.svetpack'); return true; } catch (e) { return false; } }, 60000, 'память эмулятора готова');
   adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity');
   const device = (await pw._android.devices())[0];
   const view = await device.webView({ pkg: PKG }, { timeout: 60000 });
@@ -58,6 +57,16 @@ try {
   if (l.length !== 1) fail('компьютер не видит телефон'); else await sender.send(l[0], new Uint8Array(fs.readFileSync(file)), 'проба.svetpack');
   await page.waitForFunction(() => window.__pult.lib.list().length === 1, null, { timeout: 10000 }).catch(() => fail('пакет не открылся'));
   if (!dialogs.length) fail('не спросил перед открытием');
+  // «Открыть в…»: файл из медиатеки (content://), приложение уже открыто
+  await page.evaluate(() => { const l = window.__pult.lib; l.remove(l.list()[0].id); });
+  const scan = pushed ? adb('shell', 'content', 'call', '--uri', 'content://media', '--method', 'scan_file', '--arg', '/sdcard/Download/proba.svetpack') : '';
+  const uri = (/content:\/\/media\/[\w/]+/.exec(scan) || [])[0];
+  if (!uri) fail('медиатека: ' + scan);
+  else {
+    console.log('android:', adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', uri, '-t', 'application/octet-stream', '--grant-read-uri-permission', '-n', PKG + '/.MainActivity').trim().split('\n').pop());
+    await page.waitForFunction(() => /«Проба»/.test(document.getElementById('packMsg').textContent) && window.__pult.lib.list().length === 1, null, { timeout: 10000 })
+      .catch(async () => fail('«Открыть в…»: ' + await page.evaluate(() => document.getElementById('packMsg').textContent)));
+  }
   // показ: служба, свёрнутое приложение — свет меняется вовремя
   await page.evaluate(() => document.getElementById('scnPlay').click());
   const col = () => wled.dev.state.seg[0].col[0].join();
