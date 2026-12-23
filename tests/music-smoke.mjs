@@ -1,0 +1,89 @@
+// Экран «Музыка» в Chrome на заглушке: разбор файла, набор, свет на ленту, правка правил и событий, сценарий, пакет.
+// node tests/music-smoke.mjs [Chrome] [папка]; SHOT=/путь — снимки
+import { createRequire } from 'module';
+import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import { fileURLToPath } from 'url';
+const require = createRequire(import.meta.url);
+let pw; try { pw = require('playwright'); } catch { pw = require('/opt/npm-tools/node_modules/playwright'); }
+const T = require('./tracks.js');
+const dir = process.argv[3] ? path.resolve(process.argv[3]) : path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'dist');
+const browser = await pw.chromium.launch({ executablePath: process.argv[2] || '/usr/bin/google-chrome', args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+const fail = (m) => { console.error('music-smoke: FAIL —', m); process.exitCode = 1; };
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'svet-music-'));
+const c = T.compose('house'), a = T.render(Object.assign({}, c, { len: 62000, notes: c.notes.filter((n) => n.t < 61000) }), 44100), f1 = path.join(tmp, 'Пробный дом.wav'), f2 = path.join(tmp, 'Второй.wav');
+fs.writeFileSync(f1, T.wav(a)); { const b = T.render(Object.assign({}, T.compose('ballad'), { len: 34000, notes: T.compose('ballad').notes.filter((n) => n.t < 33000) }), 44100); fs.writeFileSync(f2, T.wav(b)); }
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }), page = await ctx.newPage();
+const errs = []; page.on('pageerror', (e) => errs.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+const S = (fn, arg) => page.evaluate(fn, arg), W = (fn, arg, t) => page.waitForFunction(fn, arg, { timeout: t || 6000 });
+const step = async (name, fn) => { try { await fn(); } catch (e) { fail(name + ': ' + String(e.message || e).split('\n')[0]); } };
+await page.goto('file://' + dir + '/music.htm?mock'); await W(() => window.__music);
+if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-empty.png' });
+await step('разбор', async () => {
+  await page.setInputFiles('#file', [f1, f2]); await W(() => window.__music.job, null, 10000); await W(() => /\d+ %/.test(document.querySelector('#list').textContent), null, 10000);
+  await W(() => window.__music.cur && window.__music.cur.score, null, 60000); await W(() => !window.__music.job && !window.__music.jobs.length, null, 90000);
+  await S(() => __music.open(__music.lib.tracks.find((t) => /дом/.test(t.name)).key, false)); await W(() => /дом/.test(__music.cur.t.name) && __music.cur.score);
+  const r = await S(() => { const s = __music.cur.score; return { bpm: s.bpm, kinds: s.parts.map((p) => p.kind), kick: s.tracks.kick.length, name: __music.cur.t.name, n: __music.lib.tracks.map((t) => [t.name, !!t.sum]) }; });
+  if (Math.abs(r.bpm - 126) > 1.5 || !r.kinds.includes('drop') || r.kick < 30 || !r.n.every((x) => x[1])) fail('разбор: ' + JSON.stringify(r));
+});
+await step('открыть первый', async () => { await S(() => __music.open(__music.lib.tracks.find((t) => /дом/.test(t.name)).key, false)); await W(() => /дом/.test(__music.cur.t.name) && __music.cur.open && __music.heat[0] >= __music.heat[1], null, 20000); });
+await step('свет на ленту', async () => {
+  await page.click('#lightOn'); await W(() => __music.show.stat()[0] && __music.show.stat()[0].via === 'udp' && __mockFetch.live('192.168.1.50').on, null, 8000);
+  await S(() => { __music.aud().currentTime = 20; }); await page.click('#play'); await W(() => __music.aud().currentTime > 21.5, null, 8000);
+  const l0 = await S(() => __mockFetch.live('192.168.1.50').frames); await page.waitForTimeout(1500); const l1 = await S(() => __mockFetch.live('192.168.1.50').frames); if (l1 - l0 < 45) fail('кадров за 1,5 с: ' + (l1 - l0));
+  // вспышка бочки на ленте — тогда же, когда она слышна (часы звука − сеть)
+  const sync = await S(() => new Promise((res) => { const seen = [], t0 = performance.now(), ks = __music.cur.open.tracks.kick.map((e) => e[0]); let prev = 0; const id = setInterval(() => { const px = __mockFetch.live('192.168.1.50').pixels, v = px.reduce((m, h) => m + parseInt(h.slice(0, 2), 16) + parseInt(h.slice(2, 4), 16) + parseInt(h.slice(4), 16), 0), t = __music.clock().heard(); if (v > prev * 1.35 && v - prev > 900) { let d = 1e9; ks.forEach((k) => { if (Math.abs(t - k) < Math.abs(d)) d = t - k; }); seen.push(Math.round(d)); } prev = v; if (performance.now() - t0 > 4000) { clearInterval(id); res(seen); } }, 5); }));
+  const m = sync.slice().sort((x, y) => x - y)[sync.length >> 1]; if (sync.length < 4 || Math.abs(m) > 60) fail('вспышка и бочка: ' + sync.join(','));
+  const same = await S(() => { const v = __music.show.view(30000).rgb.slice(0, 30); return Array.from(v).every((x) => x >= 0 && x <= 1); }); if (!same) fail('кадр экрана');
+});
+if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-simple.png' });
+await step('аварийная кнопка', async () => { await page.click('#emOn'); await page.waitForTimeout(300); const r = await S(() => [__music.show.wanted, __mockFetch.view('192.168.1.50')[3]]); if (r[0] || r[1] !== 'FFDBBA') fail('аварийный свет: ' + r); });
+await step('другое устройство главнее', async () => {
+  await page.click('#lightOn'); await W(() => __mockFetch.live('192.168.1.50').on && __music.show.stat()[0].fps > 0, null, 8000); await page.waitForTimeout(1700);
+  await S(() => __mockFetch('http://192.168.1.50/json/state', { method: 'POST', body: JSON.stringify({ on: false, lor: 1 }) })); await W(() => !__music.show.wanted, null, 9000);
+});
+await step('набор и ползунки', async () => {
+  await page.click('#play'); const r0 = await S(() => __music.cur.preset.id); await page.click('[data-set="club"]'); await W(() => __music.cur.preset.rules.some((r) => r.id === 'strobe') && __music.cur.preset.name === 'Клубный');
+  await page.evaluate(() => { const i = document.getElementById('s_calm'); i.value = 10; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); }); await W(() => __music.cur.preset.simple.calm === 90);
+  await page.click('[data-pal="ice"]'); await W(() => __music.cur.preset.palette === 'ice'); if (r0 !== 'auto') fail('сначала — режиссёр, а не ' + r0);
+  await page.check('#onlyThis'); await page.click('[data-pal="blood"]'); await W(() => __music.cur.preset.palette === 'blood'); const other = await S(async () => { await __music.open(__music.lib.tracks[1].key === __music.cur.key ? __music.lib.tracks[0].key : __music.lib.tracks[1].key); return __music.cur.preset.palette; }); if (other !== 'ice') fail('исключение трека задело другой: ' + other);
+  await S(() => __music.open(__music.lib.tracks.find((t) => /дом/.test(t.name)).key)); await page.uncheck('#onlyThis');
+});
+await step('режиссёр, другой вариант', async () => { await page.click('[data-set="auto"]'); await W(() => __music.cur.preset.id === 'auto'); const x = await S(() => JSON.stringify(__music.cur.preset.rules)); await page.click('#again'); await W((q) => JSON.stringify(__music.cur.preset.rules) !== q, x); });
+await step('правила', async () => {
+  await page.click('[data-tab="full"]'); const n = await page.locator('.rule').count(); if (n < 8) fail('правил ' + n);
+  await page.locator('.rule .nm').nth(1).click(); await page.waitForSelector('.rb'); if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-full.png' });
+  await page.selectOption('.rb select[data-f="src.tr"]', 'snare'); await W(() => __music.cur.preset.rules[1].src.tr === 'snare');
+  await page.locator('.rb input[data-f="bri"]').evaluate((i) => { i.value = 7; i.dispatchEvent(new Event('input')); }); await W(() => __music.cur.preset.rules[1].bri === 7);
+  await page.click('#ruleAdd'); await W((k) => __music.cur.preset.rules.length === k + 1, n); await page.locator('.rule .sm', { hasText: 'S' }).first().click(); await W(() => document.querySelector('.rule .sm.on')); await page.locator('.rule .sm.on').first().click();
+  await page.click('#setCopy'); await W(() => __music.lib.presets().some((p) => !p.ready)); const own = await S(() => __music.cur.preset.name); if (!/мой/.test(own)) fail('своя копия: ' + own);
+});
+await step('события', async () => {
+  await page.click('[data-tab="events"]'); await page.waitForTimeout(200); await S(() => { __music.view.a = 19000; __music.view.b = 23000; window.dispatchEvent(new Event('resize')); }); await page.waitForTimeout(400);
+  const p = await S(() => { const k = __music.cur.open.tracks.kick.find((e) => e[0] > 20000), r = document.getElementById('tl').getBoundingClientRect(); return { x: r.left + (k[0] - 19000) / 4000 * r.width + 1, y: r.top + 24 + 96 + 18, t: k[0], n: __music.cur.open.tracks.kick.length, w: r.width }; });
+  await page.mouse.click(p.x, p.y); await W((t) => __music.sel && __music.sel.t === t, p.t); if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-events.png' });
+  await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 20, p.y, { steps: 4 }); await page.mouse.move(p.x + p.w / 40, p.y, { steps: 4 }); await page.mouse.up(); await W((t) => __music.sel && Math.abs(__music.sel.t - t - 100) < 15, p.t);
+  await page.click('text=Удалить событие'); await W((n) => __music.cur.open.tracks.kick.length === n - 1, p.n); await page.click('#undo'); await W((n) => __music.cur.open.tracks.kick.length === n, p.n);
+  await page.mouse.dblclick(p.x + p.w / 16, p.y); await W((n) => __music.cur.open.tracks.kick.length === n + 1, p.n); const ed = await S(async () => (await __music.lib.score(__music.cur.key)).edits.length); if (ed < 2) fail('правки не сохранены: ' + ed);
+});
+await step('в сценарий', async () => { await page.click('#toScn'); await W(() => __music.scnLib.list().some((s) => /^Музыка: /.test(s.name)), null, 20000); const r = await S(() => { const s = __music.scnLib.list().find((x) => /^Музыка: /.test(x.name)); return [s.zones.length, Object.values(s.tracks).reduce((m, k) => m + k.length, 0), s.audio.key === __music.cur.key, s.marks.length]; }); if (r[0] !== 8 || r[1] < 200 || r[1] > 5000 || !r[2] || !r[3]) fail('сценарий: ' + r); });
+await step('пакет', async () => {
+  const r = await S(async () => { const p = await __music.packs.music(null, 'Проба'), q = await Pack.parse(p.bytes), store = {}, L = MusicLib.createMusicLib({ store: { get: (k, d) => (k in store ? store[k] : d), set: (k, v) => { store[k] = JSON.parse(JSON.stringify(v)); } }, media: Media.createStore({ memory: true }), scores: Media.createStore({ memory: true }) }); const t = await L.take(q.music); return { t, tracks: p.tracks, warn: q.warnings, edits: (await L.score(__music.cur.key)).edits.length, own: L.presets().filter((x) => !x.ready).length, audio: !!(await L.audio(__music.cur.key)), again: await L.take(q.music) }; });
+  if (r.t.tracks !== 2 || r.t.scores !== 2 || r.edits < 2 || !r.own || !r.audio || r.warn.length || r.again.tracks || r.again.scores) fail('пакет: ' + JSON.stringify(r));
+});
+await step('совпадение', async () => { await page.click('#calOpen'); await W(() => __mockFetch.live('192.168.1.50').on && !__music.aud().paused, null, 8000); await page.click('#calP'); await page.click('#calP'); if (await S(() => __music.off()) !== 20) fail('сдвиг'); if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-cal.png' }); await page.click('#calX'); await W(() => !__music.show.wanted && __music.cur.open); });
+await step('плавный переход', async () => {
+  await S(() => { const l = __music.lib.tracks; __music.open(l[0].key, true); }); await W(() => !__music.aud().paused && __music.aud().duration > 5); const k = await S(() => { const d = __music.aud().duration; __music.aud().currentTime = d - 5.6; return __music.cur.key; }); await W((q) => __music.cur.key !== q && !__music.xf, k, 15000); if (await S(() => __music.aud().paused)) fail('следующий трек не играет'); await page.click('#play');
+});
+await step('пульт', async () => {
+  const p2 = await ctx.newPage(); p2.on('pageerror', (e) => errs.push('пульт: ' + e)); await p2.goto('file://' + dir + '/light.htm?mock'); await p2.waitForFunction(() => window.__pult); const q = await p2.evaluate(async () => { const p = await window.__pult.packs.all(), x = await Pack.parse(p.bytes); return [x.music.tracks.length, Object.keys(x.music.scores).length, x.music.media.length]; }); if (q.join() !== '2,2,0') fail('«Экспорт всего» и музыка: ' + q); await p2.close();
+});
+// телефон: простой режим
+const ph = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true }), pp = await ph.newPage(); pp.on('pageerror', (e) => errs.push('телефон: ' + e)); await pp.goto('file://' + dir + '/music.htm?mock&noudp'); await pp.waitForFunction(() => window.__music);
+await pp.setInputFiles('#file', [f2]); await pp.waitForFunction(() => window.__music.cur && window.__music.cur.open && !window.__music.job, null, { timeout: 60000 }).catch(() => fail('телефон: разбор'));
+if (await pp.locator('#tabs').isVisible()) fail('на телефоне — только простой режим'); await pp.click('#lightOn'); await pp.waitForFunction(() => __music.show.stat()[0] && __music.show.stat()[0].via === 'ws', null, { timeout: 8000 }).catch(() => fail('запасной канал')); await pp.waitForTimeout(500);
+if (await pp.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) fail('телефон: страница шире экрана'); if (process.env.SHOT) await pp.screenshot({ path: process.env.SHOT + '-phone.png', fullPage: true });
+if (errs.length) fail('ошибки страницы: ' + [...new Set(errs)].slice(0, 5).join(' | '));
+await browser.close(); fs.rmSync(tmp, { recursive: true, force: true });
+if (!process.exitCode) console.log('music-smoke: OK');

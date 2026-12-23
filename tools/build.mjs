@@ -8,7 +8,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ver = process.argv[2] || 'сборка ' + new Date().toISOString().slice(0, 10);
 const out = path.join(root, 'dist');
 fs.mkdirSync(out, { recursive: true });
-for (const page of ['light.htm', 'editor.htm', 'mini.htm']) {
+for (const page of ['light.htm', 'editor.htm', 'mini.htm', 'music.htm']) {
   let html = fs.readFileSync(path.join(root, page), 'utf8');
   let n = 0;
   html = html.replace(/<script src="([\w.-]+\.js)"><\/script>/g, (m, f) => {
@@ -16,8 +16,8 @@ for (const page of ['light.htm', 'editor.htm', 'mini.htm']) {
     n++;
     return '<script>/* ' + f + ' */\n' + code + '\n</script>';
   });
-  if (!/<span id="ver">[^<]*<\/span>/.test(html)) throw new Error(page + ': нет <span id="ver">');
-  html = html.replace(/<span id="ver">[^<]*<\/span>/, '<span id="ver">' + ver + '</span>');
+  if (!/<span id="ver"[^>]*>[^<]*<\/span>/.test(html)) throw new Error(page + ': нет <span id="ver">');
+  html = html.replace(/(<span id="ver"[^>]*>)[^<]*<\/span>/, (m, a) => a + ver + '</span>');
   if (/<script src="[\w.-]+\.js"><\/script>/.test(html)) throw new Error(page + ': остались внешние скрипты');
   fs.writeFileSync(path.join(out, page), html);
   for (const a of ['windows', 'android']) {

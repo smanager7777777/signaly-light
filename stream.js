@@ -73,12 +73,12 @@
   // o: {udp, client (wled.js), ip, count, fps, now, wait, onState(текст), noUdp, parts}
   function createStream(o) {
     const now = o.now || (() => Date.now()), wait = o.wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
-    const n = o.count | 0, parts = clamp(o.parts || Math.min(16, Math.ceil(n / 8)), 1, 32);
+    const ip = String(o.ip || '').replace(/:\d+$/, ''), n = o.count | 0, parts = clamp(o.parts || Math.min(16, Math.ceil(n / 8)), 1, 32);
     const packer = createPacker(n);
     let on = false, via = '', why = '', seq = 0, lastAt = -1e9, sent = 0, t0 = 0, fps = Math.min(o.fps || 60, maxFps(n)), errs = 0, gen = 0, wsAt = -1e9, layoutDone = false, pushed = 0;
     const say = () => { if (o.onState) o.onState({ on, via, why }); };
     function put(bytes, port) {
-      try { const p = o.udp(o.ip, port, bytes); if (p && p.catch) p.catch(() => { errs++; }); } catch (e) { errs++; }
+      try { const p = o.udp(ip, port, bytes); if (p && p.catch) p.catch(() => { errs++; }); } catch (e) { errs++; }
     }
     function send(px) {
       if (n <= MAX_DRGB) put(drgb(px, n), PORT_RT);

@@ -7,11 +7,15 @@
  *   library.svet.json библиотека сценариев (scene.js, libraryFile)
  *   setup.json        {devices:[{name, mac, leds}], plugs:[{name, kind, ch, ip, off, em}], quick:[{name, look, plugs}]}
  *   audio/<ключ>.<расширение>   звук сценариев; сценарий ссылается полем audio.key (отпечаток содержимого)
+ *   music.json        «Музыка» (musiclib.js), если есть: {format:'signaly-music-pack', v:1, tracks:[{key, name, len, file?, type?}], presets[], sett{}, common}
+ *   score/<ключ>.json партитуры треков (score.js). Старые версии программы эти файлы не замечают — сценарии открываются как раньше.
  * Пишется без сжатия (звук уже сжат), читается и сжатый zip (если пакет пересобрали архиватором).
  */
 (function (root) {
   'use strict';
   const Scene = root.Scene || (typeof require === 'function' ? require('./scene.js') : null);
+  const Score = root.Score || (typeof require === 'function' ? require('./score.js') : null), Fx = root.Fx || (typeof require === 'function' ? require('./fx.js') : null); // нет (упрощённый редактор) — «Музыка» пакета не читается
+  const MUSIC = 'signaly-music-pack';
   const FORMAT = 'signaly-svetpack', VERSION = 1, EXT = '.svetpack', MIME = 'application/zip';
   const LIMITS = { bytes: 1024 * 1024 * 1024, files: 1000, json: 64 * 1024 * 1024 };
   const enc = new TextEncoder(), dec = new TextDecoder('utf-8');
@@ -117,11 +121,20 @@
     const media = (o.media || []).map((m) => ({ key: m.key, file: 'audio/' + m.key + '.' + extOf(m.name, m.type), name: m.name, type: m.type || typeOf(m.name), size: m.data.length }));
     const man = { format: FORMAT, v: VERSION, name: str(o.name, 80) || 'Пакет света', saved: new Date().toISOString(), app: o.app || '', media };
     const js = (x) => enc.encode(JSON.stringify(x, null, 1));
+    // звук «Музыки»: файл, который уже есть у сценария, второй раз не кладётся
+    const mu = o.music, extra = [];
+    if (mu) {
+      const at = {}; media.forEach((m) => { at[m.key] = m; });
+      (mu.media || []).forEach((m) => { if (at[m.key]) return; const x = { file: 'audio/' + m.key + '.' + extOf(m.name, m.type), type: m.type || typeOf(m.name) }; at[m.key] = x; extra.push({ name: x.file, data: m.data }); });
+      const has = new Set((mu.media || []).map((m) => m.key));
+      extra.push({ name: 'music.json', data: js({ format: MUSIC, v: 1, tracks: (mu.tracks || []).map((t) => Object.assign({ key: t.key, name: t.name, len: t.len }, has.has(t.key) ? { file: at[t.key].file, type: at[t.key].type } : {})), presets: mu.presets || [], sett: mu.sett || {}, common: mu.common || '' }) });
+      Object.keys(mu.scores || {}).forEach((k) => { if (/^[a-z0-9]{4,64}$/i.test(k)) extra.push({ name: 'score/' + k + '.json', data: enc.encode(Score.toText(mu.scores[k])) }); });
+    }
     return zip([
       { name: 'manifest.json', data: js(man) },
       { name: 'library.svet.json', data: enc.encode(Scene.libraryFile(o.scenarios || [])) },
       { name: 'setup.json', data: js({ devices: (o.devices || []).map(cleanDevice), plugs: (o.plugs || []).map(cleanPlug), quick: (o.quick || []).map(cleanQuick) }) },
-    ].concat((o.media || []).map((m, i) => ({ name: media[i].file, data: m.data }))));
+    ].concat((o.media || []).map((m, i) => ({ name: media[i].file, data: m.data })), extra));
   }
   const isPack = (b) => b.length > 4 && b[0] === 0x50 && b[1] === 0x4B && b[2] === 3 && b[3] === 4;
 
@@ -147,7 +160,22 @@
       try { const data = await files[m.file](); media.push({ key: await hash(data) === m.key ? m.key : str(m.key, 40), name: str(m.name, 200) || 'звук', type: str(m.type, 60) || typeOf(m.name), data }); }
       catch (e) { warnings.push('звук «' + (m.name || m.file) + '»: ' + e.message); }
     }
-    return { name: str(man.name, 80), saved: str(man.saved, 40), app: str(man.app, 40), scenarios: lib.scenarios, devices: list('devices').map(cleanDevice), plugs: list('plugs').map(cleanPlug), quick: list('quick').map(cleanQuick), media, warnings };
+    let music = null;
+    if (files['music.json'] && Score && Fx) {
+      try {
+        const m = JSON.parse(await text('music.json'));
+        if (!isObj(m) || m.format !== MUSIC) throw new Error('не тот формат');
+        if (m.v > 1) throw new Error('из более новой версии программы');
+        music = { tracks: [], scores: {}, presets: (Array.isArray(m.presets) ? m.presets : []).filter(isObj).slice(0, 200).map(Fx.normPreset), sett: isObj(m.sett) ? m.sett : {}, common: str(m.common, 40), media: [] };
+        for (const t of (Array.isArray(m.tracks) ? m.tracks : []).filter((x) => isObj(x) && /^[a-z0-9]{4,64}$/i.test(String(x.key || ''))).slice(0, 900)) {
+          music.tracks.push({ key: t.key, name: str(t.name, 200) || 'звук', len: Math.max(0, t.len | 0) });
+          if (t.file && files[t.file]) { try { music.media.push({ key: t.key, name: str(t.name, 200) || 'звук', type: str(t.type, 60) || typeOf(t.name), data: await files[t.file]() }); } catch (e) { warnings.push('трек «' + t.name + '»: ' + e.message); } }
+          const f = 'score/' + t.key + '.json';
+          if (files[f]) { const r = Score.parse(await text(f)); if (r.ok) music.scores[t.key] = r.score; else warnings.push('партитура «' + t.name + '»: ' + r.error); }
+        }
+      } catch (e) { warnings.push('«Музыка» в пакете не прочитана: ' + e.message); music = null; }
+    }
+    return { music, name: str(man.name, 80), saved: str(man.saved, 40), app: str(man.app, 40), scenarios: lib.scenarios, devices: list('devices').map(cleanDevice), plugs: list('plugs').map(cleanPlug), quick: list('quick').map(cleanQuick), media, warnings };
   }
   function fileName(name) { return Scene.fileName(name || 'Свет', EXT); }
 
@@ -155,7 +183,7 @@
   // o: {lib, media, plugs?, fleet?, quick: {get, set}?, app}
   function createPacks(o) {
     const { lib, media } = o;
-    async function make(list, name) {
+    async function make(list, name, music) {
       const keys = [...new Set(list.map((s) => s.audio && s.audio.key).filter(Boolean))];
       const files = [], missing = [];
       for (const key of keys) {
@@ -164,13 +192,15 @@
         else missing.push((list.find((s) => s.audio && s.audio.key === key).audio || {}).name || key);
       }
       const bytes = build({
-        name, app: o.app || '', scenarios: list, media: files, quick: o.quick ? o.quick.get() : [], plugs: o.plugs ? o.plugs.list : [],
+        music, name, app: o.app || '', scenarios: list, media: files, quick: o.quick ? o.quick.get() : [], plugs: o.plugs ? o.plugs.list : [],
         devices: o.fleet ? o.fleet.devices.map((d) => ({ name: o.fleet.name(d), mac: d.mac || '', leds: (d.client && d.client.count) || 0 })) : [],
       });
-      return { bytes, name: fileName(name), scenarios: list.length, sounds: files.length, missing };
+      return { bytes, name: fileName(name), scenarios: list.length, sounds: files.length, missing: missing.concat((music && music.missing) || []), tracks: music ? music.tracks.length : 0 };
     }
     return {
-      all(name) { return make(lib.list(), name || 'Свет — всё ' + new Date().toISOString().slice(0, 10)); },
+      // всё: «Музыка» — партитуры, наборы и настройки (сами треки — пакетом из окна «Музыка»)
+      async all(name) { return make(lib.list(), name || 'Свет — всё ' + new Date().toISOString().slice(0, 10), o.music ? await o.music.packPart({}) : null); },
+      async music(keys, name) { return make([], name || 'Музыка', await o.music.packPart({ keys, audio: true })); },
       one(id) { const s = lib.get(id); if (!s) throw new Error('нет такого сценария'); return make([s], s.name); },
       // положить пакет (или файл .svet.json) в программу: новее — заменяет, своё не удаляется
       async open(bytes, fname) {
@@ -182,13 +212,13 @@
         const p = await parse(bytes);
         for (const m of p.media) await media.put(new Blob([m.data], { type: m.type }), m.name, m.key); // звук — раньше сценариев: сценарий без звука не появится
         const r = lib.importText(Scene.libraryFile(p.scenarios));
-        let plugs = 0, quick = 0;
+        let plugs = 0, quick = 0; const mus = p.music && o.music ? await o.music.take(p.music) : null;
         if (o.plugs) p.plugs.forEach((x) => { if (x.ip && !o.plugs.list.some((q) => q.ip === x.ip)) { o.plugs.add(x.ip, x); plugs++; } });
         if (o.quick && p.quick.length) {
           const cur = o.quick.get(), fresh = p.quick.filter((q) => !cur.some((c) => c.name === q.name));
           if (fresh.length) { o.quick.set(cur.concat(fresh)); quick = fresh.length; }
         }
-        return { name: p.name, added: r.added, updated: r.updated, skipped: r.skipped, sounds: p.media.length, plugs, quick, warnings: p.warnings.concat(r.warnings) };
+        return { name: p.name, added: r.added, updated: r.updated, skipped: r.skipped, sounds: p.media.length, plugs, quick, music: mus, warnings: p.warnings.concat(r.warnings) };
       },
     };
   }
@@ -201,8 +231,9 @@
     if (r.sounds) a.push('звуков ' + r.sounds);
     if (r.plugs) a.push('розеток ' + r.plugs);
     if (r.quick) a.push('быстрых сцен ' + r.quick);
+    if (r.music) { if (r.music.tracks) a.push('треков ' + r.music.tracks); if (r.music.scores) a.push('партитур ' + r.music.scores); if (r.music.presets) a.push('наборов реакций ' + r.music.presets); }
     if (r.warnings.length) a.push('исправлено: ' + r.warnings.length);
-    return (r.name ? '«' + r.name + '»: ' : '') + (a.join(', ') || 'сценариев нет');
+    return (r.name ? '«' + r.name + '»: ' : '') + (a.join(', ') || (r.music ? 'всё это уже есть' : 'сценариев нет'));
   }
 
   const Pack = { FORMAT, VERSION, EXT, MIME, crc32, zip, unzip, hash, build, parse, isPack, fileName, typeOf, createPacks, summary };

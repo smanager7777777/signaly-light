@@ -21,4 +21,7 @@ contextBridge.exposeInMainWorld('SvetNative', {
   onSendProgress: on('sendProgress'),
   autostart: (v) => call('autostart', v),
   open: (page) => call('open', page),
+  udp: (ip, port, bytes) => ipcRenderer.send('svet:udp', ip, port, bytes),
+  bus: (msg) => ipcRenderer.send('svet:bus', msg),
+  onBus: on('bus'),
 });

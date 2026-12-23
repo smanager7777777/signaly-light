@@ -17,8 +17,8 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 
 const WWW = path.join(__dirname, 'www');
 const file = (n) => path.join(app.getPath('userData'), n);
-const wins = { light: null, editor: null };
-let playing = false, blocker = null, pending = [], ready = false;
+const wins = { light: null, editor: null, music: null };
+let playing = false, blocker = null, pending = [], ready = false, lightOn = false, musicOn = false;
 
 // ---------- настройки и библиотека ----------
 function readJson(p, d) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return d; } }
@@ -47,7 +47,7 @@ function dailyCopy() {
 function openPage(page) {
   const old = wins[page];
   if (old) { if (old.isMinimized()) old.restore(); old.show(); old.focus(); return old; }
-  const b = conf()['win.' + page] || (page === 'light' ? { width: 620, height: 940 } : { width: 1400, height: 860 });
+  const b = conf()['win.' + page] || (page === 'light' ? { width: 620, height: 940 } : { width: 1440, height: 900 });
   const w = new BrowserWindow({
     width: b.width, height: b.height, x: b.x, y: b.y, minWidth: 380, minHeight: 480, backgroundColor: '#111214', autoHideMenuBar: true,
     title: 'Свет', icon: path.join(__dirname, 'icon.png'),
@@ -66,11 +66,11 @@ function openPage(page) {
     }
     setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() }));
   });
-  w.on('closed', () => { wins[page] = null; if (page === 'light') { playing = false; ready = false; awake(false); } });
+  w.on('closed', () => { wins[page] = null; if (page === 'light') { playing = false; ready = false; lightOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
   // ссылки между пультом и редактором — другим окном: сценарий на пульте не прерывается
   w.webContents.on('will-navigate', (e, url) => {
     e.preventDefault();
-    const m = /\/(light|editor)\.htm(?:[?#].*)?$/.exec(url);
+    const m = /\/(light|editor|music)\.htm(?:[?#].*)?$/.exec(url);
     if (m && url.startsWith('file:')) openPage(m[1]); else if (/^https:\/\//.test(url)) shell.openExternal(url);
   });
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -99,7 +99,7 @@ const cmd = {
   info: () => ({ kind: 'windows', version: app.getVersion(), packaged: app.isPackaged, name: require('os').hostname() }),
   mdns: (w, service, ms) => { if (!/^_[a-z0-9-]+\._(tcp|udp)$/.test(service)) throw new Error('служба?'); return mdns.query(service, Math.max(300, Math.min(10000, ms | 0))); },
   subnets: () => mdns.subnets(),
-  awake: (w, v, play) => { if (w !== wins.light) return; playing = !!play; awake(v); },
+  awake: (w, v, play) => { if (w === wins.music) { musicOn = !!play; awake(musicOn || lightOn); return; } if (w !== wins.light) return; playing = !!play; lightOn = !!v; awake(lightOn || musicOn); },
   packReady: () => { ready = true; givePacks([]); },
   async savePack(w, name, bytes) {
     const r = await dialog.showSaveDialog(w, { title: 'Сохранить пакет', defaultPath: path.join(conf().packDir || app.getPath('documents'), name), filters: [{ name: 'Пакет «Свет»', extensions: ['svetpack'] }] });
@@ -122,6 +122,16 @@ const cmd = {
   },
   open: (w, page) => { if (page in wins) openPage(page); },
 };
+// ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
+let sock = null;
+const LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|4\.3\.2\.1)$/;
+ipcMain.on('svet:udp', (e, ip, port, bytes) => {
+  if (!mine(e) || !LAN.test(String(ip)) || !Number.isInteger(port) || port < 1024 || port > 65535 || !(bytes instanceof Uint8Array) || bytes.length > 1472) return;
+  if (!sock) { sock = require('dgram').createSocket('udp4'); sock.on('error', () => { try { sock.close(); } catch (err) { /* уже закрыт */ } sock = null; }); sock.unref(); }
+  sock.send(bytes, port, ip, () => {});
+});
+// сообщение остальным окнам: «аварийная кнопка», «начинаю показ»
+ipcMain.on('svet:bus', (e, msg) => { if (mine(e)) Object.values(wins).forEach((w) => { if (w && w.webContents !== e.sender) w.webContents.send('svet:bus', msg); }); });
 const mine = (e) => { const f = e.senderFrame; return !!f && f.url.startsWith(pathToFileURL(WWW).href + '/'); };
 ipcMain.handle('svet', async (e, name, ...a) => {
   if (!mine(e) || !Object.prototype.hasOwnProperty.call(cmd, name)) return { error: 'нет такой команды' };
@@ -158,7 +168,7 @@ app.whenReady().then(() => {
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Окно', submenu: [
-      { label: 'Пульт', accelerator: 'F2', click: () => openPage('light') }, { label: 'Редактор', accelerator: 'F3', click: () => openPage('editor') }, { type: 'separator' },
+      { label: 'Пульт', accelerator: 'F2', click: () => openPage('light') }, { label: 'Редактор', accelerator: 'F3', click: () => openPage('editor') }, { label: 'Музыка', accelerator: 'F4', click: () => openPage('music') }, { type: 'separator' },
       { label: 'Во весь экран', role: 'togglefullscreen' }, { label: 'Крупнее', role: 'zoomIn', accelerator: 'CommandOrControl+Plus' }, { label: 'Мельче', role: 'zoomOut' }, { label: 'Обычный размер', role: 'resetZoom' }, { type: 'separator' },
       { label: 'Для разработчика', role: 'toggleDevTools' }, { label: 'Выход', role: 'quit' }] },
   ]));

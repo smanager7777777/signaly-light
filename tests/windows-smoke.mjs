@@ -16,7 +16,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'svet-'));
 const fail = (m) => { console.error('windows: FAIL —', m); process.exitCode = 1; };
 const until = async (fn, ms, what) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('не дождались: ' + what); await new Promise((r) => setTimeout(r, 100)); } };
 
-const wled = createServer(), addr = await wled.listen();
+const wled = createServer({ udp: true }), addr = await wled.listen();
 // 4 с тишины с тоном — WAV
 const sr = 8000, n = sr * 4, wav = Buffer.alloc(44 + n * 2);
 wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(sr, 24); wav.writeUInt32LE(sr * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(n * 2, 40);
@@ -59,6 +59,22 @@ try {
   await ed.waitForFunction(() => window.__ed && window.__ed.cur && window.__ed.audio.name === 'тон.wav', null, { timeout: 15000 }).catch(() => fail('редактор не открыл звук сценария'));
   await ed.fill('#name', 'Поправлено'); await page.waitForFunction(() => window.__pult.lib.list().some((x) => x.name === 'Поправлено'), null, { timeout: 5000 }).catch(() => fail('правка редактора не дошла до пульта'));
   if (app.windows().length !== 2) fail('окон ' + app.windows().length);
+  // «Музыка»: своё окно, разбор файла, каждый светодиод отдельно по UDP, аварийная кнопка пульта останавливает
+  {
+    const T = require('./tracks.js'), c = T.compose('house'), wv = path.join(tmp, 'Проба музыки.wav');
+    fs.writeFileSync(wv, T.wav(T.render(Object.assign({}, c, { len: 40000, notes: c.notes.map((x) => Object.assign({}, x, { t: x.t - 15000 })).filter((x) => x.t > 0 && x.t < 39000) }), 44100)));
+    const [mu] = await Promise.all([app.waitForEvent('window'), page.evaluate(() => Host.openPage('music'))]); mu.on('pageerror', (e) => errs.push('музыка: ' + e));
+    await mu.waitForFunction(() => window.__music, null, { timeout: 15000 }); await mu.setInputFiles('#file', wv);
+    const t0 = Date.now(); await mu.waitForFunction(() => window.__music.cur && window.__music.cur.open && !window.__music.job, null, { timeout: 420000 });
+    console.log('windows: разбор 40 с музыки — ' + Math.round((Date.now() - t0) / 1000) + ' с, ' + await mu.evaluate(() => __music.cur.score.engine + ', ' + Math.round(__music.cur.score.bpm) + ' уд/мин, ' + JSON.stringify(Score.summary(__music.cur.score).events)));
+    await mu.waitForFunction(() => window.__music.fleet.selOnline().length === 1, null, { timeout: 10000 }).catch(() => fail('музыка: контроллер не на связи'));
+    await mu.click('#lightOn'); await mu.click('#play'); await mu.waitForFunction(() => __music.show.stat()[0] && __music.show.stat()[0].via === 'udp' && __music.aud().currentTime > 1, null, { timeout: 15000 }).catch(async () => fail('музыка: поток ' + await mu.evaluate(() => JSON.stringify(__music.show.stat()))));
+    const f0 = wled.dev.rt.frames; await mu.waitForTimeout(3000); const fps = (wled.dev.rt.frames - f0) / 3; console.log('windows: кадров в секунду дошло до контроллера — ' + Math.round(fps)); if (fps < 30) fail('музыка: мало кадров ' + fps);
+    if (!wled.dev.rt.px.some((x) => x !== '000000')) fail('музыка: лента тёмная');
+    if (process.env.SHOT) await mu.screenshot({ path: process.env.SHOT + '-music.png' });
+    await page.evaluate(() => document.getElementById('emOn').click()); await mu.waitForFunction(() => !__music.show.wanted, null, { timeout: 5000 }).catch(() => fail('аварийная кнопка пульта не остановила музыку'));
+    await until(() => wled.dev.state.seg[0].col[0].join() === '255,219,186' && !(wled.dev.rt.mode && !wled.dev.state.lor), 6000, 'аварийный свет поверх музыки'); await mu.close();
+  }
   // второй запуск с файлом — открывает его в уже работающей программе
   const p2 = spawn(exe, [...args, pack2], { env, stdio: 'ignore' });
   const code = await new Promise((r) => { const t = setTimeout(() => { p2.kill(); r('завис'); }, 15000); p2.on('exit', (c) => { clearTimeout(t); r(c); }); });

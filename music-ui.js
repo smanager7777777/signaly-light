@@ -1,0 +1,502 @@
+/*
+ * music-ui.js — экран «Музыка» (music.htm): треки и разбор, лента и дорожки партитуры, реакции, правка событий, показ.
+ * Всё, что считает, — в модулях без DOM: analyze, score, fx, director, stream, musicplay, musiclib, live, toscene.
+ */
+(function (root) {
+  'use strict';
+  function start() {
+    const $ = (id) => document.getElementById(id), el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
+    const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), Host = root.Host, APP = Host.app, PHONE = Host.kind === 'android' || (!APP && matchMedia('(max-width: 700px)').matches);
+    const MOCK = /[?&]mock\b/.test(location.search);
+    const LS = { get(k, d) { try { const v = localStorage.getItem('signaly-light.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('signaly-light.' + k, JSON.stringify(v)); } catch (e) { tip('Не сохранено: в памяти программы нет места', true); } } };
+    const store = { get: LS.get, set: LS.set };
+    if (APP) document.documentElement.classList.add('app');
+    if (PHONE) document.documentElement.classList.add('phone');
+    const fmt = (ms) => { ms = Math.max(0, Math.floor(ms / 1000)); return Math.floor(ms / 60) + ':' + String(ms % 60).padStart(2, '0'); };
+    let tipT = 0; function tip(t, bad) { const n = $('tip'); n.textContent = t; n.classList.toggle('bad', !!bad); n.style.display = 'block'; clearTimeout(tipT); tipT = setTimeout(() => { n.style.display = 'none'; }, bad ? 7000 : 3500); }
+    const msg = (t, bad) => { $('msg').textContent = t || ''; $('msg').classList.toggle('bad', !!bad); };
+
+    // ---------- хранилище, контроллеры, показ ----------
+    const media = Media.createStore({ db: 'svet-music' }), scores = Media.createStore({ db: 'svet-scores' });
+    const lib = MusicLib.createMusicLib({ store, media, scores });
+    const fleet = Fleet.createFleet({ store });
+    if (Host.lan) fleet.setFetch(Host.lan);
+    let udp = Host.udp, finder = null;
+    if (MOCK) { const f = WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }); fleet.setFetch(f); root.__mockFetch = f; udp = /[?&]noudp\b/.test(location.search) ? null : f.udp; }
+    const show = MusicPlay.createShow({ fleet, udp });
+    const UI = Object.assign({ vol: 80, auto: true, xfade: true, tab: 'simple', stripMode: 'same', strips: [], offs: {} }, LS.get('music.ui', {}));
+    const saveUI = () => LS.set('music.ui', UI);
+    let cur = null;       // {key, t, score, open, preset}
+    let live = null;      // {engine, L, preset} — звук компьютера
+    let solo = null, mute = {}, calOn = false, seekHold = false;
+
+    // ---------- звук: два проигрывателя (плавный переход) через Web Audio — ради задержки вывода и громкости ----------
+    let ctx = null; const decks = ['audA', 'audB'].map((id) => ({ a: $(id), url: '', g: null })); let dk = 0;
+    const aud = () => decks[dk].a;
+    function audio() {
+      if (ctx) return ctx;
+      const AC = root.AudioContext || root.webkitAudioContext; ctx = new AC({ latencyHint: 'interactive' });
+      decks.forEach((d) => { d.g = ctx.createGain(); ctx.createMediaElementSource(d.a).connect(d.g); d.g.connect(ctx.destination); d.g.gain.value = UI.vol / 100; });
+      return ctx;
+    }
+    const outLat = () => (ctx ? ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000 : 0);
+    let outName = 'обычный вывод'; // сдвиг помнится отдельно для колонок, наушников, Bluetooth
+    async function whichOut() {
+      let n = ''; try { if (Host.audioOut) n = await Host.audioOut(); if (!n && navigator.mediaDevices) { const l = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput'), d = l.find((x) => x.deviceId === 'default') || l[0]; if (d) n = (d.label || '').replace(/^(Default|По умолчанию) - /, '') || (d.groupId ? 'вывод ' + d.groupId.slice(0, 6) : ''); } } catch (e) { /* останется прежнее */ }
+      outName = n || 'обычный вывод'; $('calDev').textContent = outName; showOff();
+    }
+    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', whichOut);
+    const off = () => UI.offs[outName] || 0;
+    let clock = MusicPlay.createClock({ media: aud(), latency: outLat });
+    // что должно гореть сейчас: слышимое место + запас на сеть и ленту − сдвиг человека
+    const lightAt = () => clock.heard() + (show.wanted ? show.lagMs() : 0) - off();
+
+    // ---------- набор для трека ----------
+    function baseFor(key) { const s = lib.sett(key) || {}, id = s.preset || lib.common; return id === 'auto' || !lib.preset(id) ? Director.direct(cur.open, { seed: s.seed || 0 }) : lib.preset(id); }
+    const setId = () => { const s = cur ? lib.sett(cur.key) || {} : {}, id = s.preset || lib.common; return id !== 'auto' && !lib.preset(id) ? 'auto' : id; };
+    // общие ползунки и палитра — на все треки; у трека могут быть свои
+    const common = () => Object.assign({ simple: null, palette: '', colors: null }, LS.get('music.commonTune', {}));
+    function presetNow() {
+      if (!cur) return null;
+      const b = JSON.parse(JSON.stringify(baseFor(cur.key))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) { b.palette = c.palette; b.colors = c.colors; }
+      const s = lib.sett(cur.key) || {}; if (s.rules) b.rules = s.rules; if (s.simple) b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) { b.palette = s.palette; b.colors = s.colors || null; }
+      return Fx.normPreset(b);
+    }
+    function refresh(what) { // набор или партитура изменились → картинка, экран
+      if (live) { live.preset = livePreset(); live.scene = null; }
+      if (cur) { cur.preset = presetNow(); show.set({ score: cur.open, preset: cur.preset, solo, mute }); heatReset(true); }
+      if (what !== 'draw') renderOpts();
+      dirty = true;
+    }
+
+    // ---------- треки ----------
+    const jobs = []; let job = null; // очередь разбора: {key, p, what, stop}
+    function renderList() {
+      const box = $('list'); box.textContent = '';
+      lib.tracks.forEach((t) => {
+        const r = el('div', 'tr' + (cur && cur.key === t.key && !live ? ' cur' : '')), b = el('button', 'n'), x = el('button', 'x', '✕'), i = el('i'), j = job && job.key === t.key ? job : jobs.find((q) => q.key === t.key);
+        b.appendChild(el('span', '', t.name.replace(/\.[a-z0-9]{2,5}$/i, '')));
+        const s = t.sum, sub = j ? (j === job ? j.what + '… ' + Math.round((j.p || 0) * 100) + ' %' : 'в очереди') : t.bad ? 'не разобран: ' + t.bad : s ? fmt(t.len) + ' · ' + s.bpm + ' уд/мин · частей ' + s.parts + (t.engine === 'ai' ? ' · нейросеть' : '') : 'не разобран';
+        const sp = el('span', 'dim' + (t.bad && !j ? ' bad' : ''), sub); b.appendChild(sp); b.title = t.name; b.onclick = () => open(t.key, true);
+        x.title = 'Убрать из списка'; x.onclick = async () => { if (x.dataset.sure !== '1') { x.dataset.sure = '1'; x.textContent = 'Убрать?'; setTimeout(() => { x.dataset.sure = ''; x.textContent = '✕'; }, 3000); return; } dropJob(t.key); if (cur && cur.key === t.key) { stopAudio(); cur = null; show.set({ score: null }); dirty = true; $('empty').style.display = ''; renderOpts(); } await lib.remove(t.key); renderList(); };
+        if (j === job && job) i.style.width = Math.round((job.p || 0) * 100) + '%'; if (j) { j.bar = i; j.txt = sp; }
+        r.append(b, x, i); box.appendChild(r);
+      });
+      const q = jobs.length + (job ? 1 : 0); $('qStop').style.display = q ? '' : 'none'; $('qmsg').textContent = q ? 'Осталось разобрать: ' + q : lib.tracks.length ? '' : 'Список пуст';
+      $('empty').style.display = cur || live ? 'none' : '';
+    }
+    function dropJob(key) { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].key === key) jobs.splice(i, 1); if (job && job.key === key) job.stop = true; }
+    async function addFiles(files, auto) {
+      const l = [...files].filter((f) => /^audio\//.test(f.type) || /\.(mp3|wav|ogg|m4a|flac|opus|aac|wma)$/i.test(f.name)).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, 'ru', { numeric: true }));
+      if (!l.length) { tip('Здесь нет файлов музыки', true); return; }
+      let first = null;
+      for (const f of l) { try { const t = await lib.add(f); first = first || t; if (!t.sum || t.bad) enqueue(t.key); } catch (e) { tip('«' + f.name + '»: ' + (e.message || e), true); } }
+      renderList(); if (first && (!cur || auto)) open(first.key, false);
+    }
+    function enqueue(key, o) { o = o || {}; dropJob(key); const j = Object.assign({ key, p: 0, what: 'Жду' }, o); if (o.first) jobs.unshift(j); else jobs.push(j); renderList(); pump(); }
+    async function decode(blob, sr) { // весь файл в 44,1 кГц стерео
+      const OC = root.OfflineAudioContext || root.webkitOfflineAudioContext, b = await new OC(2, 1, sr || 44100).decodeAudioData(await blob.arrayBuffer());
+      return { L: b.getChannelData(0), R: b.numberOfChannels > 1 ? b.getChannelData(1) : null, sr: b.sampleRate, len: Math.round(b.duration * 1000) };
+    }
+    // отдельный поток: экран и показ не замирают. Код — из этой же страницы
+    function worker() {
+      const code = ['score.js', 'analyze.js'].map((n) => { const s = [...document.scripts].find((x) => x.textContent.startsWith('/* ' + n + ' */')); return s ? s.textContent : null; });
+      if (code.some((c) => !c)) return null;
+      const w = new Worker(URL.createObjectURL(new Blob([code.join('\n') + '\nlet stop=false;onmessage=(e)=>{if(e.data==="stop"){stop=true;return;}Analyze.analyze(e.data,{cancelled:()=>stop,progress:(p,w)=>postMessage({p,w})}).then((s)=>postMessage({s}),(x)=>postMessage({err:x.message,c:!!x.cancelled}));};'], { type: 'text/javascript' })));
+      return w;
+    }
+    function dsp(a, j) {
+      const w = worker(), on = (p, what) => step(j, p, what);
+      if (!w) return Analyze.analyze(a, { progress: on, cancelled: () => j.stop });
+      return new Promise((res, rej) => {
+        const t = setInterval(() => { if (j.stop) w.postMessage('stop'); }, 200), end = (f, x) => { clearInterval(t); w.terminate(); f(x); };
+        w.onmessage = (e) => { const d = e.data; if (d.s) end(res, d.s); else if ('err' in d) end(rej, Object.assign(new Error(d.err), { cancelled: d.c })); else on(d.p, d.w); };
+        w.onerror = (e) => end(rej, new Error(e.message || 'разбор остановился'));
+        w.postMessage({ L: a.L, R: a.R, sr: a.sr, key: a.key, name: a.name });
+      });
+    }
+    function step(j, p, what) { j.p = p; j.what = what || j.what; if (j.bar) j.bar.style.width = Math.round(p * 100) + '%'; if (j.txt) j.txt.textContent = j.what + '… ' + Math.round(p * 100) + ' %'; if (cur && cur.key === j.key && !cur.score) dirty = true; }
+    async function pump() {
+      if (job || !jobs.length) return;
+      job = jobs.shift(); const j = job, t = lib.track(j.key); renderList();
+      try {
+        if (!t) return;
+        step(j, 0.01, 'Читаю файл'); const blob = await lib.audio(j.key); if (!blob) throw new Error('нет файла — добавьте его ещё раз');
+        const a = await decode(blob).catch(() => { throw new Error('этот формат не читается'); }); a.key = j.key; a.name = t.name;
+        let s = null;
+        if (ai && !j.noAi) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (e.cancelled || j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); } }
+        if (!s) s = await dsp(a, j);
+        await lib.putScore(s, true);
+        if (cur && cur.key === j.key) await open(j.key, false, true);
+      } catch (e) { if (!e.cancelled && !j.stop) { lib.mark(j.key, { bad: String(e.message || e).slice(0, 120) }); } } finally { job = null; renderList(); pump(); }
+    }
+    let ai = root.MusicAi ? root.MusicAi.create(Host) : null; // нейросеть есть только в программе для Windows
+
+    // ---------- открыть трек, играть ----------
+    async function open(key, play, keep) {
+      const t = lib.track(key); if (!t) return;
+      if (live && !keep) stopLive();
+      const same = cur && cur.key === key, sc = await lib.score(key);
+      cur = { key, t, score: sc, open: sc ? Score.open(sc) : null, preset: null }; solo = null; if (!same) { mute = {}; sel = null; undo.length = 0; }
+      LS.set('music.last', key); $('empty').style.display = 'none';
+      if (!keep || !aud().src) await load(key);
+      if (cur.open) { if (!same) { view.a = 0; view.b = cur.open.len; } refresh(); } else { show.set({ score: null }); renderOpts(); if (!(job && job.key === key) && !jobs.some((q) => q.key === key)) enqueue(key, { first: true }); }
+      renderList(); renderInfo(); dirty = true;
+      if (play) resume();
+    }
+    async function load(key, deck) {
+      const d = decks[deck == null ? dk : deck], blob = await lib.audio(key); if (d.url) URL.revokeObjectURL(d.url); d.url = '';
+      if (!blob) { d.a.removeAttribute('src'); d.a.load(); msg('Самого файла здесь нет — добавьте его ещё раз кнопкой «+ Музыка…»: разбор и настройки уже есть', true); return false; }
+      msg(''); d.url = URL.createObjectURL(blob); d.a.src = d.url; clock.reset(); return true;
+    }
+    async function resume() { audio(); if (ctx.state === 'suspended') await ctx.resume(); try { await aud().play(); if (show.wanted) Host.bus({ type: 'take' }, 'music'); } catch (e) { if (e.name !== 'AbortError') msg('Не играет: ' + e.message, true); } awake(); renderPlay(); }
+    function stopAudio() { decks.forEach((d) => d.a.pause()); renderPlay(); }
+    const playing = () => !aud().paused && !aud().ended;
+    function renderPlay() { $('play').textContent = playing() ? '⏸' : '▶'; }
+    function awake() { if (APP) Host.awake(playing() || show.wanted, (playing() && show.wanted) || !!live); }
+    function step1(d, auto) { const l = lib.tracks, i = l.findIndex((t) => cur && t.key === cur.key); if (!l.length) return; if (d < 0 && !auto && aud().currentTime > 3) { aud().currentTime = 0; return; } const j = i + d; if (j < 0 || j >= l.length) { if (auto) { awake(); renderPlay(); } return; } open(l[j].key, true); }
+    // плавный переход: следующий трек вступает, пока этот затихает; свет на середине перехода меняет хозяина через тёмное место
+    let xf = null; const XF = 5000;
+    async function crossfade() {
+      const l = lib.tracks, i = l.findIndex((t) => cur && t.key === cur.key), n = l[i + 1]; if (!n || !n.sum || n.bad) return;
+      const from = dk, to = 1 - dk; xf = { at: performance.now(), from, to, swapped: false };
+      if (!await load(n.key, to)) { xf = null; return; }
+      const g0 = decks[from].g.gain, g1 = decks[to].g.gain, v = UI.vol / 100, T = ctx.currentTime, D = XF / 1000; g1.cancelScheduledValues(T); g1.setValueAtTime(0.0001, T); g1.linearRampToValueAtTime(v, T + D); g0.cancelScheduledValues(T); g0.setValueAtTime(v, T); g0.linearRampToValueAtTime(0.0001, T + D);
+      await decks[to].a.play().catch(() => {}); xf.at = performance.now();
+      xf.next = n.key;
+    }
+    async function xfTick() {
+      if (!xf || !xf.next) return 1;
+      const p = (performance.now() - xf.at) / XF;
+      if (p >= 0.5 && !xf.swapped) { xf.swapped = true; dk = xf.to; clock = MusicPlay.createClock({ media: aud(), latency: outLat }); const f = xf.from; await open(xf.next, false, true); xf && (xf.from = f); }
+      if (p >= 1) { decks[xf.from].a.pause(); decks[xf.from].g.gain.cancelScheduledValues(0); decks[xf.from].g.gain.value = UI.vol / 100; xf = null; }
+    }
+    const xfGain = () => { if (!xf || !xf.next) return 1; const p = clamp((performance.now() - xf.at) / XF, 0, 1); return Math.abs(2 * p - 1) ** 0.7; };
+    decks.forEach((d, i) => { d.a.addEventListener('ended', () => { if (i !== dk || xf) return; renderPlay(); if (UI.auto && !calOn) step1(1, true); else awake(); }); ['play', 'pause'].forEach((e) => d.a.addEventListener(e, () => { if (i === dk) { renderPlay(); awake(); } })); });
+
+    // ---------- звук компьютера (живой) ----------
+    const livePreset = () => { const id = lib.common === 'auto' || !lib.preset(lib.common) ? 'uni' : lib.common, b = JSON.parse(JSON.stringify(lib.preset(id))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) { b.palette = c.palette; b.colors = c.colors; } b.rules.forEach((r) => { r.src.cmin = Math.min(r.src.cmin, 40); }); return Fx.normPreset(b); };
+    async function startLive() {
+      if (live) { stopLive(); return; }
+      stopAudio(); audio();
+      const e = Audio2.createEngine({ pollMs: 12, onFrame: () => {} });
+      try { await e.capture(); } catch (er) { tip(er && er.name === 'NotAllowedError' ? 'Захват отменён' : 'Звук компьютера не захвачен: ' + (er.message || er), true); return; }
+      const N = e.analyser.fftSize, L = Live.createLive({ sampleRate: e.context.sampleRate, fftSize: N }), buf = new Float32Array(N / 2), mag = new Float32Array(N / 2);
+      live = { e, L, preset: livePreset(), scene: null, t: 0, timer: 0 }; $('live').classList.add('on'); $('live').textContent = 'Звук компьютера: стоп';
+      const poll = () => { if (!live) return; e.analyser.getFloatFrequencyData(buf); for (let k = 0; k < buf.length; k++) mag[k] = isFinite(buf[k]) ? Math.pow(10, buf[k] / 20) : 0; live.t = e.context.currentTime * 1000; const ev = L.step(mag, live.t); liveScenes().forEach((S) => ev.forEach((x) => S.feed(x.tr, x.e))); };
+      live.timer = setInterval(poll, 12);
+      e.on((type, d) => { if (type === 'state' && d === 'stop') stopLive(); });
+      show.set({ score: L.score, preset: live.preset, solo, mute }); $('empty').style.display = 'none'; renderList(); renderOpts(); renderInfo(); awake(); if (show.wanted) Host.bus({ type: 'take' }, 'music'); dirty = true;
+    }
+    const liveScenes = () => { const l = []; const v = show.view(live.t); if (v) l.push(v.scene); show.plan().list.forEach((x) => { const S = show.sceneFor(x.len); if (S && !l.includes(S)) l.push(S); }); return l; };
+    function stopLive() { if (!live) return; clearInterval(live.timer); const e = live.e; live = null; try { e.dispose(); } catch (er) { /* уже закрыт */ } $('live').classList.remove('on'); $('live').textContent = 'Звук компьютера'; if (cur && cur.open) refresh(); else show.set({ score: null }); renderList(); renderInfo(); awake(); }
+
+    // ---------- сцена: лента, части, дорожки ----------
+    const led = $('led'), tl = $('tl'), lx = led.getContext('2d'), tx = tl.getContext('2d');
+    const view = { a: 0, b: 60000 }; let dirty = true, W = 0, laneOf = [], sel = null;
+    const PARTC = { intro: '#4a5568', verse: '#3b6ea5', build: '#b7791f', drop: '#c0392b', chorus: '#9b3fb5', break: '#2f7d6b', bridge: '#5a6b2f', outro: '#4a5568' };
+    const back = document.createElement('canvas'), bx = back.getContext('2d'), heat = document.createElement('canvas'), hx = heat.getContext('2d');
+    let heatBusy = true, heatX = 0, heatN = 48, heatS = null, heatBuf = null, heatImg = null;
+    let heatOld = false; function heatReset(keep) { heatX = 0; heatS = null; heatOld = !!keep; heatBusy = true; } // keep — прежняя развёртка видна, пока считается новая
+    const X = (t) => (t - view.a) / (view.b - view.a) * W, Tm = (x) => view.a + x / W * (view.b - view.a);
+    function lanes() { return Score.ORDER.filter((k) => cur && cur.open && (cur.open.tracks[k] || []).length || (tab === 'events' && ['kick', 'snare', 'hat', 'bass', 'lead', 'vocal'].includes(k))); }
+    const H = () => { const l = PHONE ? [] : lanes(); return { part: 24, heat: PHONE ? 90 : 96, lane: 26, tall: 44, list: l }; };
+    function layoutStage() {
+      const dpr = devicePixelRatio || 1; W = Math.max(200, $('stage').clientWidth); const q = H(); let y = q.part + q.heat; laneOf = q.list.map((k) => { const h = Score.TRACKS[k].pitch ? q.tall : q.lane, r = { k, y, h }; y += h; return r; }); const h = y + (q.list.length ? 6 : 0);
+      [[tl, h], [led, 58], [back, h]].forEach(([c, hh]) => { const w = Math.round(W * dpr), k = Math.round(hh * dpr); if (c.width !== w || c.height !== k) { c.width = w; c.height = k; } }); tl.style.height = h + 'px'; led.style.height = '58px';
+      tx.setTransform(dpr, 0, 0, dpr, 0, 0); lx.setTransform(dpr, 0, 0, dpr, 0, 0); bx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const hw = Math.min(1400, Math.round(W)); if (heat.width !== hw) { heat.width = hw; heat.height = heatN; heatReset(); } return h;
+    }
+    function drawBack() {
+      const h = layoutStage(); bx.clearRect(0, 0, W, h); if (!cur || !cur.open || live) return;
+      const sc = cur.open, q = H();
+      sc.parts.forEach((p, i) => { const a = X(p.t), b = X(p.end); if (b < 0 || a > W) return; bx.fillStyle = PARTC[p.kind] || '#444'; bx.globalAlpha = 0.45 + 0.55 * p.energy / 100; bx.fillRect(a + 0.5, 2, b - a - 1, q.part - 4); bx.globalAlpha = 1; if (b - a > 26) { bx.fillStyle = '#fff'; bx.font = '12px system-ui'; bx.save(); bx.beginPath(); bx.rect(a, 0, b - a, q.part); bx.clip(); bx.fillText(Score.PARTS[p.kind] + ' ' + p.label, Math.max(a, 0) + 5, 16); bx.restore(); } if (sel && sel.part === i) { bx.strokeStyle = '#fff'; bx.lineWidth = 2; bx.strokeRect(a + 1, 2, b - a - 2, q.part - 4); } });
+      const y1 = q.part + q.heat; if (!laneOf.length) return;
+      // сетка тактов
+      const per = view.b - view.a; bx.fillStyle = '#ffffff10'; if (per < 90000) sc.bars.forEach((b) => { const x = X(sc.beats[b]); if (x >= 0 && x <= W) bx.fillRect(x, y1, 1, h - y1); }); if (per < 16000) { bx.fillStyle = '#ffffff08'; sc.beats.forEach((t) => { const x = X(t); if (x >= 0 && x <= W) bx.fillRect(x, y1, 1, h - y1); }); }
+      laneOf.forEach(({ k, y, h: lh }) => {
+        const T = Score.TRACKS[k], l = sc.tracks[k] || []; bx.fillStyle = '#ffffff08'; bx.fillRect(0, y + lh - 1, W, 1);
+        let lo = 127, hi = 0; if (T.pitch) l.forEach((e) => { if (e[3] >= 0) { lo = Math.min(lo, e[3]); hi = Math.max(hi, e[3]); } }); if (hi - lo < 12) { hi += 6; lo -= 6; } laneOf.find((z) => z.k === k).r = [lo, hi];
+        bx.fillStyle = T.col; const i0 = Math.max(0, Score.last(l, view.a - 4000, (e) => e[0]));
+        for (let i = i0; i < l.length && l[i][0] < view.b; i++) { const e = l[i], x = X(e[0]); bx.globalAlpha = 0.25 + 0.75 * e[4] / 100 * (0.4 + 0.6 * e[2] / 100); if (T.pitch && e[3] >= 0) { const yy = y + 3 + (lh - 9) * (1 - (e[3] - lo) / (hi - lo)); bx.fillRect(x, yy, Math.max(2, X(e[0] + e[1]) - x - 1), 4); } else { const hh = (lh - 5) * (0.25 + 0.75 * e[2] / 100); bx.fillRect(x, y + lh - 2 - hh, Math.max(1.5, Math.min(5, W / per * 60)), hh); } if (sel && sel.tr === k && sel.t === e[0] && sel.p === e[3]) { bx.globalAlpha = 1; bx.strokeStyle = '#fff'; bx.lineWidth = 1.5; const yy = T.pitch && e[3] >= 0 ? y + (lh - 9) * (1 - (e[3] - lo) / (hi - lo)) : y + 2; bx.strokeRect(x - 3, yy, Math.max(9, T.pitch ? X(e[0] + e[1]) - x + 5 : 9), T.pitch ? 10 : lh - 4); } }
+        bx.globalAlpha = 1; bx.font = '11px system-ui'; const w = bx.measureText(T.name).width + 8; bx.fillStyle = '#0b0c0ecc'; bx.fillRect(0, y + 2, w, 15); bx.fillStyle = T.col; bx.fillText(T.name, 4, y + 13);
+      });
+      // энергия — тонкой линией по развёртке
+      if (sc.curves.energy) { bx.strokeStyle = '#ffffff66'; bx.lineWidth = 1; bx.beginPath(); for (let x = 0; x <= W; x += 3) { const v = sc.curve('energy', Tm(x)), y = y1 - 3 - v * (q.heat - 8); if (x) bx.lineTo(x, y); else bx.moveTo(x, y); } bx.stroke(); }
+      sc.moments.forEach((m) => { if (m.kind === 'crash') return; const x = X(m.t); if (x < -200 || x > W) return; bx.fillStyle = m.kind === 'drop' ? '#fff' : '#ffffff55'; if (m.dur) bx.fillRect(x, q.part - 3, X(m.t + m.dur) - x, 3); else bx.fillRect(x, 0, 2, q.part); });
+    }
+    function drawHeat() { // развёртка: вся лента во времени; считается понемногу, чтобы экран не замирал
+      if (!cur || !cur.open || live || heatX >= heat.width) return false;
+      if (!heatS) { heatS = Fx.createScene({ score: cur.open, preset: cur.preset, n: heatN, solo, mute }); heatBuf = new Float32Array(heatN * 3); heatImg = null; }
+      if (!heatImg) heatImg = hx.createImageData(1, heatN);
+      const end = performance.now() + (playing() || show.wanted ? 4 : 14);
+      while (heatX < heat.width && performance.now() < end) { heatS.render(view.a + (view.b - view.a) * (heatX + 0.5) / heat.width, heatBuf); const d = heatImg.data; for (let i = 0; i < heatN; i++) { const p = (heatN - 1 - i) * 4; d[p] = Stream.toSrgb(heatBuf[i * 3]); d[p + 1] = Stream.toSrgb(heatBuf[i * 3 + 1]); d[p + 2] = Stream.toSrgb(heatBuf[i * 3 + 2]); d[p + 3] = 255; } hx.putImageData(heatImg, heatX, 0); heatX++; }
+      return true;
+    }
+    const liveCols = []; // развёртка живого звука бежит
+    function draw(t) {
+      if (dirty) { drawBack(); dirty = false; heatBusy = true; }
+      if (heatBusy) heatBusy = drawHeat();
+      const q = H(), v = show.view(t), h = tl.height / (devicePixelRatio || 1);
+      lx.fillStyle = '#000'; lx.fillRect(0, 0, W, 58);
+      if (v) { const n = v.n, w = W / n, r = Math.min(w * 0.46, 15); for (let i = 0; i < n; i++) { const R = v.rgb[i * 3], G = v.rgb[i * 3 + 1], B = v.rgb[i * 3 + 2], m = Math.max(R, G, B); if (m < 0.001) { if (w > 5) { lx.fillStyle = '#16181b'; lx.fillRect(i * w + w * 0.25, 26, w * 0.5, 6); } continue; } const c = Stream.toSrgb(R) + ',' + Stream.toSrgb(G) + ',' + Stream.toSrgb(B); lx.fillStyle = 'rgba(' + c + ',' + (0.35 * Math.min(1, m * 2)).toFixed(3) + ')'; lx.fillRect(i * w - w * 0.5, 4, w * 2, 50); lx.fillStyle = 'rgb(' + c + ')'; lx.fillRect(i * w + w / 2 - r, 29 - Math.min(16, r * 1.3), r * 2, Math.min(32, r * 2.6)); } }
+      tx.fillStyle = '#0b0c0e'; tx.fillRect(0, 0, W, h);
+      if (live) {
+        if (v) { const c = []; for (let i = 0; i < heatN; i++) { const j = Math.min(v.n - 1, Math.floor(i * v.n / heatN)) * 3; c.push('rgb(' + Stream.toSrgb(v.rgb[j]) + ',' + Stream.toSrgb(v.rgb[j + 1]) + ',' + Stream.toSrgb(v.rgb[j + 2]) + ')'); } liveCols.push(c); if (liveCols.length > 300) liveCols.shift(); }
+        const cw = W / 300, ch = q.heat / heatN; liveCols.forEach((c, x) => c.forEach((k, i) => { tx.fillStyle = k; tx.fillRect(x * cw, q.part + (heatN - 1 - i) * ch, cw + 1, ch + 1); }));
+        const p = live.L.score.parts, z = p[p.length - 1]; tx.fillStyle = PARTC[z.kind]; tx.fillRect(0, 2, W, q.part - 4); tx.fillStyle = '#fff'; tx.font = '12px system-ui'; tx.fillText('Звук компьютера · ' + { A: 'тихо', B: 'средне', C: 'громко' }[z.label] + ' · ' + Math.round(live.L.bpm) + ' уд/мин', 6, 16);
+        return;
+      }
+      if (!cur || !cur.open) { if (cur) { tx.fillStyle = '#9a9ca3'; tx.font = '14px system-ui'; tx.fillText(job && job.key === cur.key ? job.what + '… ' + Math.round((job.p || 0) * 100) + ' %' : 'Трек ещё не разобран', 14, 60); } return; }
+      tx.imageSmoothingEnabled = false; { const hw = heatOld ? heat.width : Math.max(1, heatX); tx.drawImage(heat, 0, 0, hw, heatN, 0, q.part, W * hw / heat.width, q.heat); } tx.drawImage(back, 0, 0, W, h);
+      const x = X(clock.heard()); if (x >= 0 && x <= W) { tx.fillStyle = '#fff'; tx.fillRect(x, 0, 1.5, h); }
+    }
+    function zoom(k, cx) { if (!cur || !cur.open) return; const L = cur.open.len, t = Tm(cx), w = clamp((view.b - view.a) * k, 2000, L); view.a = clamp(t - (t - view.a) * w / (view.b - view.a), 0, L - w); view.b = view.a + w; heatReset(); dirty = true; }
+    function pan(d) { const L = cur.open.len, w = view.b - view.a; view.a = clamp(view.a + d, 0, L - w); view.b = view.a + w; heatReset(); dirty = true; }
+    tl.addEventListener('wheel', (e) => { if (!cur || !cur.open || live) return; e.preventDefault(); if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) pan((e.deltaX || e.deltaY) / W * (view.b - view.a)); else zoom(e.deltaY > 0 ? 1.25 : 0.8, e.offsetX); }, { passive: false });
+    const seek = (t) => { if (cur && aud().src) { aud().currentTime = clamp(t / 1000, 0, (aud().duration || 1e9) - 0.05); clock.reset(); } };
+    // мышь: перемотка; на вкладке «События» — выбрать, добавить, сдвинуть
+    let drag = null;
+    const hitEv = (x, y) => { const L = laneOf.find((l) => y >= l.y && y < l.y + l.h); if (!L) return null; const l = cur.open.tracks[L.k] || [], T = Score.TRACKS[L.k]; let best = null, bd = 9; const i0 = Math.max(0, Score.last(l, Tm(x) - 6000, (e) => e[0])); for (let i = i0; i < l.length && X(l[i][0]) < x + 10; i++) { const e = l[i], a = X(e[0]), b = T.pitch ? Math.max(a + 3, X(e[0] + e[1])) : a + 4; let d = x < a ? a - x : x > b ? x - b : 0; if (T.pitch && e[3] >= 0) { const yy = L.y + 5 + (L.h - 9) * (1 - (e[3] - L.r[0]) / (L.r[1] - L.r[0])); d += Math.max(0, Math.abs(y - yy) - 5); } if (d < bd) { bd = d; best = { tr: L.k, t: e[0], p: e[3], e }; } } return best || { tr: L.k, none: true, L }; };
+    tl.addEventListener('pointerdown', (e) => {
+      if (!cur || !cur.open || live) return; const x = e.offsetX, y = e.offsetY;
+      if (tab === 'events' && !PHONE) { if (y < 24) { const i = cur.open.partAt(Tm(x)); if (i >= 0) { sel = { part: i }; dirty = true; renderEvent(); } } else { const q = hitEv(x, y); if (q && !q.none) { sel = q; drag = { x, y, q, moved: false }; tl.setPointerCapture(e.pointerId); dirty = true; renderEvent(); return; } if (q) { sel = null; dirty = true; renderEvent(); } } }
+      drag = { seek: true }; tl.setPointerCapture(e.pointerId); seek(Tm(x));
+    });
+    tl.addEventListener('pointermove', (e) => { if (!drag) return; if (drag.seek) { seek(Tm(e.offsetX)); return; } if (Math.abs(e.offsetX - drag.x) + Math.abs(e.offsetY - drag.y) > 4) drag.moved = true; drag.to = [e.offsetX, e.offsetY]; });
+    tl.addEventListener('pointerup', () => { const d = drag; drag = null; if (!d || d.seek || !d.moved || !d.to) return; const L = laneOf.find((l) => l.k === d.q.tr), dt = Math.round((d.to[0] - d.x) / W * (view.b - view.a)), dp = L && L.r && d.q.p >= 0 ? Math.round(-(d.to[1] - d.y) / (L.h - 9) * (L.r[1] - L.r[0])) : 0; edit({ op: 'set', tr: d.q.tr, t: d.q.t, p0: d.q.p, t1: d.q.t + dt, pitch: d.q.p >= 0 ? d.q.p + dp : -1 }, { t: d.q.t + dt, p: d.q.p >= 0 ? d.q.p + dp : -1 }); });
+    tl.addEventListener('dblclick', (e) => { if (tab !== 'events' || !cur || !cur.open) return; const q = hitEv(e.offsetX, e.offsetY); if (!q || !q.none) return; const T = Score.TRACKS[q.tr], L = q.L, t = Math.round(Tm(e.offsetX)), p = T.pitch ? Math.round(L.r[0] + (1 - (e.offsetY - L.y - 5) / (L.h - 9)) * (L.r[1] - L.r[0])) : -1; edit({ op: 'add', tr: q.tr, t, dur: T.pitch ? 300 : 60, vel: 80, pitch: p }, { tr: q.tr, t, p }); });
+
+    // ---------- правка событий ----------
+    const undo = [];
+    async function edit(e, select) {
+      if (!cur || !cur.score) return; undo.push(JSON.stringify(cur.score.edits)); if (undo.length > 100) undo.shift();
+      const L = cur.score.edits; // повторная правка того же события не копится
+      if (e.op === 'set' && L.length) { const q = L[L.length - 1]; if (q.tr === e.tr && ((q.op === 'set' && (q.t1 == null ? q.t : q.t1) === e.t) || (q.op === 'add' && q.t === e.t)) && (q.pitch == null || e.p0 == null || q.pitch === e.p0)) { if (q.op === 'add') Object.assign(q, { t: e.t1 == null ? q.t : e.t1 }, e.dur == null ? {} : { dur: e.dur }, e.vel == null ? {} : { vel: e.vel }, e.pitch == null ? {} : { pitch: e.pitch }); else { const p0 = q.p0, t = q.t; Object.assign(q, e); q.p0 = p0; q.t = t; } } else L.push(e); } else L.push(e);
+      await commit(select);
+    }
+    async function commit(select) { cur.open = Score.open(cur.score); if (select) sel = Object.assign({}, sel, select); if (sel && sel.tr && !(cur.open.tracks[sel.tr] || []).some((x) => x[0] === sel.t && x[3] === sel.p)) { const l = cur.open.tracks[sel.tr] || [], i = Score.near(l, sel.t, sel.p); sel = i >= 0 ? { tr: sel.tr, t: l[i][0], p: l[i][3], e: l[i] } : null; } refresh('draw'); renderEvent(); renderInfo(); await lib.putScore(cur.score); }
+    const evOf = () => (sel && sel.tr ? (cur.open.tracks[sel.tr] || []).find((x) => x[0] === sel.t && x[3] === sel.p) : null);
+    function num(label, v, a, b, fn, st) { const l = el('label'), i = el('input'); i.type = 'number'; i.min = a; i.max = b; i.step = st || 1; i.value = v; l.append(el('span', '', label), i); i.onchange = () => fn(clamp(+i.value || 0, a, b)); return l; }
+    function renderEvent() {
+      const box = $('evBox'); box.textContent = ''; if (!cur || !cur.open) { box.textContent = 'Откройте разобранный трек.'; return; }
+      $('undo').disabled = !undo.length; $('evReset').disabled = !cur.score.edits.length;
+      if (sel && sel.part != null && cur.open.parts[sel.part]) {
+        const p = cur.open.parts[sel.part], g = el('div', 'rb'); g.style.border = '0'; g.appendChild(el('h3', '', 'Часть ' + p.label + ' · ' + fmt(p.t) + '–' + fmt(p.end)));
+        const l = el('label'), s = el('select'); Object.keys(Score.PARTS).forEach((k) => { const o = el('option', '', Score.PARTS[k]); o.value = k; s.appendChild(o); }); s.value = p.kind; s.onchange = () => edit({ op: 'set', tr: 'part', t: p.t, kind: s.value, energy: p.energy }); l.append(el('span', '', 'Что это'), s); g.append(l, num('Энергия, %', p.energy, 0, 100, (v) => edit({ op: 'set', tr: 'part', t: p.t, kind: p.kind, energy: v }))); box.appendChild(g); return;
+      }
+      const e = evOf(); if (!e) { box.appendChild(el('div', 'dim', 'Событие не выбрано.')); renderLanes(); return; }
+      const T = Score.TRACKS[sel.tr], g = el('div', 'rb'), S = (x, s2) => edit(Object.assign({ op: 'set', tr: sel.tr, t: sel.t, p0: sel.p }, x), s2); g.style.border = '0'; g.appendChild(el('h3', '', T.name));
+      g.append(num('Время, мс', e[0], 0, cur.open.len, (v) => S({ t1: v }, { t: v })), num('Длина, мс', e[1], 0, 60000, (v) => S({ dur: v })), num('Сила, %', e[2], 0, 100, (v) => S({ vel: v })));
+      if (e[3] >= 0) g.appendChild(num('Высота (MIDI)', e[3], 0, 127, (v) => S({ pitch: v }, { p: v })));
+      const d = el('button', 'w', 'Удалить событие'); d.onclick = () => edit({ op: 'del', tr: sel.tr, t: sel.t, p0: sel.p }); g.appendChild(d); box.appendChild(g); renderLanes();
+    }
+    function renderLanes() { const n = cur && cur.open ? Score.summary(Object.assign({}, cur.score, { tracks: cur.open.tracks })) : null; $('lanes').textContent = n ? Object.keys(n.events).map((k) => Score.TRACKS[k].name + ' — ' + n.events[k]).join(' · ') + (cur.score.edits.length ? ' · правок ' + cur.score.edits.length : '') : ''; }
+    $('undo').onclick = async () => { if (!undo.length) return; cur.score.edits = JSON.parse(undo.pop()); await commit(); };
+    $('evReset').onclick = async () => { undo.push(JSON.stringify(cur.score.edits)); cur.score.edits = []; await commit(); };
+    $('reAn').onclick = () => { if (cur) { enqueue(cur.key, { first: true }); tip('Разбираю заново — правки останутся'); } };
+
+    // ---------- «Просто» ----------
+    const only = () => $('onlyThis').checked && !!cur;
+    function setSimple(k, v) { if (only()) { const s = lib.sett(cur.key) || {}; s.simple = Object.assign({}, presetNow().simple, s.simple, { [k]: v }); lib.setSett(cur.key, s); } else { const c = common(); c.simple = Object.assign({}, c.simple, { [k]: v }); LS.set('music.commonTune', c); } }
+    function setPal(id, colors) { if (only()) { const s = lib.sett(cur.key) || {}; s.palette = id; s.colors = colors; lib.setSett(cur.key, s); } else { const c = common(); c.palette = id; c.colors = colors || null; LS.set('music.commonTune', c); } refresh(); }
+    function chooseSet(id) { if (only()) { const s = lib.sett(cur.key) || {}; s.preset = id; delete s.rules; lib.setSett(cur.key, s); } else { lib.common = id; LS.set('music.commonTune', {}); if (cur) { const s = lib.sett(cur.key); if (s) { delete s.preset; delete s.rules; lib.setSett(cur.key, s); } } } refresh(); }
+    const SL = [['calm', 'спокойно', 'бурно', (v) => 100 - v], ['melody', 'ритм', 'мелодия', (v) => v], ['density', 'реже', 'плотнее', (v) => v], ['dyn', 'ровно', 'тихое — тише', (v) => v], ['bri', 'темнее', 'ярче', (v) => v]];
+    SL.forEach(([k, a, b, f]) => { const e = el('div', 'ends dim'), i = el('input'); e.append(el('span', '', a), el('span', '', b)); i.type = 'range'; i.min = k === 'bri' ? 5 : 0; i.max = 100; i.id = 's_' + k; i.setAttribute('aria-label', a + ' — ' + b); let tm = 0; i.addEventListener('input', () => { setSimple(k, f(+i.value)); clearTimeout(tm); tm = setTimeout(() => refresh('draw'), 90); }); i.addEventListener('change', () => refresh()); $('sliders').append(e, i); });
+    function renderSimple() {
+      const s = cur ? lib.sett(cur.key) : null, id = live ? lib.common : setId(), P = live ? live.preset : cur && cur.preset;
+      const box = $('sets'); box.textContent = '';
+      const card = (pid, name, note) => { const b = el('button', pid === id ? 'on' : ''); b.append(name); if (note) b.appendChild(el('small', '', note)); b.onclick = () => chooseSet(pid); b.dataset.set = pid; box.appendChild(b); };
+      card('auto', 'Режиссёр', cur && cur.open && !live ? Director.direct(cur.open).note : 'сам подбирает под каждый трек'); lib.presets().forEach((p) => card(p.id, p.name, p.note));
+      $('again').style.display = id === 'auto' && !live ? '' : 'none'; $('reset').style.display = s ? '' : 'none';
+      if (P) SL.forEach(([k, , , f]) => { const i = $('s_' + k); if (document.activeElement !== i) i.value = f(P.simple[k]); });
+      const pb = $('pals'); pb.textContent = ''; const pid = P ? P.palette : 'auto', pal = (k, name, c) => { const b = el('button', pid === k ? 'on' : ''), i = el('i'); i.style.background = c ? 'linear-gradient(90deg,' + c.slice(1).join(',') + ')' : 'conic-gradient(#f55,#fd5,#5f8,#5cf,#a5f,#f55)'; b.append(i, el('small', '', name)); b.title = name; b.dataset.pal = k; b.onclick = () => setPal(k, k === 'custom' ? (P && P.colors) || ownColors() : null); pb.appendChild(b); };
+      pal('auto', 'Сама', null); Object.keys(Fx.PALETTES).forEach((k) => pal(k, Fx.PALETTES[k].name, Fx.PALETTES[k].c)); pal('custom', 'Своя', (P && P.colors) || ownColors());
+      const ob = $('own'); ob.style.display = pid === 'custom' ? '' : 'none'; ob.textContent = ''; if (pid === 'custom') P.colors.forEach((c, i) => { const n = el('input'); n.type = 'color'; n.value = c.toLowerCase(); n.title = ['Фон', 'Главный', 'Второй', 'Акцент', 'Самый яркий'][i]; n.onchange = () => { const q = P.colors.slice(); q[i] = n.value.toUpperCase(); LS.set('music.ownPal', q); setPal('custom', q); }; ob.appendChild(n); });
+    }
+    const ownColors = () => LS.get('music.ownPal', ['#100010', '#FF3C00', '#0050FF', '#FFC800', '#FFFFFF']);
+    $('again').onclick = () => { if (!cur) return; const s = lib.sett(cur.key) || {}; s.seed = (s.seed || 0) + 1; delete s.rules; lib.setSett(cur.key, s); refresh(); tip('Вариант ' + (s.seed + 1) + ' — только для этого трека'); };
+    $('reset').onclick = () => { lib.setSett(cur.key, null); $('onlyThis').checked = false; refresh(); };
+    $('onlyThis').onchange = () => renderOpts();
+
+    // ---------- «Подробно»: правила ----------
+    let openRule = null;
+    const editable = () => { const id = setId(); return cur && ((lib.sett(cur.key) || {}).rules || id === 'auto' || only()) ? 'track' : id; };
+    // сохранить правила: набор трека — как исключение; готовый набор — своей копией
+    function saveRules(rules, quiet) {
+      if (editable() === 'track') { const s = lib.sett(cur.key) || {}; s.rules = rules; lib.setSett(cur.key, s); }
+      else { const id = setId(), p = lib.preset(id), own = lib.savePreset(Object.assign({}, p, { rules, name: Presets.get(id) ? p.name + ' — мой' : p.name, id: Presets.get(id) ? 'my-' + Date.now().toString(36) : id })); if (own.id !== id) { lib.common = own.id; tip('Сделана ваша копия набора: «' + own.name + '»'); } }
+      refresh(quiet ? 'draw' : null);
+    }
+    const describe = (r) => Fx.SOURCES[r.src.tr].name + (r.src.tr === 'curve' ? ' «' + Score.CURVES[r.src.curve].toLowerCase() + '»' : '') + ' → ' + Fx.EFFECTS[r.fx].name.toLowerCase() + (Fx.EFFECTS[r.fx].kind === 'hit' ? ', ' + Fx.POS[r.where.pos].toLowerCase() : '');
+    function renderRules() {
+      const box = $('rules'); box.textContent = ''; if (!cur || !cur.preset) { box.textContent = 'Откройте разобранный трек.'; return; }
+      const R = cur.preset.rules, cnt = show.sceneFor(60) ? show.sceneFor(60).counts() : {};
+      const s = $('setSel'), id = setId(); s.textContent = ''; [{ id: 'auto', name: 'Режиссёр (свой для каждого трека)' }].concat(lib.presets()).forEach((p) => { const o = el('option', '', p.name); o.value = p.id; s.appendChild(o); }); s.value = id;
+      const mine = id !== 'auto' && !Presets.get(id); $('setName').value = id === 'auto' ? 'Режиссёр' : lib.preset(id).name; $('setName').disabled = $('setDel').disabled = !mine;
+      $('setHint').textContent = editable() === 'track' ? 'Правила этого трека: ваши изменения не затронут остальные.' : mine ? 'Свой набор: изменения — для всех треков, где он выбран.' : 'Готовый набор: при первой правке сделается ваша копия.';
+      R.forEach((r, i) => {
+        const b = el('div', 'rule' + (r.on ? '' : ' off')), h = el('div', 'rh'), c = el('input'), lamp = el('em'), n = el('button', 'nm'), so = el('button', 'sm' + (solo === r.id ? ' on' : ''), 'S'), mu = el('button', 'sm' + (mute[r.id] ? ' on' : ''), 'M');
+        c.type = 'checkbox'; c.checked = r.on; c.title = 'Включено'; c.onchange = () => { const q = R.slice(); q[i] = Object.assign({}, r, { on: c.checked }); saveRules(q); }; lamp.dataset.r = r.id;
+        n.append(el('span', '', r.name || describe(r)), el('small', '', describe(r) + (cnt[r.id] != null && Fx.EFFECTS[r.fx].kind === 'hit' ? ' · ' + cnt[r.id] : ''))); n.onclick = () => { openRule = openRule === r.id ? null : r.id; renderRules(); };
+        so.title = 'Послушать только этот слой'; so.onclick = () => { solo = solo === r.id ? null : r.id; refresh(); }; mu.title = 'Заглушить на время'; mu.onclick = () => { mute = Object.assign({}, mute, { [r.id]: !mute[r.id] }); refresh(); };
+        h.append(c, lamp, n, so, mu); b.appendChild(h); if (openRule === r.id) b.appendChild(ruleForm(r, i, R)); box.appendChild(b);
+      });
+    }
+    function ruleForm(r, i, R) {
+      const f = el('div', 'rb'); let tm = 0; const d = JSON.parse(JSON.stringify(r));
+      const put = (redraw) => { const q = R.slice(); q[i] = Fx.normRule(d, i); R = q; clearTimeout(tm); tm = setTimeout(() => { saveRules(q, !redraw); }, redraw ? 0 : 120); };
+      const at = (path) => path.split('.').reduce((o, k) => o[k], d), set = (path, v) => { const p = path.split('.'), k = p.pop(); p.reduce((o, x) => o[x], d)[k] = v; };
+      const h = (t) => f.appendChild(el('h3', '', t));
+      const pick = (label, path, opts, redraw) => { const l = el('label'), s = el('select'); Object.keys(opts).forEach((k) => { const o = el('option', '', opts[k].name || opts[k]); o.value = k; s.appendChild(o); }); s.value = at(path); s.dataset.f = path; s.onchange = () => { set(path, s.value); put(redraw !== false); }; l.append(el('span', '', label), s); f.appendChild(l); return s; };
+      const range = (label, path, a, b, st, show2, w) => { const l = el('label', w ? 'w' : ''), t = el('span', '', label), v = el('b'), n = el('input'), sq = b > 1500; const to = (x) => (sq ? Math.sqrt((x - a) / (b - a)) * 1000 : x), from = (x) => (sq ? Math.round(a + (b - a) * (x / 1000) ** 2) : x); n.type = 'range'; n.min = sq ? 0 : a; n.max = sq ? 1000 : b; n.step = sq ? 1 : st; n.value = to(at(path)); n.dataset.f = path; const txt = () => { v.textContent = show2 ? show2(at(path)) : at(path); }; txt(); t.appendChild(v); n.oninput = () => { set(path, from(+n.value)); txt(); put(); }; l.append(t, n); f.appendChild(l); };
+      const chips = (label, path, list) => { const w = el('div', 'w'); w.appendChild(el('div', 'dim', label)); const c = el('div', 'chips'); list.forEach(([k, t]) => { const b = el('button', at(path).includes(k) ? 'on' : '', t); b.onclick = () => { const q = at(path), j = q.indexOf(k); if (j >= 0) q.splice(j, 1); else q.push(k); b.classList.toggle('on', j < 0); put(); }; c.appendChild(b); }); w.appendChild(c); f.appendChild(w); };
+      const check = (label, path) => { const l = el('label', 'ck'), c = el('input'); c.type = 'checkbox'; c.checked = !!at(path); c.onchange = () => { set(path, c.checked); put(); }; l.append(c, label); f.appendChild(l); };
+      const pc = (v) => Math.round(v) + ' %', ms = (v) => (v >= 1000 ? (v / 1000).toFixed(1) + ' с' : Math.round(v) + ' мс'), flow = Fx.EFFECTS[r.fx].kind === 'flow', src = Fx.SOURCES[r.src.tr], nn = (p) => ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'H'][p % 12] + (Math.floor(p / 12) - 1);
+      { const l = el('label', 'w'), n = el('input'); n.type = 'text'; n.maxLength = 60; n.value = r.name; n.placeholder = describe(r); n.onchange = () => { d.name = n.value; put(true); }; l.append(el('span', '', 'Название'), n); f.appendChild(l); }
+      h('Что слушать'); pick('Источник', 'src.tr', Fx.SOURCES);
+      if (src.kind === 'curve') pick('Кривая', 'src.curve', Score.CURVES); else { range('Каждое', 'src.every', 1, 16, 1, (v) => (v === 1 ? 'каждое' : v + '-е')); if (r.src.every > 1) range('Начать с', 'src.off', 0, r.src.every - 1, 1, (v) => (v + 1) + '-го'); }
+      range('Сила от', 'src.vmin', 0, 100, 1, pc); range('Сила до', 'src.vmax', 0, 100, 1, pc);
+      if (src.pitch) { range('Ноты от', 'src.pmin', 0, 127, 1, nn); range('Ноты до', 'src.pmax', 0, 127, 1, nn); }
+      if (src.kind === 'track') range('Уверенность разбора от', 'src.cmin', 0, 100, 1, pc, true);
+      if (src.kind !== 'curve') chips('Доли такта (пусто — все)', 'src.beats', Array.from({ length: cur.open.score.meter || 4 }, (_, k) => [k, k + 1 + '-я']));
+      chips('Виды частей (пусто — все)', 'src.parts', Object.keys(Score.PARTS).map((k) => [k, Score.PARTS[k]]));
+      if (cur.open.parts.length > 1 && (editable() === 'track' || r.src.at.length)) chips('Места этого трека (пусто — все)', 'src.at', cur.open.parts.map((p, k) => [k, fmt(p.t) + ' ' + p.label]));
+      h('Что делать'); pick('Приём', 'fx', Object.fromEntries(Object.entries(Fx.EFFECTS).filter(([, v]) => (v.kind === 'flow') === flow)));
+      if (['flash', 'pulse', 'wave', 'comet', 'note', 'fill', 'sparks', 'bed', 'level'].includes(r.fx)) range(r.fx === 'bed' ? 'Крупность' : 'Размер', 'p.size', 0.01, 1, 0.01, (v) => pc(v * 100));
+      if (['wave', 'comet', 'wash', 'breathe'].includes(r.fx)) range('Длится, долей', 'p.time', 0.25, 16, 0.25); if (r.fx === 'bed') range('Медленность', 'p.time', 0.5, 30, 0.5, (v) => v + ' с');
+      if (['sparks', 'shimmer'].includes(r.fx)) range('Сколько', 'p.count', 1, 60, 1); if (r.fx === 'strobe') range('Частота', 'p.rate', 1, 30, 1, (v) => v + ' Гц');
+      if (['comet', 'wash', 'fill'].includes(r.fx)) pick('Направление', 'p.dir', Fx.DIRS, false); if (['note', 'flash', 'pulse'].includes(r.fx)) check('держать, пока звучит нота', 'p.hold'); if (r.fx === 'note') range('Скольжение между нотами', 'p.glide', 0, 100, 1, pc);
+      h('Где'); range('От', 'where.a', 0, 0.98, 0.01, (v) => pc(v * 100)); range('До', 'where.b', 0.02, 1, 0.01, (v) => pc(v * 100)); if (!flow || r.fx === 'level') pick('Точка', 'where.pos', Fx.POS, false); check('зеркально от центра', 'where.mirror');
+      h('Каким светом'); const custom = /^#/.test(r.col), cs = pick('Цвет', 'col', Object.assign({}, Fx.COLS, { [custom ? r.col : '#FF8000']: 'Свой цвет…' })); void cs;
+      if (custom) { const l = el('label'), c = el('input'); c.type = 'color'; c.value = r.col.toLowerCase(); c.onchange = () => { d.col = c.value.toUpperCase(); put(true); }; l.append(el('span', '', 'Свой'), c); f.appendChild(l); }
+      range('Яркость', 'bri', 0, 100, 1, pc); if (r.fx !== 'dark') range(flow ? 'Насколько слушать кривую' : 'Зависит от силы', 'follow', 0, 100, 1, pc);
+      if (!flow) { range('Появление', 'att', 0, 3000, 1, ms); range('Угасание', 'dec', 10, 8000, 1, ms); range('Не чаще', 'gap', 0, 5000, 1, ms); range('Вероятность', 'prob', 0, 100, 1, pc); range('Приглушить остальное', 'duck', 0, 100, 1, pc); }
+      range('Слой (выше — поверх)', 'prio', 0, 9, 1); pick('Смешивание', 'mix', Fx.MIX, false);
+      const bt = el('div', 'row w'), cp = el('button', 'grow', 'Копия'), dl = el('button', 'grow', 'Удалить'); cp.onclick = () => { const q = R.slice(), n = JSON.parse(JSON.stringify(q[i])); n.id = 'u' + Date.now().toString(36); n.name = (n.name || describe(n)) + ' — копия'; q.splice(i + 1, 0, n); openRule = n.id; saveRules(q); }; dl.onclick = () => { const q = R.slice(); q.splice(i, 1); openRule = null; if (solo === r.id) solo = null; saveRules(q); }; bt.append(cp, dl); f.appendChild(bt); return f;
+    }
+    $('ruleAdd').onclick = () => { if (!cur || !cur.preset) return; const r = Fx.normRule({ id: 'u' + Date.now().toString(36), name: 'Новое правило', src: { tr: 'kick' }, fx: 'flash', p: { size: 0.4 }, where: { pos: 'center' } }); openRule = r.id; saveRules(cur.preset.rules.concat([r])); };
+    $('setSel').onchange = () => chooseSet($('setSel').value);
+    $('setName').onchange = () => { const p = lib.preset(setId()); if (p && !Presets.get(p.id)) { p.name = $('setName').value.trim() || p.name; lib.savePreset(p); refresh(); } };
+    $('setCopy').onclick = () => { if (!cur) return; const n = lib.savePreset(Object.assign({}, cur.preset, { id: 'my-' + Date.now().toString(36), name: (setId() === 'auto' ? cur.t.name.replace(/\.\w+$/, '').slice(0, 40) : lib.preset(setId()).name) + ' — мой', rules: cur.preset.rules.map((r) => Object.assign({}, r, { src: Object.assign({}, r.src, { at: [] }) })) })); lib.common = n.id; const s = lib.sett(cur.key); if (s) { delete s.rules; delete s.preset; lib.setSett(cur.key, s); } refresh(); tip('Набор «' + n.name + '» — теперь общий для всех треков'); };
+    $('setDel').onclick = () => { const id = setId(); lib.removePreset(id); if (lib.common === id) lib.common = 'auto'; refresh(); };
+    $('setSave').onclick = () => { if (!cur) return; const p = cur.preset, a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lib.presetFile(p)], { type: 'application/json' })); a.download = 'Набор ' + p.name.replace(/[^\p{L}\p{N} ._-]/gu, '') + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+    $('setOpen').onclick = () => $('setFile').click(); $('setFile').onchange = async () => { const f = $('setFile').files[0]; $('setFile').value = ''; if (!f) return; try { const p = lib.takePreset(await f.text()); lib.common = p.id; refresh(); tip('Набор «' + p.name + '» добавлен'); } catch (e) { tip(e.message, true); } };
+
+    // ---------- ленты ----------
+    function renderStrips() {
+      $('stripMode').value = UI.stripMode; const box = $('strips'); box.textContent = ''; const l = fleet.selected();
+      if (!l.length) { box.appendChild(el('div', 'dim', 'Контроллер пока не найден.')); return; }
+      l.forEach((d) => { let c = UI.strips.find((s) => (s.mac && s.mac === d.mac) || s.ip === d.ip); const r = el('div', 'row wrap'), get = () => { if (!c) { c = { ip: d.ip, mac: d.mac, a: 0, b: 1 }; UI.strips.push(c); } return c; }, n = (d.client && d.client.count) || 0, save = () => { saveUI(); show.layout({ strips: UI.strips }); dirty = true; };
+        r.appendChild(el('span', 'grow', fleet.name(d) + (n ? ' · ' + n : ' · нет связи'))); const mk = (t, k) => { const x = el('label', 'dim row'), i = el('input'); i.type = 'checkbox'; i.checked = !!(c && c[k]); i.onchange = () => { get()[k] = i.checked; save(); }; x.append(i, t); r.appendChild(x); }; mk('с конца', 'rev'); mk('замкнута в кольцо', 'loop');
+        if (n) { const mkn = (t, k, dv) => { const i = el('input'); i.type = 'number'; i.min = 0; i.max = n; i.value = Math.round((c && c[k] != null ? c[k] : dv) * n); i.title = t; i.onchange = () => { get()[k] = clamp(+i.value / n, 0, 1); save(); }; r.appendChild(i); }; mkn('С какого светодиода', 'a', 0); mkn('По какой светодиод', 'b', 1); } box.appendChild(r); });
+    }
+    $('stripMode').onchange = () => { UI.stripMode = $('stripMode').value; saveUI(); show.layout({ mode: UI.stripMode }); dirty = true; };
+
+    let tab = PHONE ? 'simple' : UI.tab;
+    function renderOpts() { ['simple', 'full', 'events'].forEach((t) => { $('tab-' + t).style.display = tab === t ? '' : 'none'; }); document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab)); if (tab === 'simple') renderSimple(); if (tab === 'full') { renderRules(); renderStrips(); } if (tab === 'events') { renderEvent(); renderLanes(); } }
+    document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => { tab = UI.tab = b.dataset.tab; saveUI(); sel = null; renderOpts(); dirty = true; }; });
+    function renderInfo() { const s = cur && cur.score; $('info').textContent = live ? 'Свет идёт за звуком компьютера: без заглядывания вперёд, поэтому сбросы угадываются хуже, чем в разобранном файле.' : s ? cur.t.name + ' · ' + Math.round(s.bpm) + ' уд/мин, ' + s.meter + '/4' + (s.tonic >= 0 ? ', ' + ['до', 'до♯', 'ре', 'ре♯', 'ми', 'фа', 'фа♯', 'соль', 'соль♯', 'ля', 'ля♯', 'си'][s.tonic] + (s.mode === 'minor' ? ' минор' : ' мажор') : '') + ' · ' + (s.engine === 'ai' ? 'разобрано нейросетью' : 'разобрано без нейросети') : ''; }
+
+    // ---------- свет на ленту ----------
+    function renderLight() {
+      const on = show.wanted, st = show.stat(), n = fleet.selOnline().length; $('lightOn').classList.toggle('on', on); $('lightOn').textContent = 'Свет на ленту: ' + (on ? 'включён' : 'выключен');
+      $('dot').className = 'dot ' + (n ? 'ok' : fleet.selected().length ? '' : 'none'); $('devs').textContent = n ? fleet.selOnline().map((d) => fleet.name(d) + ' (' + ((d.client && d.client.count) || '?') + ')').join(', ') : fleet.selected().length ? 'нет связи с контроллером' : 'контроллер не найден';
+      if (on && st.length) msg(st.map((s) => (s.via === 'udp' ? 'Каждый светодиод отдельно, ' + Math.round(s.fps) + ' кадров/с' : s.via === 'ws' ? 'Запасной канал (кусками ленты)' + (s.why ? ': ' + s.why : '') : 'Подключаю…')).join(' · ') + (off() ? ' · сдвиг ' + off() + ' мс' : '')); else if (on && !n) msg('Свет включится, как только контроллер появится в сети'); else if (!on && !$('msg').classList.contains('bad')) msg('');
+    }
+    function light(v, x) { if (v) { Host.bus({ type: 'take' }, 'music'); } show.light(v, x); UI.light = !!v; saveUI(); renderLight(); awake(); }
+    $('lightOn').onclick = () => light(!show.wanted);
+    show.on((t, d) => { if (t === 'override') { UI.light = false; saveUI(); tip('На «' + fleet.name(d) + '» управление взяло другое устройство (аварийная кнопка или показ) — музыка света остановлена', true); renderLight(); awake(); } else renderLight(); });
+    Host.onBus((m) => { if (!m) return; if (m.type === 'stop' || m.type === 'take') { if (show.wanted) { light(false, { quiet: m.type === 'stop' }); tip(m.type === 'stop' ? 'Нажата аварийная кнопка — музыка света остановлена' : 'На пульте начался показ — музыка света остановлена'); } } }, 'music');
+    async function blast(kind) {
+      light(false, { quiet: true }); Host.bus({ type: 'stop' }, 'music'); const rgb = Wled.hexToRgb ? Wled.hexToRgb(LS.get('emColor', '#ffdbba')) : [255, 219, 186], bri = Math.max(1, Math.round(+LS.get('emBri', 80) * 255 / 100));
+      const r = await fleet.broadcast(kind === 'on' ? (d, c) => Fleet.emergencyBody(c, rgb || [255, 219, 186], bri) : (d, c) => Fleet.blackoutBody(c), { tries: 20, retry: 1500 }); const bad = r.filter((x) => !x.ok).length; tip((kind === 'on' ? 'Аварийный свет включён' : 'Всё погашено') + (bad ? ', но ' + bad + ' контроллер не ответил' : ''), !!bad);
+    }
+    $('emOn').onclick = () => blast('on'); $('emOff').onclick = () => blast('off');
+
+    // ---------- совпадение: щелчок и вспышка ----------
+    let calUrl = '', calWas = null;
+    function clicks() { const sr = 22050, n = sr * 30, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); }; w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true); for (let i = 0; i < n; i++) { const t = (i / sr) % 1; v.setInt16(44 + i * 2, t < 0.03 ? Math.round(24000 * Math.sin(2 * Math.PI * 1800 * t) * Math.exp(-t * 160)) : 0, true); } return URL.createObjectURL(new Blob([b], { type: 'audio/wav' })); }
+    const showOff = () => { $('calV').textContent = (off() > 0 ? '+' : '') + off() + ' мс'; $('calR').value = off(); };
+    const setOff = (v) => { UI.offs[outName] = clamp(Math.round(v), -400, 600); saveUI(); showOff(); };
+    $('calOpen').onclick = async () => {
+      if (calOn) return; if (live) stopLive(); await whichOut(); calOn = true; calWas = { t: aud().currentTime, url: aud().src, light: show.wanted }; aud().pause(); audio(); calUrl = calUrl || clicks(); aud().src = calUrl; aud().loop = true;
+      const s = Score.create({ len: 30000, bpm: 60, beats: Array.from({ length: 30 }, (_, i) => i * 1000), bars: Array.from({ length: 30 }, (_, i) => i) }); show.set({ score: Score.open(s), preset: Fx.normPreset({ palette: 'ice', simple: { dyn: 0 }, rules: [{ src: { tr: 'beat' }, fx: 'flash', where: { pos: 'all' }, col: '#FFFFFF', bri: 100, att: 0, dec: 130, follow: 0 }] }), solo: null, mute: {} });
+      if (!show.wanted) show.light(true); $('cal').style.display = 'flex'; showOff(); clock.reset(); await ctx.resume(); aud().play().catch(() => {}); renderLight();
+    };
+    $('calX').onclick = async () => { $('cal').style.display = 'none'; calOn = false; aud().pause(); aud().loop = false; if (!calWas.light) light(false); if (cur) { await load(cur.key); aud().currentTime = calWas.t; if (cur.open) refresh(); } else { aud().removeAttribute('src'); show.set({ score: null }); } clock.reset(); renderPlay(); };
+    $('calR').oninput = () => setOff(+$('calR').value); $('calM').onclick = () => setOff(off() - 10); $('calP').onclick = () => setOff(off() + 10); $('cal0').onclick = () => setOff(0);
+
+    // ---------- пакеты ----------
+    let storage = Host.storage; if (!storage) { try { storage = localStorage; storage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); } }
+    const scnLib = Library.createLibrary({ storage }), scnMedia = Media.createStore(), packs = Pack.createPacks({ lib: scnLib, media: scnMedia, fleet, music: lib, app: 'Свет' });
+    const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',') + ' МБ';
+    $('packSave').onclick = async () => { if (!lib.tracks.length) { tip('Сначала добавьте музыку', true); return; } $('packSave').disabled = true; try { const p = await packs.music(null, 'Музыка ' + new Date().toISOString().slice(0, 10)), w = await Host.savePack(p.name, p.bytes); if (w != null) tip('Сохранено: треков ' + p.tracks + ', ' + mb(p.bytes.length) + (p.missing.length ? ' · без файла: ' + p.missing.join(', ') : '')); } catch (e) { tip('Не сохранено: ' + e.message, true); } $('packSave').disabled = false; };
+    $('packOpen').onclick = () => $('packFile').click(); $('packFile').onchange = async () => { const f = $('packFile').files[0]; $('packFile').value = ''; if (!f) return; try { const r = await packs.open(new Uint8Array(await f.arrayBuffer()), f.name); tip(Pack.summary(r)); lib.tracks.forEach((t) => { if (!t.sum) lib.score(t.key).then((s) => { if (s) lib.putScore(s); }); }); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key); refresh(); } catch (e) { tip(e.message, true); } };
+    if (Host.canSend) {
+      $('packSend').style.display = ''; $('packSend').onclick = async () => { $('packSend').disabled = true; $('sendList').textContent = 'Ищу телефон… На телефоне: «Свет» → «Получить с компьютера».'; const l = await Host.sendFind().catch(() => []); $('packSend').disabled = false; $('sendList').textContent = l.length ? '' : 'Телефон не найден. На телефоне откройте «Свет» → «Получить с компьютера» и нажмите здесь ещё раз.'; l.forEach((to) => { const b = el('button', '', 'Отправить на «' + to.name + '»'); b.onclick = async () => { b.disabled = true; try { const p = await packs.music(null, 'Музыка'); b.textContent = 'Отправляю ' + mb(p.bytes.length) + '…'; await Host.sendTo(to, p.bytes, p.name); b.textContent = 'Отправлено на «' + to.name + '»'; } catch (e) { b.textContent = 'Не отправлено: ' + e.message; b.disabled = false; } }; $('sendList').appendChild(b); }); };
+      Host.onSendProgress((p) => { const b = $('sendList').querySelector('button:disabled'); if (b && p < 1) b.textContent = 'Отправляю… ' + Math.round(p * 100) + ' %'; });
+    }
+    // свет трека → сценарий для редактора
+    $('toScn').onclick = async () => {
+      if (!cur || !cur.open) return; const b = $('toScn'); b.disabled = true;
+      try {
+        const d = fleet.selOnline()[0], n = (d && d.client && d.client.count) || 60, S = Fx.createScene({ score: cur.open, preset: cur.preset, n, solo, mute }), blob = await lib.audio(cur.key); if (blob) await scnMedia.put(blob, cur.t.name, cur.key);
+        const r = await ToScene.convert({ scene: S, len: cur.open.len, zones: 8, name: 'Музыка: ' + cur.t.name.replace(/\.\w+$/, ''), devName: d ? fleet.name(d) : '', leds: n, audio: { name: cur.t.name, len: cur.open.len, key: cur.key, bpm: cur.score.bpm }, marks: cur.open.parts.map((p) => ({ t: p.t, name: Score.PARTS[p.kind] + ' ' + p.label })), progress: (p) => { b.textContent = 'Считаю… ' + Math.round(p * 100) + ' %'; } });
+        scnLib.put(r.scenario); tip('Сценарий «' + r.scenario.name + '» — в редакторе и на пульте: точек ' + r.keys);
+      } catch (e) { tip('Не получилось: ' + e.message, true); }
+      b.disabled = false; b.textContent = 'В сценарий';
+    };
+
+    // ---------- кнопки ----------
+    $('add').onclick = () => $('file').click(); $('file').onchange = () => { const f = [...$('file').files]; $('file').value = ''; addFiles(f); }; $('addDir').onclick = () => $('dir').click(); $('dir').onchange = () => { const f = [...$('dir').files]; $('dir').value = ''; addFiles(f); };
+    document.addEventListener('dragover', (e) => { e.preventDefault(); }); document.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files, true); });
+    $('qStop').onclick = () => { jobs.length = 0; if (job) job.stop = true; renderList(); };
+    $('play').onclick = () => { if (live) { stopLive(); return; } if (!cur) { if (lib.tracks[0]) open(lib.tracks[0].key, true); else $('file').click(); return; } if (playing()) { aud().pause(); if (xf) decks[1 - dk].a.pause(); } else resume(); };
+    $('prev').onclick = () => step1(-1); $('next').onclick = () => step1(1); $('live').onclick = startLive; if (!Host.canCapture) $('live').style.display = 'none';
+    $('vol').value = UI.vol; $('vol').oninput = () => { UI.vol = +$('vol').value; saveUI(); if (ctx && !xf) decks.forEach((d) => { d.g.gain.value = UI.vol / 100; }); };
+    $('auto').checked = UI.auto; $('auto').onchange = () => { UI.auto = $('auto').checked; saveUI(); }; $('xfade').checked = UI.xfade; $('xfade').onchange = () => { UI.xfade = $('xfade').checked; saveUI(); };
+    $('pos').addEventListener('pointerdown', () => { seekHold = true; }); $('pos').addEventListener('change', () => { seekHold = false; }); $('pos').oninput = () => { if (cur) seek((+$('pos').value / 10000) * (aud().duration * 1000 || 0)); };
+    document.addEventListener('keydown', (e) => { if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return; if (e.code === 'Space') { e.preventDefault(); $('play').click(); } if (tab !== 'events' || !cur) return; if (e.key === 'Delete' && evOf()) edit({ op: 'del', tr: sel.tr, t: sel.t, p0: sel.p }); if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); $('undo').click(); } if (/^Arrow(Left|Right)$/.test(e.key) && evOf()) { e.preventDefault(); const d = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 50 : 10); edit({ op: 'set', tr: sel.tr, t: sel.t, p0: sel.p, t1: sel.t + d }, { t: sel.t + d }); } });
+    root.addEventListener('resize', () => { heatReset(); dirty = true; });
+    if (root.parent !== root && root.parent.__closeMusic) { $('back').style.display = ''; $('back').onclick = () => root.parent.__closeMusic(); } else if (!APP) { $('back').style.display = ''; $('back').onclick = () => { location.href = 'light.htm' + location.search; }; }
+
+    // ---------- такт ----------
+    // свет — по таймеру (идёт и когда окно свёрнуто), экран — по кадрам
+    const now0 = () => (live ? live.t : lightAt());
+    function beat() {
+      if (xf) xfTick();
+      if (show.wanted) { const idle = !live && !playing() && !calOn; show.frame(now0(), idle ? 0.35 * xfGain() : xfGain()); }
+      if (!live && !calOn && cur && playing() && UI.auto && UI.xfade && !xf && aud().duration > 30 && aud().duration - aud().currentTime < XF / 1000 + 0.1) crossfade();
+    }
+    setInterval(beat, 8);
+    let secT = 0;
+    function frame(ts) {
+      if (document.visibilityState === 'visible') {
+        const t = live ? live.t : clock.heard(); draw(t);
+        if (!live && cur) { const d = aud().duration * 1000 || (cur.open ? cur.open.len : 0); if (!seekHold) $('pos').value = d ? Math.round(clock.raw() / d * 10000) : 0; $('time').textContent = fmt(clock.raw()) + ' / ' + fmt(d); if (playing() && view.b - view.a < d * 0.9 && (t > view.b || t < view.a) && !drag) { const w = view.b - view.a; view.a = clamp(t - w * 0.1, 0, Math.max(0, d - w)); view.b = view.a + w; heatReset(); dirty = true; } }
+        if (tab === 'full' && cur && cur.open && !live) { const v = show.view(t), a = v ? v.scene.active(t) : {}; document.querySelectorAll('#rules em').forEach((n) => { const k = a[n.dataset.r] || 0; n.style.background = k > 0.05 ? 'rgba(255,179,71,' + k.toFixed(2) + ')' : '#333'; }); }
+        if (calOn) { const p = ((clock.heard() - off()) % 1000 + 1000) % 1000, k = Math.round(255 * Math.exp(-p / 90)); $('calFl').style.background = 'rgb(' + k + ',' + k + ',' + k + ')'; }
+        if (ts - secT > 700) { secT = ts; renderLight(); }
+      }
+      requestAnimationFrame(frame);
+    }
+
+    // ---------- старт ----------
+    (async () => {
+      show.layout({ strips: UI.strips, mode: UI.stripMode }); fleet.load(); if (MOCK && !fleet.devices.length) fleet.add('192.168.1.50');
+      fleet.on((t) => { if (t === 'online' || t === 'offline') { renderLight(); if (tab === 'full') renderStrips(); dirty = true; heatReset(); } });
+      fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); fleet.start();
+      if (APP) { finder = Discover.createFinder({ fleet, native: Host, store, retryMs: 45000 }); if (!MOCK) finder.watch(); Host.ready.then(() => { $('ver').textContent = Host.version; }); }
+      // список контроллеров поменяли на пульте
+      root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks') { lib.reload(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
+      whichOut(); renderList(); renderOpts(); renderLight(); requestAnimationFrame(frame);
+      if (ai) ai.ready.then(() => renderAi()).catch(() => {});
+      const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
+      root.__music = { lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
+    })();
+    function renderAi() { if (!ai) return; ai.render($('aiBox'), { again: () => { const l = lib.tracks.filter((t) => t.engine !== 'ai'); l.forEach((t) => enqueue(t.key)); }, plain: () => lib.tracks.filter((t) => t.sum && t.engine !== 'ai').length }); }
+    root.__back = () => { if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
+  }
+  root.MusicUi = { start };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -1,18 +1,19 @@
 /*
  * media.js — хранилище звука сценариев в приложении: IndexedDB, ключ — отпечаток содержимого (pack.js, hash).
  * Без DOM. Подключение: после pack.js; window.Media / require('./media.js').
+ * createStore({db: 'svet-music'}) — своё хранилище (треки «Музыки»: их clean() пульта не трогает).
  * createStore({memory: true}) — в памяти (проверки и браузер без IndexedDB).
  */
 (function (root) {
   'use strict';
   const Pack = root.Pack || (typeof require === 'function' ? require('./pack.js') : null);
-  const DB = 'svet-media', ST = 'files';
+  const ST = 'files';
 
   function memory() {
     const m = new Map();
     return { get: async (k) => m.get(k) || null, put: async (r) => { m.set(r.key, r); }, del: async (k) => { m.delete(k); }, all: async () => [...m.values()] };
   }
-  function idb() {
+  function idb(DB) {
     let dbp = null;
     const p = (rq) => new Promise((res, rej) => { rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
     function db() {
@@ -29,7 +30,7 @@
   }
   function createStore(o) {
     o = o || {};
-    const back = o.memory || !root.indexedDB ? memory() : idb();
+    const back = o.memory || !root.indexedDB ? memory() : idb(o.db || 'svet-media');
     return {
       // blob — Blob/File; key — если уже известен (из пакета); → ключ
       async put(blob, name, key) {
@@ -41,6 +42,8 @@
         }
         return key;
       },
+      // заменить содержимое под тем же ключом (партитура после правки) — одной записью, без промежутка «нет файла»
+      async set(blob, name, key) { await back.put({ key, name: name || '', type: blob.type || '', size: blob.size, blob, at: Date.now() }); return key; },
       async get(key) { return key ? back.get(key) : null; },
       async list() { return (await back.all()).map((r) => ({ key: r.key, name: r.name, size: r.size, at: r.at })); },
       remove: (key) => back.del(key),

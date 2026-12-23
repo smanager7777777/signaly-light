@@ -1,5 +1,5 @@
 // Настоящий HTTP поверх заглушки WLED (wled-mock.js) — для проверок программ: в них работают сеть и адреса, а не подмена fetch.
-// createServer({leds, cors}) → {listen() → 'IP:порт', mock, close}. Канала WebSocket нет — программа идёт по HTTP.
+// createServer({leds, cors, udp}) → {listen() → 'IP:порт', mock, close}; udp: true — ещё и живой поток на порту 21324. Канала WebSocket нет — программа идёт по HTTP.
 'use strict';
 const http = require('http');
 const { createMockFetch } = require('../wled-mock.js');
@@ -24,6 +24,8 @@ function createServer(o) {
       } catch (e) { r.writeHead(500, h); r.end(String(e)); }
     });
   });
-  return { mock, dev: mock.devices[IP], srv, listen: (port, host) => new Promise((res) => srv.listen(port || 0, host || '127.0.0.1', () => res((host || '127.0.0.1') + ':' + srv.address().port))), close: () => srv.close() };
+  let sock = null; // поток приходит на этот же компьютер
+  if (o.udp) { sock = require('dgram').createSocket({ type: 'udp4', reuseAddr: true }); sock.on('message', (b) => mock.udp(IP, 21324, new Uint8Array(b))); sock.on('error', () => {}); sock.bind(21324, o.udpHost || '127.0.0.1'); }
+  return { mock, dev: mock.devices[IP], srv, listen: (port, host) => new Promise((res) => srv.listen(port || 0, host || '127.0.0.1', () => res((host || '127.0.0.1') + ':' + srv.address().port))), close: () => { srv.close(); if (sock) sock.close(); } };
 }
 module.exports = { createServer };

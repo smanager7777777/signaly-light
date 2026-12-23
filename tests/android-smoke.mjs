@@ -17,7 +17,7 @@ const fail = (m) => { console.error('android: FAIL —', m); process.exitCode = 
 const shot = (name) => { if (!process.env.SHOT) return; const f = process.env.SHOT + '-' + name + '.png'; fs.writeFileSync(f, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 })); try { console.log('SHOT ' + name + ' ' + execFileSync('convert', [f, '-resize', '360x', '-quality', '45', 'jpg:-'], { maxBuffer: 1e7 }).toString('base64')); } catch (e) { /* нет ImageMagick */ } };
 const until = async (fn, ms, what) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) { fail('не дождались: ' + what); return null; } await sleep(100); } };
 
-const wled = createServer(), addr = HOST + ':' + (await wled.listen(0, '0.0.0.0')).split(':')[1];
+const wled = createServer({ udp: true, udpHost: '0.0.0.0' }), addr = HOST + ':' + (await wled.listen(0, '0.0.0.0')).split(':')[1];
 const s = Scene.create({ name: 'Проба телефона', leds: 60 });
 s.len = 40000; s.tracks.z1 = [];
 for (let i = 0; i < 80; i++) s.tracks.z1.push({ t: i * 500, fade: 0, look: { fx: 'solid', c: [i % 2 ? '#0000FF' : '#FF0000'], bri: 255 } });
@@ -101,6 +101,23 @@ try {
   await page.waitForFunction(() => !document.getElementById('edFrame'), null, { timeout: 5000 }).catch(async () => fail('«назад» не закрыл редактор: вызовы ' + await page.evaluate(() => JSON.stringify(window.__backs)) + ', впереди ' + focus()));
   if (await page.evaluate(() => window.__pult.player.state) !== 'play') fail('показ прервался');
   shot('pult');
+  // «Музыка»: трек с партитурой из пакета, поток по UDP с телефона, свёрнутое приложение не останавливает
+  {
+    const T = require('./tracks.js'), Analyze = require('../analyze.js'), c = T.compose('house'), au = T.render(Object.assign({}, c, { len: 24000, notes: c.notes.map((x) => Object.assign({}, x, { t: x.t - 50000 })).filter((x) => x.t > 0 && x.t < 23000) }), 22050), wv = new Uint8Array(T.wav(au)), key = await Pack.hash(wv);
+    const score = await Analyze.analyze(Object.assign({ key, name: 'Проба.wav' }, au), {}), mf = path.join(os.tmpdir(), 'music.svetpack');
+    fs.writeFileSync(mf, Pack.build({ name: 'Музыка', scenarios: [], music: { tracks: [{ key, name: 'Проба.wav', len: score.len }], scores: { [key]: score }, presets: [], sett: {}, media: [{ key, name: 'Проба.wav', type: 'audio/wav', data: wv }] } }));
+    await page.evaluate(() => document.getElementById('scnStop').click()); await page.evaluate(() => { document.getElementById('packRecv').click(); }); await page.waitForFunction(() => /Жду пакет/.test(document.getElementById('packMsg').textContent), null, { timeout: 8000 });
+    const l2 = await sender.find({ noMdns: true, port: 47899, ips: ['127.0.0.1'] }); await sender.send(l2[0], new Uint8Array(fs.readFileSync(mf)), 'музыка.svetpack');
+    await page.waitForFunction(() => document.getElementById('packAsk').style.display !== 'none', null, { timeout: 15000 }); await page.evaluate(() => document.getElementById('packYes').click()); await page.waitForFunction(() => /треков 1/.test(document.getElementById('packMsg').textContent), null, { timeout: 15000 }).catch(async () => fail('музыка из пакета: ' + await page.evaluate(() => document.getElementById('packMsg').textContent)));
+    await page.evaluate(() => document.getElementById('musBtn').click()); await page.waitForFunction(() => { const f = document.getElementById('musFrame'), m = f && f.contentWindow.__music; return m && m.cur && m.cur.open && m.fleet.selOnline().length; }, null, { timeout: 20000 }).catch(() => fail('«Музыка» не открыла трек'));
+    await page.evaluate(() => { const d = document.getElementById('musFrame').contentWindow.document; d.getElementById('lightOn').click(); d.getElementById('play').click(); });
+    await page.waitForFunction(() => { const s = document.getElementById('musFrame').contentWindow.__music.show.stat()[0]; return s && s.via; }, null, { timeout: 15000 }); await sleep(2500);
+    const st = await page.evaluate(() => { const m = document.getElementById('musFrame').contentWindow.__music; return { s: m.show.stat()[0], t: m.aud().currentTime, p: m.aud().paused }; }), f0 = wled.dev.rt.frames; await sleep(3000); const fps = Math.round((wled.dev.rt.frames - f0) / 3); shot('music');
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); await sleep(1500); const f1 = wled.dev.rt.frames; await sleep(4000); const bg = Math.round((wled.dev.rt.frames - f1) / 4);
+    console.log('android: музыка', JSON.stringify(st), 'кадров/с ' + fps + ', свёрнутым ' + bg); if (st.s.via !== 'udp') fail('музыка: поток не по UDP — ' + st.s.why); if (fps < 15) fail('музыка: кадров/с ' + fps); if (bg < 8) fail('музыка: свёрнутое приложение, кадров/с ' + bg);
+    adb('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); await sleep(1000); await page.evaluate(() => { document.getElementById('musFrame').contentWindow.document.getElementById('emOff').click(); }); await until(() => wled.dev.state.on === false, 6000, 'погасить всё из «Музыки»'); await page.evaluate(() => { document.getElementById('musFrame').contentWindow.__music.aud().pause(); window.__closeMusic(); });
+    await page.evaluate(() => document.getElementById('scnPlay').click()); await sleep(500);
+  }
   await page.evaluate(() => document.getElementById('scnStop').click());
   await until(() => !/ServiceRecord.*PlayService/.test(adb('shell', 'dumpsys', 'activity', 'services', PKG)), 5000, 'служба остановлена');
   // быстрые пуск-стоп не роняют службу

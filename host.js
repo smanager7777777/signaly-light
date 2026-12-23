@@ -15,7 +15,8 @@
   const kind = el ? 'windows' : cap ? 'android' : 'web';
   const P = cap ? (cap.registerPlugin ? cap.registerPlugin('Svet') : cap.Plugins.Svet) : null;
   const store = { getItem: (k) => root.localStorage.getItem(k), setItem: (k, v) => root.localStorage.setItem(k, v), removeItem: (k) => root.localStorage.removeItem(k) };
-  const libSubs = [];
+  const libSubs = [], busSubs = [];
+  let chan = null; if (!el && !cap && root.BroadcastChannel) { try { chan = new root.BroadcastChannel('svet'); chan.onmessage = (e) => busSubs.slice().forEach((s) => s.fn(e.data)); } catch (e) { chan = null; } }
 
   // двоичное ↔ base64 кусками (мост Capacitor передаёт только текст)
   function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return root.btoa(s); }
@@ -102,10 +103,18 @@
     // получить с компьютера (Android)
     receive: (v) => (v ? P.receiveStart() : P.receiveStop()),
     autostart: (v) => (el ? el.autostart(v) : Promise.resolve(null)),
+    // живой поток на ленту (stream.js): пакет UDP контроллеру; null — здесь нельзя (браузер)
+    udp: el && el.udp ? (ip, port, bytes) => el.udp(ip, port, bytes) : cap ? (ip, port, bytes) => { P.udp({ ip, port, data: b64(bytes) }); } : null,
+    // куда сейчас идёт звук (сдвиг света помнится отдельно для каждого вывода); '' — узнать нельзя
+    audioOut: cap ? () => P.audioOut().then((r) => r.name || '').catch(() => '') : null,
+    // сообщения между пультом, редактором и «Музыкой»: {type: 'stop' (аварийная кнопка), 'take' (начался другой показ), 'music' (изменились наборы)}
+    bus(msg, from) { busSubs.slice().forEach((s) => { if (s.who !== from) { try { s.fn(msg); } catch (e) { /* чужая ошибка */ } } }); if (el && el.bus) el.bus(msg); else if (chan) chan.postMessage(msg); },
+    onBus(fn, who) { busSubs.push({ fn, who }); },
     // редактор: Windows — отдельное окно; Android — поверх пульта (сценарий не прерывается)
     openPage(page) { if (el) el.open(page); },
   };
   if (el) { Host.ready = el.info().then((i) => { Host.version = i.version; Host.name = i.name; }); el.onLib(() => libSubs.forEach((f) => f())); }
+  if (el && el.onBus) el.onBus((m) => busSubs.slice().forEach((s) => s.fn(m)));
   if (cap) Host.ready = P.info().then((i) => { Host.version = i.version; Host.name = i.name; }).catch(() => {});
   root.Host = Host;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

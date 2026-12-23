@@ -87,6 +87,7 @@ public class SvetPlugin extends Plugin {
         if (wifiWatch != null) try { cm.unregisterNetworkCallback(wifiWatch); } catch (Exception e) { /* уже снят */ }
         PlayService.set(getContext(), false);
         pool.shutdownNow();
+        udpPool.shutdownNow();
     }
 
     private File dir(String n) {
@@ -261,6 +262,50 @@ public class SvetPlugin extends Plugin {
                 call.reject(msg(e));
             } finally {
                 if (c != null) c.disconnect();
+            }
+        });
+    }
+
+    /** Куда идёт звук: у Bluetooth-колонки, наушников и динамика разная задержка. */
+    @PluginMethod
+    public void audioOut(PluginCall call) {
+        String bt = null, wire = null;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 26 || t == 27) bt = "Bluetooth: " + d.getProductName(); // 26, 27 — BLE
+                else if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET || t == android.media.AudioDeviceInfo.TYPE_USB_DEVICE || t == 22) wire = "провод"; // 22 — USB-наушники
+            }
+        } catch (Exception e) { /* останется динамик */ }
+        call.resolve(new JSObject().put("name", bt != null ? bt : wire != null ? wire : "динамик телефона"));
+    }
+
+    // ---------- живой поток на ленту ----------
+    private final ExecutorService udpPool = Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicInteger udpWait = new java.util.concurrent.atomic.AtomicInteger();
+    private java.net.DatagramSocket udpSock = null;
+
+    /** Пакет UDP контроллеру (stream.js). Без ответа; сеть не успевает — лишние кадры пропускаются. */
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    public void udp(PluginCall call) {
+        final String ip = call.getString("ip", ""), data = call.getString("data", "");
+        final int port = call.getInt("port", 0);
+        if (!ip.matches("\\d{1,3}(\\.\\d{1,3}){3}") || port < 1024 || port > 65535) return;
+        final byte[] b = Base64.decode(data, Base64.DEFAULT);
+        if (b.length > 1472 || (udpWait.get() > 6 && b.length > 2)) return; // «выйти из потока» (2 байта) не терять
+        udpWait.incrementAndGet();
+        udpPool.execute(() -> {
+            try {
+                InetAddress a = InetAddress.getByName(ip); // только адрес, без поиска имени
+                if (!a.isSiteLocalAddress() && !a.isLoopbackAddress() && !a.isLinkLocalAddress() && !"4.3.2.1".equals(ip)) return;
+                if (udpSock == null || udpSock.isClosed()) udpSock = new java.net.DatagramSocket();
+                udpSock.send(new java.net.DatagramPacket(b, b.length, a, port));
+            } catch (Exception e) {
+                if (udpSock != null) udpSock.close();
+                udpSock = null; // сменилась сеть — в следующий раз новый сокет
+            } finally {
+                udpWait.decrementAndGet();
             }
         });
     }

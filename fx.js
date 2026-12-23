@@ -8,7 +8,7 @@
  * Правило: «что слушать → что делать → где → каким цветом»
  * {
  *   id, on, name,
- *   src: {tr, curve, every, off, vmin, vmax, pmin, pmax, cmin, parts[], beats[]},  // SOURCES
+ *   src: {tr, curve, every, off, vmin, vmax, pmin, pmax, cmin, parts[], beats[], at[]},  // SOURCES; parts — виды частей, at — номера частей этого трека
  *   fx, p: {size, time, count, dir, hold, glide, rate},                            // EFFECTS; size 0…1 — доля места, time — доли (beats)
  *   where: {a, b, pos, mirror},                                                    // место 0…1 и точка внутри него
  *   col, bri 0–100, att, dec (мс), follow 0–100 (насколько важна сила удара),
@@ -72,7 +72,7 @@
     return {
       id: String(r.id || 'r' + (i || 0)).slice(0, 24), on: r.on !== false, name: String(r.name || '').slice(0, 60),
       src: { tr, curve: Score.CURVES[s.curve] ? s.curve : 'loud', every: Math.round(num(s.every, 1, 64, 1)), off: Math.round(num(s.off, 0, 63, 0)), vmin: num(s.vmin, 0, 100, 0), vmax: num(s.vmax, 0, 100, 100),
-        pmin: num(s.pmin, 0, 127, 0), pmax: num(s.pmax, 0, 127, 127), cmin: num(s.cmin, 0, 100, 35), parts: strs(s.parts, (x) => Score.PARTS[x]), beats: strs(s.beats, (x) => x >= 0 && x < 16).map(Number) },
+        pmin: num(s.pmin, 0, 127, 0), pmax: num(s.pmax, 0, 127, 127), cmin: num(s.cmin, 0, 100, 35), parts: strs(s.parts, (x) => Score.PARTS[x]), beats: strs(s.beats, (x) => x >= 0 && x < 16).map(Number), at: Array.isArray(s.at) ? [...new Set(s.at.filter((x) => Number.isInteger(x) && x >= 0 && x < 400))].slice(0, 200) : [] },
       fx, p: { size: num(p.size, 0.01, 1, 0.3), time: num(p.time, 0.05, 64, 1), count: Math.round(num(p.count, 1, 60, 6)), dir: DIRS[p.dir] ? p.dir : 'out', hold: !!p.hold, glide: num(p.glide, 0, 100, 0), rate: num(p.rate, 1, 30, 12) },
       where: { a, b: num(w.b, a + 0.02, 1, 1), pos: POS[w.pos] ? w.pos : 'all', mirror: !!w.mirror },
       col: COLS[r.col] || isHex(r.col) ? r.col : 'main', bri: num(r.bri, 0, 100, 70), att: num(r.att, 0, 10000, 5), dec: num(r.dec, 10, 20000, 300), follow: num(r.follow, 0, 100, 60),
@@ -121,9 +121,10 @@
     // палитры частей: одинаковой музыке (букве) — одинаковые цвета, повтор — та же палитра со сдвигом
     const list = preset.palette === 'auto' ? autoPalettes(sc) : null;
     const fixed = preset.palette === 'custom' ? preset.colors.map(lin) : !list ? LIN[preset.palette] : null;
-    const letters = [...new Set(sc.parts.map((p) => p.label))];
+    const letters = [];
     function partPal(i) {
-      const p = sc.parts[i], li = p ? Math.max(0, letters.indexOf(p.label)) : 0;
+      const p = sc.parts[i]; if (p && !letters.includes(p.label)) letters.push(p.label);
+      const li = p ? Math.max(0, letters.indexOf(p.label)) : 0;
       const P = fixed || LIN[list[li % Math.min(3, list.length)]];
       // повтор узнаваем, но не копия: главный и второй меняются местами через раз; без своей палитры части — сдвиг ролей
       const turn = (p ? p.rep : 0) % 2 + (fixed ? li : 0);
@@ -131,6 +132,7 @@
     }
     const pals = sc.parts.length ? sc.parts.map((p, i) => partPal(i)) : [partPal(-1)];
     function palAt(t) {
+      while (pals.length < sc.parts.length) pals.push(partPal(pals.length)); // живой звук: части появляются на ходу
       const i = Math.max(0, Score.last(sc.parts, t, (p) => p.t));
       if (!sc.parts.length || !i) return pals[0];
       const d = t - sc.parts[i].t;
@@ -155,14 +157,15 @@
 
     const layers = preset.rules.map((r, i) => ({ r, i, seed: seedOf(r.id) & 0xFFFF, gain: (r.bri / 100) * groupGain(r), voices: [], maxLife: 0, lastT: -1e9, count: 0, prev: null, a: Math.round(r.where.a * n), b: Math.max(Math.round(r.where.a * n) + 1, Math.round(r.where.b * n)) }))
       .filter((L) => L.r.on && !(mute && mute[L.r.id]) && (!solo || solo === L.r.id)).sort((x, y) => x.r.prio - y.r.prio || x.i - y.i);
-    const partOk = (r, t) => { if (!r.src.parts.length) return true; const i = sc.partAt(t); return i >= 0 && r.src.parts.includes(sc.parts[i].kind); };
+    const partIn = (r, i) => i >= 0 && !!sc.parts[i] && (!r.src.parts.length || r.src.parts.includes(sc.parts[i].kind)) && (!r.src.at.length || r.src.at.includes(i));
+    const partOk = (r, t) => (!r.src.parts.length && !r.src.at.length) || partIn(r, sc.partAt(t));
 
     // одно событие → голос (или null); порядок событий — по времени
     function voice(L, e, extra) {
       const r = L.r, s = r.src, [t, dur, vel, pitch, conf] = e;
       if (vel < s.vmin || vel > s.vmax || conf < s.cmin + (dens < 0 ? -dens * 30 : -dens * 20)) return null;
       if (pitch >= 0 && (pitch < s.pmin || pitch > s.pmax)) return null;
-      if (!partOk(r, t + 1)) return null;
+      if (!partOk(r, t + 60)) return null; // удар на самой границе — уже новая часть
       const B = sc.beatAt(t + 30); // удар чуть раньше сетки — всё равно эта доля
       if (s.beats.length && (B.i < 0 || !s.beats.includes(B.inBar))) return null;
       const k = L.count++;
@@ -292,10 +295,10 @@
     // мягкий шум 0…1 вдоль ленты и времени
     function noise(x, y, s) { const xi = Math.floor(x), yi = Math.floor(y), fx = smooth(x - xi), fy = smooth(y - yi); const h = (a, b) => hash(xi + a, yi + b, s); const p = h(0, 0) + (h(1, 0) - h(0, 0)) * fx, q = h(0, 1) + (h(1, 1) - h(0, 1)) * fx; return p + (q - p) * fy; }
     function gate(r, t) { // правило только для некоторых частей — включается и выключается плавно
-      if (!r.src.parts.length) return 1;
-      const on = partOk(r, t) ? 1 : 0, i = sc.partAt(t); if (i < 0) return on;
+      if (!r.src.parts.length && !r.src.at.length) return 1;
+      const i = sc.partAt(t), on = partIn(r, i) ? 1 : 0; if (i < 0) return on;
       const d = t - sc.parts[i].t; if (d > 500 || !i) return on;
-      const was = r.src.parts.includes(sc.parts[i - 1].kind) ? 1 : 0; return was + (on - was) * (d / 500);
+      const was = partIn(r, i - 1) ? 1 : 0; return was + (on - was) * (d / 500);
     }
     function drawFlow(L, t) {
       const r = L.r, g = gate(r, t) * L.gain; if (g <= 0) return;
@@ -349,7 +352,10 @@
       n, preset, layers, render, palAt, strength,
       get live() { return live; },
       // живой звук: новое событие дорожки (или момент) сразу становится голосом
-      feed(tr, e) { layers.forEach((L) => { if (L.r.src.tr === tr) { const v = add(L, e); if (v && L.voices.length > 400) L.voices.splice(0, 200); } }); },
+      feed(tr, e) {
+        if (e[3] >= 0) { const q = range[tr] || (range[tr] = [e[3] - 4, e[3] + 4]); q[0] = Math.min(q[0] + 0.02, e[3] - 1); q[1] = Math.max(q[1] - 0.02, e[3] + 1); }
+        layers.forEach((L) => { if (L.r.src.tr === tr) { const v = add(L, e); if (v && L.voices.length > 400) L.voices.splice(0, 200); } });
+      },
       // какие правила сейчас горят: id → сила 0…1 (подсветка на экране)
       active(t) { const o2 = {}; layers.forEach((L) => { if (SOURCES[L.r.src.tr].kind === 'curve') return; const V = L.voices, hi = Score.last(V, t, (v) => v.t); let k = 0; for (let i = hi; i >= 0 && i > hi - 6; i--) k = Math.max(k, env(V[i], t - V[i].t)); if (k > 0.02) o2[L.r.id] = k; }); return o2; },
       counts() { const o2 = {}; layers.forEach((L) => { o2[L.r.id] = L.voices.length; }); return o2; },

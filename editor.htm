@@ -150,8 +150,12 @@
 <script src="audio.js"></script>
 <script src="reactive.js"></script>
 <script src="midi.js"></script>
+<script src="score.js"></script>
+<script src="fx.js"></script>
+<script src="presets.js"></script>
 <script src="pack.js"></script>
 <script src="media.js"></script>
+<script src="musiclib.js"></script>
 <script src="discover.js"></script>
 <script>
 (function () {
@@ -313,7 +317,7 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   // программа: файл — пакет .svetpack (сценарий вместе со звуком); браузер — .svet.json, как раньше
-  const packs = Pack.createPacks({ lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => LS.get('quick', []) || [], set: (l) => LS.set('quick', l) } });
+  const packs = Pack.createPacks({ music: MusicLib.createMusicLib({ store: { get: LS.get, set: LS.set }, media: Media.createStore({ db: 'svet-music' }), scores: Media.createStore({ db: 'svet-scores' }) }), lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => LS.get('quick', []) || [], set: (l) => LS.set('quick', l) } });
   async function savePack(make) {
     saveNow();
     try {

@@ -22,14 +22,14 @@ jobs:
         run: node tools/check.mjs
       - name: Модули на заглушке
         run: |
-          for t in unit core plug audio app net; do node tests/$t.js; done
+          for t in unit core plug audio app net music; do node tests/$t.js; done
           javac -d /tmp/ps android/native/app/src/main/java/com/signaly/svet/PackServer.java tests/java/PackServerTest.java && java -cp /tmp/ps PackServerTest
       - name: Сборка страниц
         run: node tools/build.mjs "$SVET_VERSION" && node tools/check.mjs
       - name: Собранные страницы в Chrome на заглушке
         run: |
           npm i --no-save playwright@1
-          for t in ui pult editor mini phone sound; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
+          for t in ui pult editor mini phone sound music; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
 
   windows:
     runs-on: windows-latest

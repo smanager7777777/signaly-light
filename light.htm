@@ -149,7 +149,7 @@
   html.app:not(.manualip) .manual, html.app .web { display: none !important; }
   #scnSnd button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #bakWarn { color: var(--acc); }
-  #edFrame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 40; background: var(--bg); }
+  #edFrame, #musFrame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 40; background: var(--bg); }
   #ver { display: inline-block; padding: 10px 4px; user-select: none; -webkit-user-select: none; }
   /* ночной режим: всё в тусклом красном — глаза не слепнут в тёмном зале */
   html.night { filter: brightness(.55) sepia(1) saturate(5) hue-rotate(-50deg); background: #000; }
@@ -228,6 +228,12 @@
   </div>
   <div class="row" style="margin-top:6px"><label class="val" for="qsPlugs">Розетки «аварийное освещение» в новой сцене</label><select id="qsPlugs" class="grow"><option value="">не трогать</option><option value="on">включить</option><option value="off">выключить</option></select></div>
   <div class="hint">Касание — вид на всю ленту или на выбранный в «Цвет» участок у отмеченных устройств. Во время сценария следующая точка сценария перекроет сцену.</div>
+</section>
+
+<section class="card" id="musCard">
+  <h2>Музыка</h2>
+  <button id="musBtn" class="main" style="width:100%;min-height:56px">♫ Музыка света</button>
+  <div class="hint" id="musMsg">Программа сама разбирает трек на инструменты и ноты, и каждый светодиод живёт под них.</div>
 </section>
 
 <section class="card" id="sndCard">
@@ -462,8 +468,12 @@
 <script src="plug.js"></script>
 <script src="audio.js"></script>
 <script src="reactive.js"></script>
+<script src="score.js"></script>
+<script src="fx.js"></script>
+<script src="presets.js"></script>
 <script src="pack.js"></script>
 <script src="media.js"></script>
+<script src="musiclib.js"></script>
 <script src="discover.js"></script>
 <script src="track.js"></script>
 <script>
@@ -1518,7 +1528,8 @@
   setInterval(() => track.tick(), 100);
 
   // ---------- пакеты .svetpack (С-53, С-63) ----------
-  const packs = Pack.createPacks({ lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => quick, set: (l) => { quick = normQuick(l); LS.set('quick', quick); renderQuick(); } } });
+  const music = MusicLib.createMusicLib({ store: { get: LS.get, set: LS.set }, media: Media.createStore({ db: 'svet-music' }), scores: Media.createStore({ db: 'svet-scores' }) });
+  const packs = Pack.createPacks({ music, lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => quick, set: (l) => { quick = normQuick(l); LS.set('quick', quick); renderQuick(); } } });
   function packMsg(t, bad) { $('packMsg').textContent = t; $('packMsg').style.color = bad ? 'var(--bad)' : ''; }
   const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' МБ';
   const lackOf = (p) => (p.missing.length ? ' · без звука: ' + p.missing.join(', ') + ' (файл не открывали на этом устройстве)' : '');
@@ -1671,9 +1682,25 @@
     const f = el('iframe'); f.id = 'edFrame'; f.src = 'mini.htm' + location.search; document.body.appendChild(f);
     window.__closeEditor = () => { f.remove(); window.__closeEditor = null; libChanged(); };
   }
+  // ---------- «Музыка»: на компьютере — своё окно, на телефоне — поверх пульта (свёрнутая играет дальше) ----------
+  function openMusic() {
+    if (Host.kind === 'windows') { Host.openPage('music'); return; }
+    if (!APP) { location.href = 'music.htm' + location.search; return; }
+    let f = $('musFrame'); if (f) { f.style.display = ''; return; }
+    f = el('iframe'); f.id = 'musFrame'; f.allow = 'autoplay'; f.src = 'music.htm' + location.search; document.body.appendChild(f);
+  }
+  const musicPlays = () => { const f = $('musFrame'), m = f && f.contentWindow && f.contentWindow.__music; return !!(m && (!m.aud().paused || m.show.wanted)); };
+  window.__closeMusic = () => { const f = $('musFrame'); if (!f) return; if (musicPlays()) f.style.display = 'none'; else f.remove(); };
+  $('musBtn').onclick = openMusic;
+  setInterval(() => { const l = fleet.selOnline().some((d) => d.client && d.client.info && d.client.info.live); $('musBtn').textContent = '♫ Музыка света' + (musicPlays() ? ' — играет' : ''); $('musMsg').textContent = l ? 'Сейчас лентой управляет музыка: цвет и эффекты пульта будут видны, когда она закончится. Аварийные кнопки действуют сразу.' : 'Программа сама разбирает трек на инструменты и ноты, и каждый светодиод живёт под них.'; }, 1000);
+  // начался другой показ: последняя команда выигрывает
+  Host.onBus((m) => { if (m && m.type === 'take') { if (player.state === 'play') { player.pause(); scnMsg('Лентой управляет «Музыка» — сценарий на паузе'); } if (sndOn) setSound(false); } }, 'pult');
+  player.on((type) => { if (type === 'state' && player.state === 'play') Host.bus({ type: 'take' }, 'pult'); });
+
   // «назад» на телефоне: закрыть редактор; иначе — свернуть (не выходить: сценарий может играть)
   window.__back = () => {
     if (document.body.classList.contains('locked')) return true; // экран заблокирован на время показа
+    const mf = $('musFrame'); if (mf && mf.style.display !== 'none') { if (!(mf.contentWindow.__back && mf.contentWindow.__back())) window.__closeMusic(); return true; }
     const f = $('edFrame');
     if (f) { if (!(f.contentWindow.__back && f.contentWindow.__back())) window.__closeEditor(); return true; }
     return false;
@@ -1683,7 +1710,7 @@
   function emRgb() { return C.hexToRgb($('emColor').value) || [255, 219, 186]; }
   async function blast(kind) {
     if (player.state === 'play' || player.state === 'wait') player.pause();
-    emergency = true;
+    emergency = true; Host.bus({ type: 'stop' }, 'pult');
     const bri = Math.max(1, Math.round(+$('emBri').value * 255 / 100));
     const body = kind === 'on' ? (d, c) => Fleet.emergencyBody(c, emRgb(), bri) : (d, c) => Fleet.blackoutBody(c);
     renderScn();

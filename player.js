@@ -248,7 +248,8 @@
         const c = resolve(dev);
         zones.forEach((z, i) => { segOf[z.id] = i; });
         if (!c) return null;
-        return c.layout(zones.map((z) => ({ start: z.start, stop: z.stop, fields: { n: String(z.name || '').slice(0, 32) } })));
+        // на ленте чужой живой поток (музыка с другого устройства) — последняя команда выигрывает
+        return c.layout(zones.map((z) => ({ start: z.start, stop: z.stop, fields: { n: String(z.name || '').slice(0, 32) } })), c.info && c.info.live ? { lor: 1 } : undefined);
       },
       looks(dev, list) {
         const c = resolve(dev);

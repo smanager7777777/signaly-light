@@ -9,6 +9,6 @@ function strip(score, preset, t0, t1, W, n, row) {
 }
 module.exports = { strip };
 if (require.main === module) {
-  const [, , f, id, to, a, b, leds] = process.argv, s = JSON.parse(fs.readFileSync(f, 'utf8')), n = +leds || 60, r = strip(s, Presets.get(id) || JSON.parse(fs.readFileSync(id, 'utf8')), (+a || 0) * 1000, (+b || s.len / 1000) * 1000, 1500, n, Math.max(2, Math.round(180 / n)));
+  const [, , f, id, to, a, b, leds] = process.argv, s = JSON.parse(fs.readFileSync(f, 'utf8')), n = +leds || 60, r = strip(s, /^auto/.test(id) ? require('../director.js').direct(s, { seed: +id.slice(4) || 0 }) : Presets.get(id) || JSON.parse(fs.readFileSync(id, 'utf8')), (+a || 0) * 1000, (+b || s.len / 1000) * 1000, 1500, n, Math.max(2, Math.round(180 / n)));
   fs.writeFileSync(to, Buffer.concat([Buffer.from('P6\n' + r.W + ' ' + r.H + '\n255\n'), r.img]));
 }
