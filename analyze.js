@@ -117,6 +117,21 @@
     const rms = (o) => Math.sqrt(o.reduce((q, v) => q + v * v, 0));
     return { flat: geo / av, mid: rms(m), top: rms(rg(7000, 14000)), body: rms(rg(150, 500)), low: rms(rg(30, 120)) };
   }
+  // чистая дорожка барабанов: бочка и малый — по их собственным «отпечаткам» в этом треке, удар раскладывается на два
+  function splitKit(raw, Y, F, NB) {
+    const all = [], add = (q, k) => { const z = all.find((x) => Math.abs(x.i - q.i) <= 2); if (z) { z[k] = q; return; } all.push({ i: q.i, t: q.t, [k]: q }); };
+    raw.kick.p.forEach((q) => add(q, 'k')); raw.snare.p.forEach((q) => add(q, 's')); if (all.length < 16) return;
+    const at = (f, b) => Y[clamp(f, 0, F - 1) * NB + b];
+    all.forEach((h) => { const v = new Float32Array(NB); let lo = 0, hi = 0; for (let b = 0; b < NB; b++) { const d = Math.max(0, Math.max(at(h.i + 1, b), at(h.i + 2, b)) - Math.min(at(h.i - 3, b), at(h.i - 4, b))); v[b] = Math.sqrt(d); if (b < 4) lo += d * d; else if (b >= 8) hi += d * d; } h.v = v; h.r = Math.log((Math.sqrt(lo) + 1e-6) / (Math.sqrt(hi) + 1e-6)); h.n = Math.sqrt(v.reduce((q, x) => q + x * x, 0)) || 1e-6; });
+    const nTop = pctl(all.map((h) => h.n), 0.8), strong = all.filter((h) => h.n > 0.5 * nTop).sort((x, y) => x.r - y.r), m = Math.max(4, Math.floor(strong.length * 0.22)); if (strong.length < 12) return;
+    // граница — самый большой разрыв между «низкими» и «шумными» ударами; разрыва нет — барабан один
+    const tpl = (l) => { const t = new Float32Array(NB); for (let b = 0; b < NB; b++) t[b] = median(l.map((h) => h.v[b])); return t; }, S = tpl(strong.slice(0, m)), K = tpl(strong.slice(-m)), dot = (x, y) => { let q = 0; for (let b = 0; b < NB; b++) q += x[b] * y[b]; return q; };
+    const kk = dot(K, K), ss = dot(S, S), ks = dot(K, S), cos = ks / Math.sqrt(kk * ss + 1e-12); if (cos > 0.94) return;
+    const det = kk * ss - ks * ks, kp = [], sp = [];
+    all.forEach((h) => { const a = dot(h.v, K), b = dot(h.v, S); let x = (a * ss - b * ks) / det, y = (b * kk - a * ks) / det; if (x < 0) { x = 0; y = b / ss; } if (y < 0) { y = 0; x = a / kk; } // сила в долях типичного удара (образец — корень амплитуды)
+      const q = h.k || h.s; if (x > 0.42) kp.push(Object.assign({}, q, { v: raw.kick.top * Math.min(1.3, x) })); if (y > 0.42) sp.push(Object.assign({}, q, { v: raw.snare.top * Math.min(1.3, y), n: h.s ? h.s.n : null })); });
+    raw.kick.p = kp; raw.snare.p = sp;
+  }
   async function drums(x, sr, o, tick) {
     const D = await drumBands(x, sr, tick && ((p) => tick(p * 0.6))), { G, ref } = rise(D), { F, NB, Y } = D;
     const names = Object.keys(TPL), K = names.length, W = new Float32Array(NB * K), W0 = new Float32Array(NB * K), H = new Float32Array(F * K);
@@ -178,6 +193,7 @@
         raw.kick.p = P.filter((q) => q.z > 0);
       }
     }
+    if (o.stem) splitKit(raw, Y, F, NB);
     // тарелка в момент малого и бочки — только если явно сильнее их собственного верха
     raw.hat.p = raw.hat.p.filter((q) => { const s = near(raw.snare.p, q.i, 2); return !(s && q.v < raw.hat.top * 0.9); });
     // бочка: точное время — по щелчку и общему росту рядом (низ в длинном окне запаздывает)
@@ -194,7 +210,7 @@
     const hi = new Float32Array(F); for (let f = 0; f < F; f++) hi[f] = eb(f, 16, NB);
     const hs = pctl(hi, 0.9) || 1e-6;
     let lastC = -1e9;
-    raw.snare.p.concat(raw.kick.p, raw.hat.p).sort((p, q) => p.i - q.i).forEach((q) => {
+    raw.snare.p.concat(raw.kick.p, raw.hat.p).slice().sort((p, q) => p.i - q.i).forEach((q) => {
       if (q.i - lastC < 60) return;
       let b = 0, a = 0; for (let k = 5; k < 35; k++) b += hi[Math.max(0, q.i - k)]; for (let k = 15; k < 60; k++) a += Math.min(hi[Math.min(F - 1, q.i + k)], hs * 2); b /= 30; a /= 45;
       let mn = 1e9; for (let k = 12; k < 45; k++) mn = Math.min(mn, hi[Math.min(F - 1, q.i + k)]);

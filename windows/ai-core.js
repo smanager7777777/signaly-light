@@ -1,0 +1,146 @@
+/*
+ * ai-core.js — нейросетевой разбор трека (Свет-07): разделение на дорожки → удары, ноты, доли → партитура (analyze.js).
+ * Node (отдельный процесс программы, ai-proc.js) и проверки. Без сети: модели — файлами рядом (папка models).
+ *
+ * Модели (лицензии кода и весов — README):
+ *   spleeter4.onnx   Spleeter 4 stems (Deezer, MIT): голос, барабаны, бас, остальное; 44,1 кГц, спектр 4096/1024
+ *   basicpitch.onnx  Basic Pitch (Spotify, Apache-2.0): ноты с высотой
+ *   beats.onnx       Beat This! small (JKU Linz, MIT): доли и такты; нет файла — доли считает analyze.js
+ *
+ * createAi({ort, dir, threads}) → {analyze({L, R, sr, key, name}, {progress, cancelled, stems}) → партитура, info}
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+let Analyze, Score;
+try { Analyze = require('./analyze.js'); Score = require('./score.js'); } catch (e) { Analyze = require('../analyze.js'); Score = require('../score.js'); }
+const VERSION = 1;
+const NEED = ['spleeter4.onnx', 'basicpitch.onnx'], OPT = ['beats.onnx'];
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+function plan(n) {
+  const rev = new Uint32Array(n), cos = new Float64Array(n / 2), sin = new Float64Array(n / 2), bits = Math.round(Math.log2(n)), win = new Float64Array(n);
+  for (let i = 0; i < n; i++) { let r = 0; for (let b = 0; b < bits; b++) r = (r << 1) | ((i >> b) & 1); rev[i] = r; win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n); }
+  for (let i = 0; i < n / 2; i++) { cos[i] = Math.cos((2 * Math.PI * i) / n); sin[i] = -Math.sin((2 * Math.PI * i) / n); }
+  return { n, rev, cos, sin, win, re: new Float64Array(n), im: new Float64Array(n) };
+}
+function fft({ n, rev, cos, sin, re, im }) {
+  for (let i = 0; i < n; i++) { const j = rev[i]; if (j > i) { let x = re[i]; re[i] = re[j]; re[j] = x; x = im[i]; im[i] = im[j]; im[j] = x; } }
+  for (let size = 2; size <= n; size <<= 1) { const half = size >> 1, st = n / size; for (let j = 0, k = 0; j < half; j++, k += st) { const wr = cos[k], wi = sin[k]; for (let a = j; a < n; a += size) { const b = a + half, tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr; re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; } } }
+}
+
+function createAi(o) {
+  const ort = o.ort, dir = o.dir, sess = {};
+  const have = (f) => fs.existsSync(path.join(dir, f));
+  const ses = async (f) => sess[f] || (sess[f] = await ort.InferenceSession.create(path.join(dir, f), { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 0, graphOptimizationLevel: 'all' }));
+
+  // ---------- разделение: маски Spleeter на спектр смеси ----------
+  async function separate(a, tick) {
+    const N = 4096, H = 1024, T = 512, FB = 1024, P = plan(N), L = a.L, R = a.R || a.L, len = L.length, F = Math.ceil(len / H) + 4, s = await ses('spleeter4.onnx');
+    const names = ['drums', 'bass', 'vocals', 'other'], out = {}; names.forEach((k) => { out[k] = new Float32Array(len); });
+    const half = N / 2, S = N / 2 + 1, re = new Float32Array(T * S), im = new Float32Array(T * S); // спектр моно для сборки дорожек
+    const inp = new Float32Array(2 * T * FB), norm = 1 / 1.5; // окно Ханна дважды при перекрытии 4: сумма квадратов 1,5
+    for (let f0 = 0; f0 < F; f0 += T) {
+      const cnt = Math.min(T, F - f0); inp.fill(0);
+      for (let f = 0; f < cnt; f++) { // левый — в действительной части, правый — в мнимой: два спектра за одно преобразование
+        const st = (f0 + f) * H - half - H; for (let i = 0; i < N; i++) { const p = st + i, w = P.win[i], ok = p >= 0 && p < len; P.re[i] = ok ? L[p] * w : 0; P.im[i] = ok ? R[p] * w : 0; }
+        fft(P);
+        for (let k = 0; k < S; k++) { const j = (N - k) & (N - 1), ar = 0.5 * (P.re[k] + P.re[j]), ai = 0.5 * (P.im[k] - P.im[j]), br = 0.5 * (P.im[k] + P.im[j]), bi = 0.5 * (P.re[j] - P.re[k]); if (k < FB) { inp[f * FB + k] = Math.hypot(ar, ai); inp[T * FB + f * FB + k] = Math.hypot(br, bi); } re[f * S + k] = 0.5 * (ar + br); im[f * S + k] = 0.5 * (ai + bi); }
+      }
+      const r = await s.run({ mix: new ort.Tensor('float32', inp, [1, 2, T, FB]) }), m = {}; names.forEach((k) => { m[k] = r[k].data; });
+      const g = {}; names.forEach((k) => { g[k] = new Float32Array(cnt * S); });
+      for (let f = 0; f < cnt; f++) {
+        for (let k = 0; k < FB; k++) { const p = f * FB + k, q = T * FB + p; let sum = 1e-10; const e = names.map((n) => { const v = 0.5 * (m[n][p] + m[n][q]), z = v * v; sum += z; return z; }); names.forEach((n, i) => { g[n][f * S + k] = e[i] / sum; }); }
+        // выше 11 кГц сеть не слышит: там — как в самом верху слышимого (тарелки остаются с барабанами)
+        names.forEach((n) => { let v = 0; for (let k = 900; k < FB; k++) v += g[n][f * S + k]; v /= FB - 900; for (let k = FB; k < S; k++) g[n][f * S + k] = v; });
+      }
+      // обратно в звук: по две дорожки за преобразование
+      for (let q = 0; q < 4; q += 2) { const A = names[q], B = names[q + 1];
+        for (let f = 0; f < cnt; f++) {
+          for (let k = 0; k < S; k++) { const p = f * S + k, x = re[p] * g[A][p], y = im[p] * g[A][p], u = re[p] * g[B][p], v = im[p] * g[B][p]; // A + iB, берём сопряжённое — прямое БПФ даёт обратное
+            P.re[k] = x - v; P.im[k] = -(y + u); if (k && k < half) { P.re[N - k] = x + v; P.im[N - k] = -(-y + u); } }
+          fft(P); const st = (f0 + f) * H - half - H, c = norm / N;
+          for (let i = 0; i < N; i++) { const p = st + i; if (p < 0 || p >= len) continue; const w = P.win[i] * c; out[A][p] += P.re[i] * w; out[B][p] -= P.im[i] * w; }
+        } }
+      await tick(Math.min(1, (f0 + T) / F));
+    }
+    return out;
+  }
+
+  // ---------- доли и такты ----------
+  const hz2mel = (f) => (f < 1000 ? f * 3 / 200 : 15 + Math.log(f / 1000) / (Math.log(6.4) / 27)), mel2hz = (m) => (m < 15 ? m * 200 / 3 : 1000 * Math.exp((m - 15) * Math.log(6.4) / 27));
+  let bank = null;
+  function melBank() { if (bank) return bank; const M = 128, n = 1024, sr = 22050, a = hz2mel(30), b = hz2mel(11000), pt = Array.from({ length: M + 2 }, (_, i) => mel2hz(a + (b - a) * i / (M + 1))); bank = []; for (let m = 0; m < M; m++) { const w = []; for (let k = 0; k <= n / 2; k++) { const f = k * sr / n, v = Math.max(0, Math.min((f - pt[m]) / (pt[m + 1] - pt[m]), (pt[m + 2] - f) / (pt[m + 2] - pt[m + 1]))); if (v > 0) w.push([k, v]); } bank.push(w); } return bank; } // без нормировки площади — как torchaudio с norm=None
+  async function beats(mono22, tick) {
+    const n = 1024, hop = 441, P = plan(n), F = Math.floor(mono22.length / hop) + 1, M = 128, X = new Float32Array(F * M), B = melBank(), k0 = 1 / Math.sqrt(n), at = (i) => { const L = mono22.length; if (i < 0) i = -i; if (i >= L) i = 2 * L - 2 - i; return mono22[i] || 0; }; // края отражением, как torch.stft
+    const mg = [new Float32Array(n / 2 + 1), new Float32Array(n / 2 + 1)];
+    for (let f = 0; f < F; f += 2) { for (let i = 0; i < n; i++) { P.re[i] = at(f * hop - n / 2 + i) * P.win[i]; P.im[i] = f + 1 < F ? at((f + 1) * hop - n / 2 + i) * P.win[i] : 0; } fft(P); for (let k = 0; k <= n / 2; k++) { const j = (n - k) & (n - 1); mg[0][k] = 0.5 * Math.hypot(P.re[k] + P.re[j], P.im[k] - P.im[j]); mg[1][k] = 0.5 * Math.hypot(P.im[k] + P.im[j], P.re[j] - P.re[k]); }
+      for (let z = 0; z < 2 && f + z < F; z++) for (let m = 0; m < M; m++) { let s = 0; for (const [k, w] of B[m]) s += w * mg[z][k]; X[(f + z) * M + m] = Math.log1p(1000 * s * k0); } }
+    const s = await ses('beats.onnx'), C = 1500, D = 6, beat = new Float32Array(F).fill(-1000), down = new Float32Array(F).fill(-1000), starts = []; for (let q = -D; q < F - D; q += C - 2 * D) starts.push(q); if (F > C - 2 * D) starts[starts.length - 1] = F - (C - D);
+    for (let q = starts.length - 1; q >= 0; q--) { // раньше начатый кусок — главнее (keep_first)
+      const a = starts[q], sz = Math.min(C, F - a + D), x = new Float32Array(sz * M); for (let f = 0; f < sz; f++) { const g = a + f; if (g >= 0 && g < F) x.set(X.subarray(g * M, g * M + M), f * M); }
+      const r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', x, [1, sz, M]) }), b = r[s.outputNames[0]].data, d = r[s.outputNames[1]].data; for (let f = D; f < sz - D; f++) { const g = a + f; if (g >= 0 && g < F) { beat[g] = b[f]; down[g] = d[f]; } }
+      await tick((starts.length - q) / starts.length);
+    }
+    const peak = (v) => { const o2 = []; for (let i = 0; i < F; i++) { if (v[i] <= 0) continue; let ok = true; for (let k = -3; k <= 3; k++) if ((v[i + k] === undefined ? -1000 : v[i + k]) > v[i]) ok = false; if (ok && !(o2.length && i - o2[o2.length - 1] <= 1)) { o2.push(i); } } return o2.map((i) => { const A = v[i - 1] || 0, Q = v[i], Z = v[i + 1] || 0, d2 = A - 2 * Q + Z; return (i + (d2 < 0 && A > -50 && Z > -50 ? clamp(0.5 * (A - Z) / d2, -0.5, 0.5) : 0)) * 20; }); };
+    return { beats: peak(beat), downbeats: peak(down) };
+  }
+
+  // ---------- ноты ----------
+  async function notes(x22, o2, tick) { // o2: {on, fr, minMs, lo, hi} → [[t, dur, амплитуда, midi]]
+    const N = 43844, HOP = 256, ov = 30, step = N - ov * HOP, s = await ses('basicpitch.onnx'), W = Math.max(1, Math.ceil((x22.length + ov / 2 * HOP) / step)), per = 172 - ov, F = W * per, fr = new Float32Array(F * 88), on = new Float32Array(F * 88);
+    const oname = s.outputNames, BT = 4;
+    for (let w = 0; w < W; w += BT) {
+      const k = Math.min(BT, W - w), inp = new Float32Array(k * N); for (let q = 0; q < k; q++) { const st = (w + q) * step - ov / 2 * HOP; for (let i = 0; i < N; i++) { const p = st + i; inp[q * N + i] = p >= 0 && p < x22.length ? x22[p] : 0; } }
+      const r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', inp, [k, N, 1]) }); const note = r['StatefulPartitionedCall:1'] || r[oname[1]], ons = r['StatefulPartitionedCall:2'] || r[oname[0]];
+      for (let q = 0; q < k; q++) { fr.set(note.data.subarray((q * 172 + ov / 2) * 88, (q * 172 + 172 - ov / 2) * 88), (w + q) * per * 88); on.set(ons.data.subarray((q * 172 + ov / 2) * 88, (q * 172 + 172 - ov / 2) * 88), (w + q) * per * 88); }
+      await tick((w + k) / W);
+    }
+    // время кадра: окна идут шагом step сэмплов, внутри — по HOP
+    const tm = (f) => { const w = Math.floor(f / per); return (w * step + (f - w * per) * HOP) / 22050 * 1000; };
+    const lo = clamp((o2.lo || 21) - 21, 0, 87), hi = clamp((o2.hi || 108) - 21, 0, 87); let mo = 0, md = 0; const df = new Float32Array(F * 88);
+    for (let f = 2; f < F; f++) for (let p = lo; p <= hi; p++) { const i = f * 88 + p, d = Math.max(0, Math.min(fr[i] - fr[i - 88], fr[i] - fr[i - 176])); df[i] = d; if (d > md) md = d; if (on[i] > mo) mo = on[i]; }
+    const E = Float32Array.from(fr), ev = [], min = Math.round((o2.minMs || 90) / (HOP / 22.05));
+    for (let i = 0; i < on.length; i++) on[i] = Math.max(on[i], md ? mo * df[i] / md : 0);
+    for (let f = F - 2; f > 0; f--) for (let p = lo; p <= hi; p++) {
+      const i = f * 88 + p, v = on[i]; if (v < o2.on || v <= on[i - 88] || v < on[i + 88]) continue;
+      let e = f + 1, z = 0; while (e < F - 1 && z < 11) { if (E[e * 88 + p] < o2.fr) z++; else z = 0; e++; } e -= z; if (e - f <= min) continue;
+      let am = 0; for (let q = f; q < e; q++) { am += fr[q * 88 + p]; E[q * 88 + p] = 0; if (p < 87) E[q * 88 + p + 1] = 0; if (p) E[q * 88 + p - 1] = 0; } ev.push([tm(f), tm(e) - tm(f), am / (e - f), p + 21]);
+    }
+    return ev.sort((a, b) => a[0] - b[0]);
+  }
+  // громкость дорожки около момента (для силы ноты и чтобы не верить «нотам» из тишины)
+  function loudness(x, sr) { const w = Math.round(sr / 50), n = Math.ceil(x.length / w), v = new Float32Array(n); for (let i = 0; i < n; i++) { let s = 0; for (let k = i * w; k < (i + 1) * w && k < x.length; k++) s += x[k] * x[k]; v[i] = Math.sqrt(s / w); } return { v, at: (t0, t1) => { let m = 0; for (let i = Math.max(0, Math.floor(t0 / 20)); i <= Math.min(n - 1, Math.ceil(t1 / 20)); i++) if (v[i] > m) m = v[i]; return m; } }; }
+  const pct = (a, p) => { if (!a.length) return 0; const b = Float32Array.from(a).sort(); return b[Math.floor(p * (b.length - 1))]; };
+  // одна линия из нескольких голосов: в каждый момент — самая заметная нота; dir +1 — охотнее верхняя (мелодия), −1 — нижняя (бас)
+  function mono(ev, L, o2) {
+    const top = pct(Array.from(L.v), 0.97) || 1e-6, a = ev.map((e) => ({ t: e[0], e: e[0] + e[1], p: e[3], a: e[2], l: L.at(e[0], e[0] + 120) / top })).filter((e) => e.l > (o2.gate || 0.12));
+    const mid = pct(a.map((e) => e.p), 0.5); a.forEach((e) => { e.s = e.a * (0.5 + 0.5 * Math.min(1, e.l)) * (1 + (o2.dir || 0) * clamp((e.p - mid) / 24, -0.6, 0.6)) * Math.min(1, 0.6 + (e.e - e.t) / 500); });
+    const out = []; a.sort((p, q) => p.t - q.t || q.s - p.s);
+    for (const n of a) { const q = out[out.length - 1]; if (q && n.t < q.e - 30) { if (n.t - q.t < 60) { if (n.s > q.s) out[out.length - 1] = n; continue; } if (n.s < q.s * (o2.keep || 0.75)) continue; q.e = n.t; } out.push(Object.assign({}, n)); }
+    return out.filter((n) => n.e - n.t >= 45).map((n) => [Math.max(0, Math.round(n.t)), Math.round(n.e - n.t), Math.round(clamp(25 + 75 * n.l, 10, 100)), n.p, Math.round(clamp(100 * n.a * 1.35, 25, 100))]);
+  }
+
+  async function analyze(a, o2) {
+    o2 = o2 || {}; let p0 = 0, p1 = 1, what = '';
+    const stage = (x, y, w) => { p0 = x; p1 = y; what = w; }, tick = async (p) => { if (o2.cancelled && o2.cancelled()) throw Object.assign(new Error('отменено'), { cancelled: true }); if (o2.progress) o2.progress(p0 + (p1 - p0) * p, what); await new Promise((r) => setImmediate(r)); };
+    if (a.sr !== 44100) { const q = Analyze.resample(a.L, a.sr, 44100); a = Object.assign({}, a, { R: a.R ? Analyze.resample(a.R, a.sr, 44100) : null, L: q, sr: 44100 }); }
+    // тихая запись — поднять до обычного уровня: сети учили на обычной громкости
+    let pk = 0; for (let i = 0; i < a.L.length; i += 3) pk = Math.max(pk, Math.abs(a.L[i]), a.R ? Math.abs(a.R[i]) : 0); if (pk < 1e-4) return Analyze.analyze(a, o2);
+    stage(0, 0.45, 'Разделяю инструменты'); await tick(0); const g = 0.9 / pk, src = { L: a.L.map((v) => v * g), R: a.R ? a.R.map((v) => v * g) : null }, st = await separate(src, tick);
+    const mix = new Float32Array(src.L.length); for (let i = 0; i < mix.length; i++) mix[i] = src.R ? 0.5 * (src.L[i] + src.R[i]) : src.L[i];
+    let bt = null; if (have('beats.onnx')) { stage(0.45, 0.52, 'Доли и такты'); await tick(0); bt = await beats(Analyze.resample(mix, 44100, 22050), tick); if (bt.beats.length < 8) bt = null; }
+    const at = (k, x, y, w, opt) => { stage(x, y, w); return notes(Analyze.resample(st[k], 44100, 22050), opt, tick); };
+    const nb = await at('bass', 0.52, 0.6, 'Ноты баса', { on: 0.45, fr: 0.25, minMs: 80, lo: 26, hi: 62 }), nv = await at('vocals', 0.6, 0.68, 'Ноты голоса', { on: 0.45, fr: 0.28, minMs: 100, lo: 40, hi: 88 }), no = await at('other', 0.68, 0.76, 'Ноты инструментов', { on: 0.5, fr: 0.3, minMs: 90, lo: 45, hi: 100 });
+    // дорожка почти молчит — там только просочившееся чужое
+    const lo = {}; Object.keys(st).forEach((k) => { lo[k] = loudness(st[k], 44100); }); const lm = loudness(mix, 44100), ref = pct(Array.from(lm.v), 0.9) || 1e-6, dead = (k) => pct(Array.from(lo[k].v), 0.95) < 0.045 * ref;
+    const N = { bass: dead('bass') ? [] : mono(nb, lo.bass, { dir: -0.7, gate: 0.18 }), vocal: dead('vocals') ? [] : mono(nv, lo.vocals, { gate: 0.16 }), lead: dead('other') ? [] : mono(no, lo.other, { dir: 0.9, gate: 0.1, keep: 0.9 }) };
+    if (o2.stems) o2.stems(st, { nb, nv, no });
+    const s = await Analyze.analyze(Object.assign({}, a, { L: src.L, R: src.R }), { stems: st, beats: bt, notes: N, engine: 'ai', ev: VERSION * 100 + Analyze.VERSION, cancelled: o2.cancelled, progress: o2.progress ? (p, w) => o2.progress(0.76 + 0.24 * p, w) : null });
+    return s;
+  }
+  const missing = () => NEED.filter((f) => !have(f));
+  return { analyze, separate, beats, notes, missing, info: () => ({ missing: missing(), beats: have('beats.onnx'), version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
+}
+module.exports = { createAi, NEED, OPT, VERSION };
+void Score;

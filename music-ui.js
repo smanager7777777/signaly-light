@@ -152,7 +152,7 @@
     async function resume() { audio(); if (ctx.state === 'suspended') await ctx.resume(); try { await aud().play(); if (show.wanted) Host.bus({ type: 'take' }, 'music'); } catch (e) { if (e.name !== 'AbortError') msg('Не играет: ' + e.message, true); } awake(); renderPlay(); }
     function stopAudio() { decks.forEach((d) => d.a.pause()); renderPlay(); }
     const playing = () => !aud().paused && !aud().ended;
-    function renderPlay() { $('play').textContent = playing() ? '⏸' : '▶'; }
+    function renderPlay() { $('play').textContent = playing() ? '⏸\uFE0E' : '▶\uFE0E'; }
     function awake() { if (APP) Host.awake(playing() || show.wanted, (playing() && show.wanted) || !!live); }
     function step1(d, auto) { const l = lib.tracks, i = l.findIndex((t) => cur && t.key === cur.key); if (!l.length) return; if (d < 0 && !auto && aud().currentTime > 3) { aud().currentTime = 0; return; } const j = i + d; if (j < 0 || j >= l.length) { if (auto) { awake(); renderPlay(); } return; } open(l[j].key, true); }
     // плавный переход: следующий трек вступает, пока этот затихает; свет на середине перехода меняет хозяина через тёмное место
