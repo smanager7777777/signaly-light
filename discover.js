@@ -18,7 +18,7 @@
     const fleet = o.fleet, native = o.native, store = o.store || { get: (k, d) => d, set: () => {} };
     const now = o.now || (() => Date.now());
     const mdnsMs = o.mdnsMs || 3000, retryMs = o.retryMs == null ? 30000 : o.retryMs, lostMs = o.lostMs == null ? 12000 : o.lostMs;
-    let running = null, last = -1e15, timer = null, ctl = null;
+    let running = null, last = -1e15, timer = null, ctl = null, misses = 0;
     const listeners = [];
     const emit = (t, d) => listeners.slice().forEach((fn) => { try { fn(t, d); } catch (e) { /* чужая ошибка */ } });
     const hidden = () => { const l = store.get('hidden', []); return Array.isArray(l) ? l : []; };
@@ -68,6 +68,7 @@
           }, fopt()));
         }
       } finally { last = now(); running = null; ctl = null; }
+      misses = allFound() || res.found.length ? 0 : misses + 1;
       emit('end', res);
       return res;
     }
@@ -80,7 +81,7 @@
       hide(d) { if (d && d.mac) store.set('hidden', [...new Set(hidden().concat(d.mac))].slice(-50)); },
       // следить: никого на связи или нужный контроллер потерян дольше lostMs — искать снова (не чаще retryMs)
       check() {
-        if (running || now() - last < retryMs || allFound()) return false;
+        if (running || now() - last < retryMs * Math.min(4, 1 + Math.floor(misses / 5)) || allFound()) return false; // долго никого — искать реже
         const l = lost();
         if (l.length && l.every((d) => now() - (d.lastOk || 0) < lostMs)) return false; // только что пропал — сначала обычное переподключение
         api.find();

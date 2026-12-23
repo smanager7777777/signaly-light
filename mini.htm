@@ -186,7 +186,7 @@
     arr.forEach((k, i) => {
       const p = el('div', 'pt' + (i === open ? ' open' : '') + (i === now ? ' now' : '')), h = el('button'), sw = el('i');
       sw.style.background = lookBg(k.look);
-      h.append(el('span', 't', fmt(k.t)), sw, el('span', 'grow', Scene.EFFECTS[k.look.fx].name + (k.look.fx === 'off' ? '' : ' · ' + Math.round((k.look.bri * 100) / 255) + '%')), el('span', 'val', k.fade ? '⇢ ' + k.fade / 1000 + ' с' : ''));
+      h.append(el('span', 't', fmt(k.t)), sw, el('span', 'grow', Scene.EFFECTS[k.look.fx].name + (k.look.fx === 'off' ? '' : ' · ' + Math.round((k.look.bri * 100) / 255) + '%')), el('span', 'val', k.fade ? 'за ' + k.fade / 1000 + ' с' : ''));
       h.onclick = () => { open = open === i ? -1 : i; if (open >= 0) seek(k.t); renderPts(); };
       p.appendChild(h);
       if (i === open) p.appendChild(form(k));

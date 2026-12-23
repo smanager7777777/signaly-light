@@ -36,7 +36,8 @@ try {
   console.log('android:', JSON.stringify(info));
   if (info.kind !== 'android' || !info.ver || !Array.isArray(info.mdns) || !info.nets.length) fail('мост: ' + JSON.stringify(info));
   // Wi-Fi эмулятора поднимается не сразу
-  const t0 = Date.now(), up = await until(() => page.evaluate((a) => Host.fetch('http://' + a + '/json/info').then((x) => x.ok, () => false), addr), 90000, 'сеть эмулятора');
+  const t0 = Date.now(), kick = setTimeout(() => { try { adb('shell', 'svc wifi disable; sleep 1; svc wifi enable'); console.log('android: Wi-Fi эмулятора перезапущен'); } catch (e) { /* дальше ждём */ } }, 25000), up = await until(() => page.evaluate((a) => Host.fetch('http://' + a + '/json/info').then((x) => x.ok, () => false), addr), 90000, 'сеть эмулятора');
+  clearTimeout(kick);
   console.log('android: сеть готова через ' + Math.round((Date.now() - t0) / 1000) + ' с');
   if (!up) console.log(adb('shell', 'dumpsys connectivity | grep -i "NetworkAgentInfo" | cut -c1-300; ip addr | grep "inet "; ping -c1 -W2 10.0.2.2'));
   // сеть: обычный путь WebView и запасной через плагин, запись файла в контроллер (FormData)

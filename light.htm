@@ -98,6 +98,7 @@
   #qsBtns { display: flex; flex-wrap: wrap; gap: 8px; }
   #qsBtns button { flex: 1 1 30%; min-height: 56px; position: relative; padding: 6px 8px 6px 30px; text-align: left; }
   #qsBtns button i { position: absolute; left: 8px; top: 50%; margin-top: -9px; width: 18px; height: 18px; border-radius: 5px; border: 1px solid #0008; }
+  #qsBtns small { display: block; font-size: 11px; color: var(--dim); }
   #qsBtns.edit button { outline: 1px dashed var(--bad); }
   .plug { display: grid; grid-template-columns: 12px 1fr auto auto auto; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 4px 4px 4px 10px; }
   .plug .pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1251,7 +1252,7 @@
       sw.style.background = q.look.fx === 'off' || !q.look.bri ? '#000' : q.look.c[0];
       b.prepend(sw);
       b.title = ((Scene.EFFECTS[q.look.fx] || {}).name || '') + (q.plugs ? ' · аварийное освещение ' + (q.plugs === 'on' ? 'включить' : 'выключить') : '');
-      if (q.plugs) b.append(' ⏻');
+      if (q.plugs) b.appendChild(el('small', '', 'розетки ' + (q.plugs === 'on' ? 'вкл' : 'выкл')));
       b.onclick = () => {
         if (box.classList.contains('edit')) { quick.splice(i, 1); LS.set('quick', quick); renderQuick(); return; }
         applyQuick(q);
@@ -1620,6 +1621,7 @@
     bindScnSound(); renderBackup();
     if (!APP) return;
     $('edBtn').style.display = ''; $('edBtn').onclick = () => $('toEditor').click();
+    $('scnImp').style.display = 'none'; // есть «Открыть пакет…»: берёт и .svetpack, и .svet.json
     $('findRow').style.display = ''; $('plugFind').style.display = '';
     $('packSend').style.display = Host.canSend ? '' : 'none';
     $('packRecv').style.display = $('packShare').style.display = Host.canReceive ? '' : 'none';

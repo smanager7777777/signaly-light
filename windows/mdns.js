@@ -4,8 +4,8 @@
  *
  * Запрос уходит с обычного (не 5353) порта с каждого сетевого адаптера: по RFC 6762 (6.7) на такой запрос
  * отвечают прямо на адрес спросившего — брандмауэр Windows такой ответ пропускает без разрешений и вопросов.
- * Дополнительно слушается общий порт 5353 (если он свободен для совместного использования) — для устройств,
- * которые отвечают только «всем».
+ * Общий порт 5353 (устройства, которые отвечают только «всем») слушается везде, кроме Windows: там это вызвало бы
+ * вопрос брандмауэра, а запасной путь — перебор подсети — есть и так.
  */
 'use strict';
 const dgram = require('dgram');
@@ -106,7 +106,7 @@ function query(service, ms, o) {
       const ask = () => { if (socks.includes(s)) s.send(msg, port, group, () => {}); };
       [0, 400, 1200].filter((t) => t < ms).forEach((t) => timers.push(setTimeout(ask, t)));
     }));
-    if (!o.noShared) open({ type: 'udp4', reuseAddr: true }, { port, exclusive: false }, (s) => list.forEach((ip) => { try { s.addMembership(group, ip); } catch (e) { /* адаптер без multicast */ } }));
+    if (!(o.noShared == null ? process.platform === 'win32' : o.noShared)) open({ type: 'udp4', reuseAddr: true }, { port, exclusive: false }, (s) => list.forEach((ip) => { try { s.addMembership(group, ip); } catch (e) { /* адаптер без multicast */ } }));
     setTimeout(() => {
       timers.forEach(clearTimeout);
       socks.splice(0).forEach((s) => { try { s.close(); } catch (e) { /* уже закрыт */ } });
