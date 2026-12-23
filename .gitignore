@@ -5,3 +5,7 @@ windows/out/
 android/www/
 android/node_modules/
 android/native/capacitor-cordova-android-plugins/
+windows/models/
+windows/analyze.js
+windows/score.js
+__pycache__/

@@ -124,7 +124,7 @@
         step(j, 0.01, 'Читаю файл'); const blob = await lib.audio(j.key); if (!blob) throw new Error('нет файла — добавьте его ещё раз');
         const a = await decode(blob).catch(() => { throw new Error('этот формат не читается'); }); a.key = j.key; a.name = t.name;
         let s = null;
-        if (ai && !j.noAi) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (e.cancelled || j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); } }
+        if (ai && !j.noAi) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); } }
         if (!s) s = await dsp(a, j);
         await lib.putScore(s, true);
         if (cur && cur.key === j.key) await open(j.key, false, true);

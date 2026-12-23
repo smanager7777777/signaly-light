@@ -1,7 +1,7 @@
 // Мост страниц к программе: window.SvetNative (host.js). Страницы не видят Node — только эти команды.
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-const call = (ch, ...a) => ipcRenderer.invoke('svet', ch, ...a).then((r) => { if (r && r.error) throw new Error(r.error); return r ? r.value : undefined; });
+const call = (ch, ...a) => ipcRenderer.invoke('svet', ch, ...a).then((r) => { if (r && r.error) throw new Error(r.error + (r.cancelled ? ' [отменено]' : '')); return r ? r.value : undefined; });
 const on = (ch) => (fn) => { ipcRenderer.on('svet:' + ch, (e, x) => fn(x)); };
 contextBridge.exposeInMainWorld('SvetNative', {
   kind: 'windows',
@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('SvetNative', {
   onSendProgress: on('sendProgress'),
   autostart: (v) => call('autostart', v),
   open: (page) => call('open', page),
+  ai: (cmd, a) => call('ai', cmd, a),
+  onAi: on('ai'),
   udp: (ip, port, bytes) => ipcRenderer.send('svet:udp', ip, port, bytes),
   bus: (msg) => ipcRenderer.send('svet:bus', msg),
   onBus: on('bus'),

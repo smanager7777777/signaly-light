@@ -122,6 +122,25 @@ const cmd = {
   },
   open: (w, page) => { if (page in wins) openPage(page); },
 };
+// ---------- нейросетевой разбор (ai-proc.js): отдельный процесс, один трек за раз ----------
+const AI = { p: null, n: 0, wait: new Map() }, MODELS = path.join(__dirname, 'models').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+function aiProc() {
+  if (AI.p) return AI.p;
+  const { utilityProcess } = require('electron');
+  AI.p = utilityProcess.fork(path.join(__dirname, 'ai-proc.js'), [], { serviceName: 'Свет — разбор музыки', stdio: 'ignore' });
+  AI.p.on('message', (m) => { const q = AI.wait.get(m.id); if (!q) return; if ('p' in m) { if (!q.w.isDestroyed()) q.w.webContents.send('svet:ai', { p: m.p, w: m.w }); return; } AI.wait.delete(m.id); if ('ok' in m) q.res(m.ok); else q.rej(Object.assign(new Error(m.err), { cancelled: m.cancelled })); if (q.idle) aiIdle(); });
+  AI.p.on('exit', (code) => { AI.p = null; AI.wait.forEach((q) => q.rej(new Error('процесс разбора остановился (' + code + ')'))); AI.wait.clear(); });
+  return AI.p;
+}
+// модели занимают память: после паузы процесс закрывается, понадобится — запустится снова
+let aiT = null; function aiIdle() { clearTimeout(aiT); aiT = setTimeout(() => { if (AI.p && !AI.wait.size) AI.p.kill(); }, 60000); }
+cmd.ai = (w, what, a) => {
+  if (what === 'stop') { if (AI.p) AI.p.postMessage({ cmd: 'stop' }); return null; }
+  if (what !== 'info' && what !== 'run') throw new Error('?');
+  clearTimeout(aiT); const id = ++AI.n;
+  return new Promise((res, rej) => { AI.wait.set(id, { res, rej, w, idle: true }); aiProc().postMessage({ id, cmd: what, dir: MODELS, a }); });
+};
+app.on('will-quit', () => { if (AI.p) AI.p.kill(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;
 const LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|4\.3\.2\.1)$/;
@@ -135,7 +154,7 @@ ipcMain.on('svet:bus', (e, msg) => { if (mine(e)) Object.values(wins).forEach((w
 const mine = (e) => { const f = e.senderFrame; return !!f && f.url.startsWith(pathToFileURL(WWW).href + '/'); };
 ipcMain.handle('svet', async (e, name, ...a) => {
   if (!mine(e) || !Object.prototype.hasOwnProperty.call(cmd, name)) return { error: 'нет такой команды' };
-  try { return { value: await cmd[name](BrowserWindow.fromWebContents(e.sender), ...a) }; } catch (err) { return { error: err.message || String(err) }; }
+  try { return { value: await cmd[name](BrowserWindow.fromWebContents(e.sender), ...a) }; } catch (err) { return { error: err.message || String(err), cancelled: !!err.cancelled }; }
 });
 ipcMain.on('svet:libGet', (e) => {
   let t = null;

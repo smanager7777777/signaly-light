@@ -78,8 +78,8 @@ function createAi(o) {
       for (let z = 0; z < 2 && f + z < F; z++) for (let m = 0; m < M; m++) { let s = 0; for (const [k, w] of B[m]) s += w * mg[z][k]; X[(f + z) * M + m] = Math.log1p(1000 * s * k0); } }
     const s = await ses('beats.onnx'), C = 1500, D = 6, beat = new Float32Array(F).fill(-1000), down = new Float32Array(F).fill(-1000), starts = []; for (let q = -D; q < F - D; q += C - 2 * D) starts.push(q); if (F > C - 2 * D) starts[starts.length - 1] = F - (C - D);
     for (let q = starts.length - 1; q >= 0; q--) { // раньше начатый кусок — главнее (keep_first)
-      const a = starts[q], sz = Math.min(C, F - a + D), x = new Float32Array(sz * M); for (let f = 0; f < sz; f++) { const g = a + f; if (g >= 0 && g < F) x.set(X.subarray(g * M, g * M + M), f * M); }
-      const r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', x, [1, sz, M]) }), b = r[s.outputNames[0]].data, d = r[s.outputNames[1]].data; for (let f = D; f < sz - D; f++) { const g = a + f; if (g >= 0 && g < F) { beat[g] = b[f]; down[g] = d[f]; } }
+      const a = starts[q], sz = Math.min(C, F - a + D), x = new Float32Array(C * M); for (let f = 0; f < sz; f++) /* граф — ровно на 1500 кадров, хвост нулями */ { const g = a + f; if (g >= 0 && g < F) x.set(X.subarray(g * M, g * M + M), f * M); }
+      const r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', x, [1, C, M]) }), b = r[s.outputNames[0]].data, d = r[s.outputNames[1]].data; for (let f = D; f < sz - D; f++) { const g = a + f; if (g >= 0 && g < F) { beat[g] = b[f]; down[g] = d[f]; } }
       await tick((starts.length - q) / starts.length);
     }
     const peak = (v) => { const o2 = []; for (let i = 0; i < F; i++) { if (v[i] <= 0) continue; let ok = true; for (let k = -3; k <= 3; k++) if ((v[i + k] === undefined ? -1000 : v[i + k]) > v[i]) ok = false; if (ok && !(o2.length && i - o2[o2.length - 1] <= 1)) { o2.push(i); } } return o2.map((i) => { const A = v[i - 1] || 0, Q = v[i], Z = v[i + 1] || 0, d2 = A - 2 * Q + Z; return (i + (d2 < 0 && A > -50 && Z > -50 ? clamp(0.5 * (A - Z) / d2, -0.5, 0.5) : 0)) * 20; }); };
@@ -133,7 +133,8 @@ function createAi(o) {
     const at = (k, x, y, w, opt) => { stage(x, y, w); return notes(Analyze.resample(st[k], 44100, 22050), opt, tick); };
     const nb = await at('bass', 0.52, 0.6, 'Ноты баса', { on: 0.45, fr: 0.25, minMs: 80, lo: 26, hi: 62 }), nv = await at('vocals', 0.6, 0.68, 'Ноты голоса', { on: 0.45, fr: 0.28, minMs: 100, lo: 40, hi: 88 }), no = await at('other', 0.68, 0.76, 'Ноты инструментов', { on: 0.5, fr: 0.3, minMs: 90, lo: 45, hi: 100 });
     // дорожка почти молчит — там только просочившееся чужое
-    const lo = {}; Object.keys(st).forEach((k) => { lo[k] = loudness(st[k], 44100); }); const lm = loudness(mix, 44100), ref = pct(Array.from(lm.v), 0.9) || 1e-6, dead = (k) => pct(Array.from(lo[k].v), 0.95) < 0.045 * ref;
+    const lo = {}; Object.keys(st).forEach((k) => { lo[k] = loudness(st[k], 44100); }); const lm = loudness(mix, 44100), ref = pct(Array.from(lm.v), 0.9) || 1e-6, dead = (k) => pct(Array.from(lo[k].v), 0.95) < (k === 'drums' ? 0.22 : 0.045) * ref;
+    if (dead('drums')) st.drums.fill(0); // ударных нет: не искать их в просочившемся
     const N = { bass: dead('bass') ? [] : mono(nb, lo.bass, { dir: -0.7, gate: 0.18 }), vocal: dead('vocals') ? [] : mono(nv, lo.vocals, { gate: 0.16 }), lead: dead('other') ? [] : mono(no, lo.other, { dir: 0.9, gate: 0.1, keep: 0.9 }) };
     if (o2.stems) o2.stems(st, { nb, nv, no });
     const s = await Analyze.analyze(Object.assign({}, a, { L: src.L, R: src.R }), { stems: st, beats: bt, notes: N, engine: 'ai', ev: VERSION * 100 + Analyze.VERSION, cancelled: o2.cancelled, progress: o2.progress ? (p, w) => o2.progress(0.76 + 0.24 * p, w) : null });

@@ -31,14 +31,46 @@ jobs:
           npm i --no-save playwright@1
           for t in ui pult editor mini phone sound music; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
 
+  # модели нейросетевого разбора: из источников авторов → ONNX (tools/models.py); хранятся в кэше сборки
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: windows/models, key: "models-${{ hashFiles('tools/models.py') }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Собрать модели
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy onnx onnxruntime tensorflow-cpu beat-this
+          python3 tools/models.py
+      - uses: actions/upload-artifact@v4
+        with: { name: models, path: windows/models, if-no-files-found: error }
+      - name: Точность разбора (таблицы)
+        if: startsWith(github.ref, 'refs/heads/check-')
+        run: |
+          sudo apt-get install -y -q ffmpeg > /dev/null; pip install -q numpy; pip install -q --no-deps tinysoundfont
+          node tests/tracks-out.js /tmp/tr && python3 tests/gm.py /tmp/tr
+          cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null && cd ..
+          for S in "" _gm; do echo "Без нейросети $S"; SUF=$S SVET_TRACKS=/tmp/tr node tests/measure.js dsp; done
+          node tests/ai-measure.js /tmp/tr
+          mkdir -p /tmp/nb && cp windows/models/spleeter4.onnx windows/models/basicpitch.onnx /tmp/nb/ && echo "Без модели долей" && node tests/ai-measure.js /tmp/tr /tmp/nb
+
   windows:
+    needs: models
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: models, path: windows/models }
       - name: Сборка установщика
+        env: { ONNXRUNTIME_NODE_INSTALL: skip }
         run: |
           node tools/build.mjs "$SVET_VERSION"
           cd windows && npm ci && npm version --no-git-tag-version --allow-same-version "$SVET_VERSION" && npm run dist
@@ -102,7 +134,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { path: got }
+        with: { path: got, pattern: '{windows,android}' }
       - name: Релиз
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |

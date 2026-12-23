@@ -129,8 +129,8 @@
     const kk = dot(K, K), ss = dot(S, S), ks = dot(K, S), cos = ks / Math.sqrt(kk * ss + 1e-12); if (cos > 0.94) return;
     const det = kk * ss - ks * ks, kp = [], sp = [];
     all.forEach((h) => { const a = dot(h.v, K), b = dot(h.v, S); let x = (a * ss - b * ks) / det, y = (b * kk - a * ks) / det; if (x < 0) { x = 0; y = b / ss; } if (y < 0) { y = 0; x = a / kk; } // сила в долях типичного удара (образец — корень амплитуды)
-      const q = h.k || h.s; if (x > 0.42) kp.push(Object.assign({}, q, { v: raw.kick.top * Math.min(1.3, x) })); if (y > 0.42) sp.push(Object.assign({}, q, { v: raw.snare.top * Math.min(1.3, y), n: h.s ? h.s.n : null })); });
-    raw.kick.p = kp; raw.snare.p = sp;
+      const q = h.k || h.s; if (x > 0.42 && (h.k || x > 0.8)) kp.push(Object.assign({}, q, { v: raw.kick.top * Math.min(1.3, x) })); if (y > 0.42 && (h.s || y > 0.8)) sp.push(Object.assign({}, q, { v: raw.snare.top * Math.min(1.3, y), n: h.s ? h.s.n : null })); });
+    raw.kick.p = kp.sort((a, b) => a.i - b.i); raw.snare.p = sp.sort((a, b) => a.i - b.i);
   }
   async function drums(x, sr, o, tick) {
     const D = await drumBands(x, sr, tick && ((p) => tick(p * 0.6))), { G, ref } = rise(D), { F, NB, Y } = D;

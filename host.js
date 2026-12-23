@@ -16,7 +16,8 @@
   const P = cap ? (cap.registerPlugin ? cap.registerPlugin('Svet') : cap.Plugins.Svet) : null;
   const store = { getItem: (k) => root.localStorage.getItem(k), setItem: (k, v) => root.localStorage.setItem(k, v), removeItem: (k) => root.localStorage.removeItem(k) };
   const libSubs = [], busSubs = [];
-  let chan = null; if (!el && !cap && root.BroadcastChannel) { try { chan = new root.BroadcastChannel('svet'); chan.onmessage = (e) => busSubs.slice().forEach((s) => s.fn(e.data)); } catch (e) { chan = null; } }
+  let chan = null, aiProgress = null; if (el && el.onAi) el.onAi((x) => { if (aiProgress) aiProgress(x.p, x.w); });
+  if (!el && !cap && root.BroadcastChannel) { try { chan = new root.BroadcastChannel('svet'); chan.onmessage = (e) => busSubs.slice().forEach((s) => s.fn(e.data)); } catch (e) { chan = null; } }
 
   // двоичное ↔ base64 кусками (мост Capacitor передаёт только текст)
   function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return root.btoa(s); }
@@ -105,6 +106,8 @@
     autostart: (v) => (el ? el.autostart(v) : Promise.resolve(null)),
     // живой поток на ленту (stream.js): пакет UDP контроллеру; null — здесь нельзя (браузер)
     udp: el && el.udp ? (ip, port, bytes) => el.udp(ip, port, bytes) : cap ? (ip, port, bytes) => { P.udp({ ip, port, data: b64(bytes) }); } : null,
+    // нейросетевой разбор трека (music-ai.js): отдельный процесс программы
+    ai: el && el.ai ? { info: () => el.ai('info'), run: (a, fn) => { aiProgress = fn; return el.ai('run', a).finally(() => { aiProgress = null; }); }, stop: () => el.ai('stop') } : null,
     // куда сейчас идёт звук (сдвиг света помнится отдельно для каждого вывода); '' — узнать нельзя
     audioOut: cap ? () => P.audioOut().then((r) => r.name || '').catch(() => '') : null,
     // сообщения между пультом, редактором и «Музыкой»: {type: 'stop' (аварийная кнопка), 'take' (начался другой показ), 'music' (изменились наборы)}

@@ -17,15 +17,75 @@
   },
   "build": {
     "appId": "com.signaly.svet",
-    "directories": { "output": "out" },
-    "files": ["main.js", "preload.js", "mdns.js", "send.js", "icon.png", "www/**"],
-    "electronLanguages": ["ru", "en-US"],
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "icon.png", "executableName": "Svet", "signAndEditExecutable": true },
-    "nsis": {
-      "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": "always", "createStartMenuShortcut": true,
-      "shortcutName": "Свет", "uninstallDisplayName": "Свет ${version}", "language": "1049", "installerLanguages": ["ru_RU"], "deleteAppDataOnUninstall": false,
-      "artifactName": "Svet-setup-${version}.exe", "runAfterFinish": true
+    "directories": {
+      "output": "out"
     },
-    "fileAssociations": [{ "ext": "svetpack", "name": "Пакет света", "description": "Пакет сценариев «Свет»", "role": "Editor" }]
+    "files": [
+      "main.js",
+      "preload.js",
+      "mdns.js",
+      "send.js",
+      "ai-proc.js",
+      "ai-core.js",
+      "analyze.js",
+      "score.js",
+      "icon.png",
+      "www/**",
+      "models/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**",
+      "!node_modules/onnxruntime-node/bin/**/{dxcompiler,dxil,DirectML}.dll",
+      "!node_modules/onnxruntime-node/script/**",
+      "!node_modules/{adm-zip,global-agent}/**"
+    ],
+    "electronLanguages": [
+      "ru",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.png",
+      "executableName": "Svet",
+      "signAndEditExecutable": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Свет",
+      "uninstallDisplayName": "Свет ${version}",
+      "language": "1049",
+      "installerLanguages": [
+        "ru_RU"
+      ],
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Svet-setup-${version}.exe",
+      "runAfterFinish": true
+    },
+    "fileAssociations": [
+      {
+        "ext": "svetpack",
+        "name": "Пакет света",
+        "description": "Пакет сценариев «Свет»",
+        "role": "Editor"
+      }
+    ],
+    "asarUnpack": [
+      "models/**",
+      "node_modules/onnxruntime-node/**"
+    ],
+    "npmRebuild": false
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.31.1"
   }
 }
