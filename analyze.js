@@ -281,6 +281,11 @@
     const sm = t.map((x, i) => (i > 1 && i < t.length - 2 ? 0.5 * x + 0.5 * (0.5 * (t[i - 1] + t[i + 1]) * 0.6 + 0.5 * (t[i - 2] + t[i + 2]) * 0.4) : x));
     return { beats: sm.map((x, i) => (Math.abs(x - t[i]) < 25 ? x : t[i])), bpm: beats.length > 2 ? 60000 / median(t.slice(1).map((x, i) => x - t[i])) : 0 };
   }
+  // доли от нейросети верны, но с шагом 20 мс: притянуть к настоящим атакам рядом; нет атаки — сдвиг соседей
+  function snapBeats(t, odf) {
+    const F = odf.length, base = smoothArr(odf, 40), d = t.map((x) => { const c = x / 10; let bi = -1, bv = 0; for (let i = Math.max(1, Math.round(c) - 4); i <= Math.min(F - 2, Math.round(c) + 4); i++) { const v = (odf[i] - base[i]) * (1 - 0.06 * Math.abs(i - c)); if (odf[i] >= odf[i - 1] && odf[i] >= odf[i + 1] && v > bv) { bv = v; bi = i; } } if (bi < 0 || odf[bi] < 1.6 * base[bi]) return null; const A = odf[bi - 1], B = odf[bi], C = odf[bi + 1], q = A - 2 * B + C; return (bi + (q < 0 ? clamp(0.5 * (A - C) / q, -0.5, 0.5) : 0)) * 10 - x; });
+    return t.map((x, i) => { const near = []; for (let k = i - 4; k <= i + 4; k++) if (d[k] != null) near.push(d[k]); const m = near.length ? median(near) : 0; return x + (d[i] != null && Math.abs(d[i] - m) < 18 ? d[i] : m); }).filter((x, i, a) => !i || x > a[i - 1] + 100);
+  }
   // такт: 3 или 4 доли и где первая — по бочке, малому, смене аккорда и баса
   function meterOf(beats, feat) {
     const B = beats.length; if (B < 12) return { meter: 4, bars: beats.map((_, i) => i).filter((i) => i % 4 === 0) };
@@ -498,6 +503,7 @@
     const dr = await drums(ST ? ST.drums : mix, sr, { stem: !!ST, drumFloor: ST ? 0.16 : 0.22 }, tick);
     let full = dr; if (ST) { stage(0.3, 0.4, 'Атаки'); const D = await drumBands(mix, sr, tick), g = rise(D); const odf = new Float32Array(D.F); for (let f = 0; f < D.F; f++) for (let b = 0; b < D.NB; b++) odf[f] += g.G[f * D.NB + b] * (b < 5 ? 1.6 : 1); full = { bands: D, odf, G: g.G }; } else full = { bands: dr.bands, odf: dr.odf, G: rise(dr.bands).G };
     stage(0.4, 0.45, 'Доли и такты'); await tick(0);
+    if (o.beats && o.beats.beats.length > 4) o.beats = { beats: snapBeats(o.beats.beats, full.odf), downbeats: o.beats.downbeats };
     const mixOdf = full.odf, bt = o.beats && o.beats.beats.length > 4 ? { beats: o.beats.beats, bpm: 60000 / median(o.beats.beats.slice(1).map((t, i) => t - o.beats.beats[i])) } : beatTrack(mixOdf, Object.assign({ drums: (dr.ev.kick.length + dr.ev.snare.length) / (len / 1000) }, dr.act));
     stage(0.45, 0.62, 'Высота нот'); await tick(0);
     const harmSrc = ST ? ST.other : mix, HM = harmonicOnly(await pitchMap(harmSrc, sr, tick)), CH = chroma(HM, 45, 88);
@@ -540,7 +546,7 @@
     return r.score;
   }
 
-  const Analyze = { CUT, VERSION, analyze, midOf, drums, beatTrack, resample, stft, pitchMap, harmonicOnly, line, notesOf, median, pctl };
+  const Analyze = { CUT, VERSION, analyze, snapBeats, midOf, drums, beatTrack, resample, stft, pitchMap, harmonicOnly, line, notesOf, median, pctl };
   if (typeof module !== 'undefined' && module.exports) module.exports = Analyze;
   else root.Analyze = Analyze;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

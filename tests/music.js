@@ -45,6 +45,7 @@ const DEMO = () => Score.create({ key: 'k1', name: 'проба', len: 16000, bpm
     await s.stop({ quiet: true }); await sleep(5); assert.strictEqual(f.view(IP)[0], 'FFC896');
     await s.start(); await sleep(20); s.push(rgb); assert.strictEqual(f.view(IP)[0], 'FF0000', 'новый пуск снимает запрет'); await Fleet.blackoutBody(c2); s.push(rgb); assert.strictEqual(f.state.on, false); assert.strictEqual(f.state.lor, 1, 'погашено и поток не пускается'); await s.stop();
   }
+  { const { f, c, s } = await rig(); await c.setOn(false); await s.start(); await sleep(20); s.push(new Float32Array(180).fill(1)); assert.strictEqual(f.view(IP)[5], 'FFFFFF', 'погашенная лента на время показа включается'); await s.stop(); assert.strictEqual(f.state.on, false, 'и снова гаснет'); }
   for (const opt of [{ noUdp: [IP] }, { web: true }]) { // приём выключен или браузер — запасной канал
     const { f, s } = await rig(opt), r = await s.start(); assert.strictEqual(r.via, 'ws'); assert(r.why);
     const rgb = new Float32Array(180).fill(0); for (let i = 0; i < 90; i++) rgb[i] = 1; for (let k = 0; k < 6; k++) { await sleep(36); s.push(rgb); }
@@ -80,6 +81,8 @@ const DEMO = () => Score.create({ key: 'k1', name: 'проба', len: 16000, bpm
     if (n === 'waltz') assert.strictEqual(s.meter, 3);
     if (n === 'dnb') { let stop = false; const t0 = Date.now(); await assert.rejects(Analyze.analyze(au, { cancelled: () => stop, progress: (p) => { if (p > 0.05) stop = true; } }), (x) => x.cancelled === true); assert(Date.now() - t0 < 4000, 'отмена сразу'); }
   }
+  // доли нейросети (шаг 20 мс, сдвиг 12 мс) притягиваются к ударам
+  { const c = T.compose('house'), au = T.render(Object.assign({}, c, { len: 31000, notes: c.notes.filter((x) => x.t < 30000) })), D = await Analyze.drums(Analyze.midOf(au), 44100, {}), tr = c.beats.filter((t) => t < 29000), b = Analyze.snapBeats(tr.map((t) => Math.round((t + 12) / 20) * 20), D.odf), r = T.match(tr, b, 70); assert.strictEqual(b.length, tr.length); assert(r.f === 1 && r.err < 6, 'доли к ударам: ' + r.err.toFixed(1) + ' мс'); }
   // разная музыка — разная картинка: доля совпавших «вспышек» у двух треков мала
   { const f = (s) => { const S = Fx.createScene({ score: Score.open(s), preset: Presets.get('uni'), n: 30 }), b = new Float32Array(90), out = []; for (let t = 30000; t < 40000; t += 50) { S.render(t, b); out.push(...b); } return out; }, A = f(songs.dnb), B = f(songs.waltz), m = (x) => x.reduce((p, q) => p + q, 0) / x.length, ma = m(A), mb = m(B); let ab = 0, aa = 0, bb = 0; A.forEach((x, i) => { ab += (x - ma) * (B[i] - mb); aa += (x - ma) ** 2; bb += (B[i] - mb) ** 2; }); const cor = ab / Math.sqrt(aa * bb); assert(cor < 0.4, 'картинки двух треков похожи: ' + cor.toFixed(2)); }
   // ---------- режиссёр ----------

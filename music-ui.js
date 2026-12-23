@@ -98,6 +98,8 @@
       const OC = root.OfflineAudioContext || root.webkitOfflineAudioContext, b = await new OC(2, 1, sr || 44100).decodeAudioData(await blob.arrayBuffer());
       return { L: b.getChannelData(0), R: b.numberOfChannels > 1 ? b.getChannelData(1) : null, sr: b.sampleRate, len: Math.round(b.duration * 1000) };
     }
+    // длина без расшифровки: длинный микс (больше 15 минут) в нейросеть не идёт — не хватит памяти, разбирается упрощённо
+    const lengthOf = (blob) => new Promise((res) => { const a = new Audio(), u = URL.createObjectURL(blob), end = (v) => { URL.revokeObjectURL(u); res(v); }; a.preload = 'metadata'; a.onloadedmetadata = () => end(isFinite(a.duration) ? a.duration * 1000 : 0); a.onerror = () => end(0); setTimeout(() => end(0), 8000); a.src = u; });
     // отдельный поток: экран и показ не замирают. Код — из этой же страницы
     function worker() {
       const code = ['score.js', 'analyze.js'].map((n) => { const s = [...document.scripts].find((x) => x.textContent.startsWith('/* ' + n + ' */')); return s ? s.textContent : null; });
@@ -122,9 +124,10 @@
       try {
         if (!t) return;
         step(j, 0.01, 'Читаю файл'); const blob = await lib.audio(j.key); if (!blob) throw new Error('нет файла — добавьте его ещё раз');
-        const a = await decode(blob).catch(() => { throw new Error('этот формат не читается'); }); a.key = j.key; a.name = t.name;
+        const dur = await lengthOf(blob), long = dur > 15 * 60000; if (dur > 75 * 60000) throw new Error('длиннее 75 минут — разрежьте на части');
+        const a = await decode(blob, long ? 22050 : 44100).catch(() => { throw new Error('этот формат не читается'); }); a.key = j.key; a.name = t.name;
         let s = null;
-        if (ai && !j.noAi) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); } }
+        if (ai && !long) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); } }
         if (!s) s = await dsp(a, j);
         await lib.putScore(s, true);
         if (cur && cur.key === j.key) await open(j.key, false, true);

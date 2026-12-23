@@ -72,7 +72,7 @@ def beats():
     import onnxruntime as o; b = o.InferenceSession(f, providers=['CPUExecutionProvider']).run(None, {'spect': x.numpy()})
     d = max(float(np.abs(p1.numpy() - p2).max()) for p1, p2 in zip(a, b)); print('beats: разница с PyTorch', d, flush=True)
     if d > 0.02: raise SystemExit('beats: перевод в ONNX неточен')
-BEATS_SHA = ''
+BEATS_SHA = '6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b'
 
 for f in (spleeter, basicpitch, beats):
     if os.environ.get('SVET_ONLY') and f.__name__ not in os.environ['SVET_ONLY'].split(','): continue

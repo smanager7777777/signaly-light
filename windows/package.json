@@ -20,6 +20,9 @@
     "directories": {
       "output": "out"
     },
+    "extraFiles": [
+      "LICENSES.txt"
+    ],
     "files": [
       "main.js",
       "preload.js",

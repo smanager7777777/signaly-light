@@ -75,7 +75,7 @@
     const now = o.now || (() => Date.now()), wait = o.wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
     const ip = String(o.ip || '').replace(/:\d+$/, ''), n = o.count | 0, parts = clamp(o.parts || Math.min(16, Math.ceil(n / 8)), 1, 32);
     const packer = createPacker(n);
-    let on = false, via = '', why = '', seq = 0, lastAt = -1e9, sent = 0, t0 = 0, fps = Math.min(o.fps || 60, maxFps(n)), errs = 0, gen = 0, wsAt = -1e9, layoutDone = false, pushed = 0;
+    let on = false, via = '', why = '', seq = 0, lastAt = -1e9, sent = 0, t0 = 0, fps = Math.min(o.fps || 60, maxFps(n)), errs = 0, gen = 0, wsAt = -1e9, layoutDone = false, pushed = 0, wasOff = false;
     const say = () => { if (o.onState) o.onState({ on, via, why }); };
     function put(bytes, port) {
       try { const p = o.udp(ip, port, bytes); if (p && p.catch) p.catch(() => { errs++; }); } catch (e) { errs++; }
@@ -98,6 +98,8 @@
         if (live && live['no-gc'] === false) packer.setGamma(2.8); else packer.setGamma(1);
       }
       if (udpOk) {
+        const st = o.client.state || await o.client.getState().catch(() => null); if (g !== gen) return { ok: false };
+        wasOff = !!st && st.on === false; // лента была погашена — после показа погасить снова
         // включить ленту и снять прежний запрет потока; яркость и цвет оператора не трогаем
         await o.client.send({ on: true, lor: 0, tt: 0 }).catch(() => {});
         if (g !== gen) return { ok: false };
@@ -156,7 +158,7 @@
         const was = via; via = ''; layoutDone = false; say();
         if (was !== 'udp') return Promise.resolve();
         put(bye(), PORT_RT); put(bye(), PORT_RT); // UDP может потеряться — дважды, и ещё раз командой
-        return o2 && o2.quiet ? Promise.resolve() : o.client.send({ live: false }).catch(() => {});
+        return o2 && o2.quiet ? Promise.resolve() : o.client.send(wasOff ? { live: false, on: false, tt: 0 } : { live: false }).catch(() => {});
       },
       // кто-то нажал аварийную кнопку на другом устройстве: контроллер показывает не наш поток
       overridden: (st) => !!(on && via === 'udp' && st && st.lor),
