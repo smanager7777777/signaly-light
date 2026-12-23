@@ -1660,6 +1660,7 @@
   }
   // «назад» на телефоне: закрыть редактор; иначе — свернуть (не выходить: сценарий может играть)
   window.__back = () => {
+    if (document.body.classList.contains('locked')) return true; // экран заблокирован на время показа
     const f = $('edFrame');
     if (f) { if (!(f.contentWindow.__back && f.contentWindow.__back())) window.__closeEditor(); return true; }
     return false;
