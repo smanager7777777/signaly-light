@@ -144,6 +144,12 @@
   #scnCard select { min-width: 0; }
   #wakeVid { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; opacity: .01; pointer-events: none; }
   a { color: var(--acc); }
+  /* программа и приложение: контроллер находится сам, ввод IP скрыт (долгое нажатие на версию — крайний случай, С-61) */
+  html.app:not(.manualip) .manual, html.app .web { display: none !important; }
+  #scnSnd button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #bakWarn { color: var(--acc); }
+  #edFrame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 40; background: var(--bg); }
+  #ver { display: inline-block; padding: 10px 4px; user-select: none; -webkit-user-select: none; }
   /* ночной режим: всё в тусклом красном — глаза не слепнут в тёмном зале */
   html.night { filter: brightness(.55) sepia(1) saturate(5) hue-rotate(-50deg); background: #000; }
   html.night .dot:not(.ok) { background: transparent; border: 2px solid #ff6b6b; } /* без цвета: нет связи — пустой кружок */
@@ -173,7 +179,16 @@
     <button id="scnPlay" class="main grow">▶ Пуск</button>
     <button id="scnStop">⏹ Стоп</button>
   </div>
-  <div class="row" style="margin-top:8px"><button id="lockBtn" class="grow" title="Экран не реагирует на касания, кроме аварийных кнопок и «Дальше»">🔒 Блокировка экрана на время показа</button></div>
+  <div class="row" style="margin-top:8px"><button id="edBtn" style="display:none">✎ Редактор</button><button id="lockBtn" class="grow" title="Экран не реагирует на касания, кроме аварийных кнопок и «Дальше»">🔒 Блокировка на время показа</button></div>
+  <div id="scnSnd" class="row" style="margin-top:8px;display:none">
+    <button id="sndBind" class="grow" title="Файл звука этого сценария — запомнится в программе">♪ Открыть файл</button>
+    <input type="file" id="sndBindFile" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.opus" hidden>
+    <audio id="scnAudio" preload="auto"></audio>
+  </div>
+  <div id="scnSndSet" style="display:none">
+    <div class="sl"><label for="scnVol">Громкость</label><input type="range" id="scnVol" min="0" max="100" value="100"><span class="val" id="scnVolV"></span></div>
+    <div class="sl"><label for="scnLag">Сдвиг света, мс</label><input type="range" id="scnLag" min="-500" max="500" step="10" value="0"><span class="val" id="scnLagV"></span></div>
+  </div>
   <div class="chips" id="scnMarks" style="margin-top:10px"></div>
   <div class="row">
     <label for="scnDim" class="val">Яркость сценария</label>
@@ -181,6 +196,24 @@
     <span class="val" id="scnDimVal">100%</span>
   </div>
   <div id="scnMsg" class="hint"></div>
+</section>
+
+<section class="card" id="packCard">
+  <h2>Пакеты</h2>
+  <div id="bakWarn" class="hint" style="display:none"></div>
+  <div class="row wrap">
+    <button id="packOpen" class="grow">Открыть пакет…</button>
+    <input type="file" id="packFile" accept=".svetpack,.json" multiple hidden>
+    <button id="packAll" class="grow">Экспорт всего…</button>
+  </div>
+  <div class="row wrap" style="margin-top:8px">
+    <button id="packSend" class="grow" style="display:none">Раздать на телефон…</button>
+    <button id="packRecv" class="grow" style="display:none">Получить с компьютера</button>
+    <button id="packShare" class="grow" style="display:none">Отправить файлом…</button>
+  </div>
+  <div id="sendList" style="display:grid;gap:6px;margin-top:8px"></div>
+  <div id="packMsg" class="hint"></div>
+  <div class="hint">Пакет <code>.svetpack</code> — один файл: сценарии, их звук, розетки и быстрые сцены. Одинаковый для компьютера и телефона.</div>
 </section>
 
 <section class="card" id="qsCard">
@@ -191,6 +224,7 @@
     <button id="qsAdd" title="Запомнить текущий цвет, яркость и эффект кнопкой">+ Из текущего</button>
     <button id="qsEdit" title="Удалить сцены">✎</button>
   </div>
+  <div class="row" style="margin-top:6px"><label class="val" for="qsPlugs">Розетки «аварийное освещение» в новой сцене</label><select id="qsPlugs" class="grow"><option value="">не трогать</option><option value="on">включить</option><option value="off">выключить</option></select></div>
   <div class="hint">Касание — вид на всю ленту или на выбранный в «Цвет» участок у отмеченных устройств. Во время сценария следующая точка сценария перекроет сцену.</div>
 </section>
 
@@ -233,14 +267,16 @@
 <section class="card">
   <h2>Устройства</h2>
   <div id="devs"></div>
-  <div class="row">
+  <div class="row" id="findRow" style="display:none"><button id="find" class="main grow">Найти контроллеры</button></div>
+  <div id="findMsg" class="hint"></div>
+  <div class="row manual">
     <input type="text" id="host" class="grow" placeholder="IP контроллера, например 192.168.1.50" inputmode="url" autocomplete="off">
     <button class="main" id="connect">Добавить</button>
   </div>
-  <div class="row" style="margin-top:8px">
+  <div class="row manual" style="margin-top:8px">
     <button id="nodes" class="grow">Соседи из WLED</button>
   </div>
-  <details id="scanBox">
+  <details id="scanBox" class="manual">
     <summary>Найти в сети</summary>
     <div class="row">
       <input type="text" id="prefix" class="grow" placeholder="192.168.1" inputmode="decimal">
@@ -251,7 +287,7 @@
   </details>
   <div id="found"></div>
   <div id="status">Не подключено</div>
-  <div class="hint">Отметьте одно или несколько устройств: вкл/выкл, яркость, цвет и эффекты «Вся лента» уходят на все отмеченные. Участки и светодиоды — у одного устройства (выбор — в «Участках»). «Соседи» — список, который WLED собирает сам (Config → Sync Interfaces → Discovery).</div>
+  <div class="hint">Отметьте одно или несколько устройств: вкл/выкл, яркость, цвет и эффекты «Вся лента» уходят на все отмеченные. Участки и светодиоды — у одного устройства (выбор — в «Участках»).<span class="manual"> «Соседи» — список, который WLED собирает сам (Config → Sync Interfaces → Discovery).</span></div>
 </section>
 
 <section class="card" id="plugCard">
@@ -262,8 +298,8 @@
     <select id="plugKind" aria-label="Тип розетки"><option value="auto">тип: сам</option><option value="shelly2">Shelly Gen2+</option><option value="shelly1">Shelly Gen1</option><option value="tasmota">Tasmota</option></select>
     <button id="plugAdd">Добавить</button>
   </div>
-  <div class="row" style="margin-top:8px"><button id="plugsOff" class="grow">Все розетки выкл</button></div>
-  <div class="hint">Розетки с управлением по Wi-Fi без облака: Shelly (Plus Plug S и др.) или с прошивкой Tasmota. Tasmota: в её консоли один раз ввести <code>CORS *</code> — иначе страница не видит состояние (вкл/выкл всё равно работают, если тип выбран вручную). «Погасить всё» выключает отмеченные розетки.</div>
+  <div class="row" style="margin-top:8px"><button id="plugFind" class="grow" style="display:none">Найти розетки</button><button id="plugsOff" class="grow">Все розетки выкл</button></div>
+  <div class="hint">Розетки с управлением по Wi-Fi без облака: Shelly (Plus Plug S и др.) или с прошивкой Tasmota. <span class="web">Tasmota: в её консоли один раз ввести <code>CORS *</code> — иначе страница не видит состояние (вкл/выкл всё равно работают, если тип выбран вручную). </span>«Аварийное освещение» — розетка включается вместе с «Аварийный свет» и с быстрыми сценами, где это выбрано. «Погасить всё» выключает отмеченные розетки.</div>
 </section>
 
 <div id="controls" class="lock">
@@ -382,14 +418,17 @@
     <div class="hint">Проведите пальцем по ленте — выберется диапазон; с «добавлять» — к уже выбранным (касание выбранного — убрать). Цвет выбранных — кругом, HEX или избранным выше (цель «Светодиоды» включается сама). Яркость светодиода — цвет, умноженный на долю: у WLED своей яркости светодиода нет.</div>
   </section>
 
-  <section class="card">
+</div>
+<!-- настройки и редактор доступны и без контроллера -->
+<section class="card">
     <h2>Настройки</h2>
     <div class="row">
       <label class="grow" for="steps">Шагов яркости (ползунок и −/+)</label>
       <select id="steps"><option>20</option><option>100</option><option>255</option></select>
     </div>
     <div class="row"><label class="grow"><input type="checkbox" id="night"> Ночной режим (тусклый красный экран)</label></div>
-    <div class="row"><label class="grow"><input type="checkbox" id="wake"> Не гасить экран телефона</label></div>
+    <div class="row"><label class="grow"><input type="checkbox" id="wake"> <span id="wakeT">Не гасить экран телефона</span></label></div>
+    <div class="row" id="autoRow" style="display:none"><label class="grow"><input type="checkbox" id="autostart"> Запускать вместе с Windows</label></div>
     <div class="row" style="margin-top:6px">
       <label class="grow" for="emColor">Аварийный свет: цвет</label>
       <input type="color" id="emColor" value="#ffdbba">
@@ -401,9 +440,8 @@
     </div>
     <div class="hint">Полный белый на полной яркости — большой ток: ограничьте ток в WLED (Config → LED Preferences → Max current) по блоку питания.</div>
     <div class="hint" id="fsInfo"></div>
-    <div class="hint" style="margin-top:10px"><a href="editor.htm">Редактор сценариев (на компьютере) →</a> · версия <span id="ver">исходники</span></div>
-  </section>
-</div>
+    <div class="hint" style="margin-top:10px"><a href="editor.htm" id="toEditor">Редактор сценариев (на компьютере) →</a> · версия <span id="ver">исходники</span></div>
+</section>
 <video id="wakeVid" loop playsinline preload="none"></video>
 <div id="lockOv" role="dialog" aria-label="Экран заблокирован">
   <div id="lockInfo"></div>
@@ -411,6 +449,7 @@
   <button id="lockHold">Удерживайте 1,5 с — разблокировать<b></b></button>
 </div>
 
+<script src="host.js"></script>
 <script src="wled.js"></script>
 <script src="wled-mock.js"></script>
 <script src="scene.js"></script>
@@ -421,6 +460,10 @@
 <script src="plug.js"></script>
 <script src="audio.js"></script>
 <script src="reactive.js"></script>
+<script src="pack.js"></script>
+<script src="media.js"></script>
+<script src="discover.js"></script>
+<script src="track.js"></script>
 <script>
 (function () {
   'use strict';
@@ -433,6 +476,8 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
   const MOCK = /[?&]mock\b/.test(location.search);
+  const APP = Host.app;           // программа Windows или приложение Android; в браузере — как раньше
+  if (APP) document.documentElement.classList.add('app', Host.kind);
   let fetchImpl = null;           // заглушка для ?mock (для поиска)
   const fleet = Fleet.createFleet({ store: { get: LS.get, set: LS.set } });
   let steps = [20, 100, 255].indexOf(LS.get('steps', 255)) >= 0 ? LS.get('steps', 255) : 255;
@@ -446,6 +491,7 @@
   const sig = {};                 // подписи, чтобы не перерисовывать без нужды
 
   // ---------- устройства ----------
+  if (Host.lan) fleet.setFetch(Host.lan); // телефон: запросы контроллеру — с запасным путём мимо WebView
   // список устройств, подключение, опрос и восстановление связи — fleet.js
   const info = (d) => (d.client && d.client.info) || null;
   const devName = (d) => d.name || (info(d) && info(d).name) || d.ip;
@@ -504,7 +550,7 @@
       const ren = el('button', 'ren', '✎'); ren.title = 'Переименовать';
       ren.onclick = () => { d.renaming = true; renderDevs(true); };
       const del = el('button', 'del', '×'); del.title = 'Убрать из списка';
-      del.onclick = () => { fleet.remove(d.ip); renderAll(); };
+      del.onclick = () => { if (finder) finder.hide(d); fleet.remove(d.ip); renderAll(); };
       row.append(lab, ren, del); box.appendChild(row);
     });
   }
@@ -513,7 +559,7 @@
     const on = selOnline(), sel = fleet.selected();
     $('dot').className = 'dot' + (on.length ? ' ok' : fleet.devices.some((d) => d.busy) ? ' wait' : '');
     $('controls').classList.toggle('lock', !on.length);
-    if (!fleet.devices.length) setStatus('Добавьте контроллер: IP, «Соседи» или «Найти в сети».');
+    if (!fleet.devices.length) { if (!APP) setStatus('Добавьте контроллер: IP, «Соседи» или «Найти в сети».'); }
     else if (!sel.length) setStatus('Отметьте устройство в списке.');
   }
 
@@ -989,7 +1035,7 @@
   $('host').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('connect').onclick(); });
 
   // ---------- сценарии ----------
-  let storage = null; try { storage = window.localStorage; storage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); }
+  let storage = Host.storage; if (!storage) { try { storage = window.localStorage; storage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); } }
   const lib = Library.createLibrary({ storage });
   const player = Player.createPlayer({});
   let scnId = LS.get('scnId', ''), emergency = false, lastTimeText = '';
@@ -1000,7 +1046,7 @@
   const mapOf = (s) => (s ? fleet.resolve(s.devices) : {});
   function clientFor(key) { const d = mapOf(player.scenario)[key]; return d && d.online ? d.client : null; }
   // розетки сценария → розетки списка (С-29); сопоставление — при загрузке сценария
-  const plugs = Plug.createPlugs({ store: { get: LS.get, set: LS.set } });
+  const plugs = Plug.createPlugs({ store: { get: LS.get, set: LS.set }, fetch: Host.fetch });
   let plugMap = {};
   player.setSink(Player.createWledSink(clientFor, { plug: (key, on) => { const p = plugMap[key]; return p ? plugs.set(p, on).then((ok) => { if (!ok) throw new Error('розетка не ответила'); }) : null; } }));
   player.setDim(Math.round(LS.get('scnDim', 100) * 255 / 100));
@@ -1090,6 +1136,7 @@
     player.load(Scene.clone(s));
     plugMap = plugs.resolve(s.plugs);
     markWant(s);
+    bindScnSound();
     return s;
   }
   function startPlay(from) {
@@ -1102,7 +1149,7 @@
   function jumpTo(t) {
     const st = player.state;
     if (st === 'stop' || st === 'end') { startPlay(t); return; }
-    player.seek(t);
+    player.seek(t); track.align();
     if (st === 'wait' || st === 'pause') { if (emergency) { emergency = false; resyncAll(); } player.play(); }
   }
   $('scnPlay').onclick = () => {
@@ -1113,7 +1160,7 @@
     renderScn();
   };
   $('scnStop').onclick = () => { player.stop(); scnMsg('Остановлено — свет остался как есть («Погасить всё» — погасить)'); renderScn(); };
-  $('scnSel').onchange = () => { scnId = $('scnSel').value; LS.set('scnId', scnId); player.load(null); renderScn(); };
+  $('scnSel').onchange = () => { scnId = $('scnSel').value; LS.set('scnId', scnId); player.load(null); renderScn(); bindScnSound(); };
   $('scnDim').value = LS.get('scnDim', 100);
   function renderDim() { $('scnDimVal').textContent = $('scnDim').value + '%'; }
   renderDim();
@@ -1141,17 +1188,19 @@
       if (!first && all[0]) first = all[0].id;
     }
     if (first && player.state === 'stop') { scnId = first; LS.set('scnId', scnId); }
-    renderScn();
+    renderScn(); bindScnSound();
     scnMsg(errs.length ? 'Не открыт: ' + errs.join(' · ') : 'Открыто сценариев: ' + n, !!errs.length);
     if (n && libClient()) syncLib(true); // чтобы увидели другие телефоны
   };
-  window.addEventListener('storage', (e) => { if (e.key === 'signaly-light.lib') { lib.load(); renderScn(); } });
+  const libChanged = () => { lib.load(); renderScn(); bindScnSound(); };
+  window.addEventListener('storage', (e) => { if (e.key === 'signaly-light.lib') libChanged(); });
+  Host.onLib(libChanged);
 
   // ---------- розетки ----------
   const plugKindName = (p) => (Plug.KINDS[p.kind] || 'тип не определён');
   function renderPlugs() {
     const box = $('plugs');
-    const sg = JSON.stringify(plugs.list.map((p) => [p.ip, p.name, p.kind, p.online, plugs.state(p), plugs.blind(p), p.off]));
+    const sg = JSON.stringify(plugs.list.map((p) => [p.ip, p.name, p.kind, p.online, plugs.state(p), plugs.blind(p), p.off, p.em]));
     if (box.dataset.sig === sg) return;
     box.dataset.sig = sg; box.textContent = '';
     if (!plugs.list.length) box.appendChild(el('div', 'hint', 'Розеток нет — добавьте по IP.'));
@@ -1168,7 +1217,10 @@
       const lb = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = p.off;
       cb.onchange = () => plugs.setOffAll(p.ip, cb.checked);
       lb.append(cb, document.createTextNode('выключать по «Погасить всё»'));
-      row.appendChild(lb);
+      const le = el('label'), ce = el('input', 'em'); ce.type = 'checkbox'; ce.checked = p.em;
+      ce.onchange = () => plugs.setEm(p.ip, ce.checked);
+      le.append(ce, document.createTextNode('аварийное освещение'));
+      row.append(lb, le);
       box.appendChild(row);
     });
   }
@@ -1179,22 +1231,26 @@
 
   // ---------- быстрые сцены ----------
   const QS_DEF = [
-    { name: 'Тёплый', look: { fx: 'solid', c: ['#FFB060'], bri: 200 } },
-    { name: 'Белый', look: { fx: 'solid', c: ['#FFFFFF'], bri: 255 } },
-    { name: 'Тревога', look: { fx: 'breathe', c: ['#FF0000', '#000000'], bri: 255, sx: 170 } },
+    { name: 'Тёплый', look: { fx: 'solid', c: ['#FFB060'], bri: 200 }, plugs: 'off' },
+    { name: 'Белый', look: { fx: 'solid', c: ['#FFFFFF'], bri: 255 }, plugs: 'off' },
+    { name: 'Вечер', look: { fx: 'solid', c: ['#FF9A3C'], bri: 90 }, plugs: 'off' },
+    { name: 'Тревога', look: { fx: 'breathe', c: ['#FF0000', '#000000'], bri: 255, sx: 170 }, plugs: 'on' },
+    { name: 'Авария', look: { fx: 'off' }, plugs: 'on' },
     { name: 'Ночь', look: { fx: 'solid', c: ['#1030FF'], bri: 50 } },
     { name: 'Погашено', look: { fx: 'off' } },
   ];
   let quick = LS.get('quick', null);
   if (!Array.isArray(quick)) quick = QS_DEF;
-  quick = quick.filter((q) => q && q.look).map((q) => ({ name: String(q.name || 'Сцена').slice(0, 24), look: Scene.normLook(q.look) }));
+  const normQuick = (l) => l.filter((q) => q && q.look).map((q) => { const o = { name: String(q.name || 'Сцена').slice(0, 24), look: Scene.normLook(q.look) }; if (q.plugs === 'on' || q.plugs === 'off') o.plugs = q.plugs; return o; });
+  quick = normQuick(quick);
   function renderQuick() {
     const box = $('qsBtns'); box.textContent = '';
     quick.forEach((q, i) => {
       const b = el('button', '', q.name), sw = el('i');
       sw.style.background = q.look.fx === 'off' || !q.look.bri ? '#000' : q.look.c[0];
       b.prepend(sw);
-      b.title = (Scene.EFFECTS[q.look.fx] || {}).name || '';
+      b.title = ((Scene.EFFECTS[q.look.fx] || {}).name || '') + (q.plugs ? ' · аварийное освещение ' + (q.plugs === 'on' ? 'включить' : 'выключить') : '');
+      if (q.plugs) b.append(' ⏻');
       b.onclick = () => {
         if (box.classList.contains('edit')) { quick.splice(i, 1); LS.set('quick', quick); renderQuick(); return; }
         applyQuick(q);
@@ -1205,6 +1261,7 @@
   function applyQuick(q) {
     const a = active();
     if (target === 'leds') setTarget('all');
+    if (q.plugs) plugs.setMarked(q.plugs === 'on').then((ok) => { if (ok.includes(false)) setStatus('Сцена «' + q.name + '»: не все розетки ответили', true); });
     const put = (c, ids) => c.setSegFx(Player.segFields(c, q.look), ids);
     if (target !== 'all' && a && targetSeg()) run(put(a.client, [targetSeg().id]));
     else if (!selOnline().length) { setStatus('Нет отмеченных устройств на связи', true); return; }
@@ -1219,8 +1276,8 @@
     look.bri = ui.on ? ui.bri : 0;
     if (!look.bri) look.fx = 'off';
     const name = $('qsName').value.trim() || 'Сцена ' + (quick.length + 1);
-    quick.push({ name: name.slice(0, 24), look: Scene.normLook(look) });
-    LS.set('quick', quick); $('qsName').value = ''; renderQuick();
+    quick.push(...normQuick([{ name, look, plugs: $('qsPlugs').value }]));
+    LS.set('quick', quick); $('qsName').value = ''; $('qsPlugs').value = ''; renderQuick();
     setStatus('Сцена «' + name + '» добавлена');
   };
   $('qsEdit').onclick = () => { const e = $('qsBtns').classList.toggle('edit'); $('qsEdit').classList.toggle('cur', e); setStatus(e ? 'Касание сцены — удалить её; ✎ — закончить' : ''); };
@@ -1419,6 +1476,195 @@
   player.on((type) => { if (sndOn && type === 'state') { const ps = player.scenario; if (ps && ps.id !== 'snd-live') sndTemp = false; if (SND.where === 'scn' && ps && ps.id !== 'snd-live' && player.state === 'play') bindSound(); } });
   renderSnd(); requestAnimationFrame(sndLoop);
 
+  // ---------- звук сценария (С-44, С49-У5): звук главный — track.js ----------
+  const media = Media.createStore({});
+  const sa = $('scnAudio'), track = Track.createTrack({ player, media: sa, lag: LS.get('ed.audLag', 0), onError: () => scnMsg('Звук не включился — коснитесь «Пауза» и «Продолжить»', true) });
+  let bound = '', bindGen = 0;
+  async function bindScnSound() {
+    const s = player.scenario && player.state !== 'stop' && player.scenario.id !== 'snd-live' ? player.scenario : scnSel(), a = s && s.audio && s.audio.name ? s.audio : null;
+    const g = ++bindGen;
+    $('scnSnd').style.display = a ? '' : 'none';
+    if (!a) { track.off(); bound = ''; $('scnSndSet').style.display = 'none'; return; }
+    if (bound !== (a.key || '-') || !bound) {
+      const f = a.key ? await media.get(a.key).catch(() => null) : null;
+      if (g !== bindGen) return;
+      if (sa.src) { URL.revokeObjectURL(sa.src); sa.removeAttribute('src'); }
+      bound = f ? a.key : '';
+      if (f) sa.src = URL.createObjectURL(f.blob);
+    }
+    $('sndBind').textContent = bound ? '♪ ' + a.name : '♪ Открыть файл «' + a.name + '»';
+    $('sndBind').classList.toggle('cur', !bound);
+    $('scnSndSet').style.display = bound ? '' : 'none';
+    if (bound) { sa.volume = LS.get('ed.audVol', 100) / 100; track.set(a.offset || 0); track.align(); } else track.off();
+  }
+  $('sndBind').onclick = () => $('sndBindFile').click();
+  $('sndBindFile').onchange = async () => {
+    const f = $('sndBindFile').files[0], s = scnSel(); $('sndBindFile').value = '';
+    if (!f || !s) return;
+    try {
+      const key = await media.put(f, f.name), n = Scene.clone(s);
+      n.audio = Object.assign({}, n.audio, { name: f.name, key });
+      lib.put(n); if (player.scenario && player.scenario.id === n.id && player.state !== 'stop') player.scenario.audio = n.audio;
+      renderScn(); await bindScnSound(); scnMsg('Звук «' + f.name + '» запомнен вместе со сценарием');
+    } catch (e) { scnMsg(e.message, true); }
+  };
+  [['scnVol', 'ed.audVol', 100, (v) => v + '%', (v) => { sa.volume = v / 100; }], ['scnLag', 'ed.audLag', 0, (v) => (v > 0 ? '+' : '') + v, (v) => track.setLag(v)]].forEach(([id, k, d, fv, fn]) => {
+    const n = $(id); n.value = LS.get(k, d); $(id + 'V').textContent = fv(+n.value);
+    n.addEventListener('input', () => { LS.set(k, +n.value); $(id + 'V').textContent = fv(+n.value); fn(+n.value); });
+    holdWhileDrag(n);
+  });
+  setInterval(() => track.tick(), 100);
+
+  // ---------- пакеты .svetpack (С-53, С-63) ----------
+  const packs = Pack.createPacks({ lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => quick, set: (l) => { quick = normQuick(l); LS.set('quick', quick); renderQuick(); } } });
+  function packMsg(t, bad) { $('packMsg').textContent = t; $('packMsg').style.color = bad ? 'var(--bad)' : ''; }
+  const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' МБ';
+  const lackOf = (p) => (p.missing.length ? ' · без звука: ' + p.missing.join(', ') + ' (файл не открывали на этом устройстве)' : '');
+  async function openBytes(bytes, name) {
+    const r = await packs.open(bytes, name), one = r.added.concat(r.updated, r.skipped)[0];
+    if (one && player.state === 'stop') { scnId = one.id; LS.set('scnId', scnId); }
+    renderScn(); renderPlugs(); await bindScnSound();
+    packMsg('Открыт ' + Pack.summary(r));
+    if (r.warnings.length) console.warn('Пакет, исправлено:\n' + r.warnings.join('\n'));
+    return r;
+  }
+  $('packOpen').onclick = () => $('packFile').click();
+  if (Host.kind === 'android') $('packFile').removeAttribute('accept'); // незнакомое расширение в списке типов Android не показывает
+  $('packFile').onchange = async () => {
+    const files = [...$('packFile').files]; $('packFile').value = '';
+    for (const f of files) { try { await openBytes(new Uint8Array(await f.arrayBuffer()), f.name); } catch (e) { packMsg('Не открыт «' + f.name + '»: ' + e.message, true); return; } }
+  };
+  async function exportAll(how) {
+    if (!lib.list().length) { packMsg('Сценариев пока нет', true); return; }
+    packMsg('Собираю пакет…');
+    try {
+      const p = await packs.all(), where = await Host.savePack(p.name, p.bytes, how);
+      if (where == null) { packMsg('Не сохранено'); return; }
+      LS.set('backupAt', Date.now()); renderBackup();
+      packMsg('Сохранено: сценариев ' + p.scenarios + ', звуков ' + p.sounds + ', ' + mb(p.bytes.length) + (where ? ' · ' + where : '') + lackOf(p), !!p.missing.length);
+    } catch (e) { packMsg('Не сохранено: ' + e.message, true); }
+  }
+  $('packAll').onclick = () => exportAll('save');
+  $('packShare').onclick = () => exportAll('share');
+  // напоминание раз в неделю (С-63): есть правки новее последнего экспорта
+  function renderBackup() {
+    const at = LS.get('backupAt', 0), l = lib.list(), last = l.reduce((m, s) => Math.max(m, Date.parse(s.updated) || 0), 0), first = l.reduce((m, s) => Math.min(m, Date.parse(s.created) || m), Date.now());
+    const due = APP && l.length && last > at && Date.now() - (at || first) > 7 * 864e5;
+    $('bakWarn').style.display = due ? '' : 'none';
+    if (due) $('bakWarn').textContent = at ? 'Последний экспорт — ' + new Date(at).toLocaleDateString('ru') + ', с тех пор есть правки. «Экспорт всего…» — сохранить копию.' : 'Копии сценариев ещё нет. «Экспорт всего…» — сохранить.';
+  }
+  setInterval(renderBackup, 600000);
+
+  // раздать на телефон: телефон ждёт («Получить с компьютера»), программа его находит и отправляет
+  $('packSend').onclick = async () => {
+    const box = $('sendList'); box.textContent = '';
+    if (!lib.list().length) { packMsg('Сценариев пока нет', true); return; }
+    $('packSend').disabled = true; packMsg('Ищу телефоны… На телефоне нажмите «Получить с компьютера» (та же Wi-Fi).');
+    try {
+      const l = await Host.sendFind();
+      packMsg(l.length ? 'Кому отправить?' : 'Телефон не найден. На нём: «Свет» → «Пакеты» → «Получить с компьютера», та же Wi-Fi; потом ещё раз «Раздать».', !l.length);
+      l.forEach((t) => {
+        const b = el('button', 'main', '→ ' + t.name); box.appendChild(b);
+        b.onclick = async () => {
+          b.disabled = true;
+          try {
+            packMsg('Собираю пакет…');
+            const p = await packs.all();
+            Host.onSendProgress((x) => { if (b.disabled) packMsg('Отправляю ' + mb(p.bytes.length) + ': ' + Math.round(x * 100) + '%'); });
+            await Host.sendTo(t, p.bytes, p.name);
+            b.remove(); packMsg('Отправлено на «' + t.name + '» — подтвердите на телефоне' + lackOf(p), !!p.missing.length);
+          } catch (e) { packMsg(e.message, true); b.disabled = false; }
+        };
+      });
+    } catch (e) { packMsg(e.message, true); }
+    $('packSend').disabled = false;
+  };
+  let recvOn = false, recvTimer = null;
+  async function setRecv(v) {
+    clearTimeout(recvTimer);
+    try {
+      const r = await Host.receive(v); recvOn = v;
+      if (v) { packMsg('Жду пакет. На компьютере: «Свет» → «Пакеты» → «Раздать на телефон…»' + (r && r.ip ? ' · ' + r.ip : '')); recvTimer = setTimeout(() => setRecv(false).then(() => packMsg('Ожидание закончилось (10 минут)')), 600000); }
+    } catch (e) { recvOn = false; packMsg('Приём не включился: ' + e.message, true); }
+    $('packRecv').textContent = recvOn ? 'Не ждать' : 'Получить с компьютера'; $('packRecv').classList.toggle('cur', recvOn);
+  }
+  $('packRecv').onclick = () => { const v = !recvOn; setRecv(v).then(() => { if (!v) packMsg(''); }); };
+  async function incoming(x) {
+    if (x.error) { packMsg('Пакет не открыт: ' + x.error, true); return; }
+    try {
+      if (x.from) {
+        const p = await Pack.parse(x.bytes); setRecv(false);
+        if (!window.confirm('Пакет с компьютера «' + x.from + '»: сценариев ' + p.scenarios.length + ', звуков ' + p.media.length + '. Открыть?')) { packMsg('Пакет не открыт'); return; }
+      }
+      await openBytes(x.bytes, x.name);
+      $('packCard').scrollIntoView({ block: 'center' });
+    } catch (e) { packMsg('Не открыт «' + x.name + '»: ' + e.message, true); }
+  }
+
+  // ---------- программа и приложение: поиск контроллера, экран, автозапуск, редактор ----------
+  var finder = null;
+  // «играет» — экран не гаснет; на телефоне ещё держится служба, чтобы Android не усыпил показ
+  function syncAwake() { if (APP) Host.awake(player.state === 'play' || player.state === 'wait' || sndOn || $('wake').checked); }
+  function startApp() {
+    bindScnSound(); renderBackup();
+    if (!APP) return;
+    $('edBtn').style.display = ''; $('edBtn').onclick = () => $('toEditor').click();
+    $('findRow').style.display = ''; $('plugFind').style.display = '';
+    $('packSend').style.display = Host.canSend ? '' : 'none';
+    $('packRecv').style.display = $('packShare').style.display = Host.canReceive ? '' : 'none';
+    $('sndCap').style.display = Host.canCapture ? '' : 'none';
+    if (Host.kind === 'windows') { $('sndCap').textContent = 'Звук компьютера'; $('sndCap').title = 'Весь звук, который сейчас играет компьютер'; $('wakeT').textContent = 'Не гасить экран'; }
+    $('toEditor').textContent = Host.kind === 'android' ? 'Редактор сценариев →' : 'Редактор сценариев (отдельное окно) →';
+    Host.ready.then(() => { if (Host.version) $('ver').textContent = Host.version; });
+    player.on((type) => { if (type === 'state') syncAwake(); });
+    syncAwake();
+    // поиск
+    finder = Discover.createFinder({ fleet, native: Host, store: { get: LS.get, set: LS.set }, fetch: fetchImpl });
+    window.__pult.finder = finder;
+    finder.on((type, x) => {
+      const b = $('find');
+      if (type === 'start') { b.disabled = true; b.textContent = 'Ищу…'; if (!fleet.devices.length) $('findMsg').textContent = 'Ищу контроллер в сети…'; }
+      if (type === 'progress' && x.done % 16 === 0) b.textContent = 'Ищу… ' + Math.round((x.done / x.total) * 100) + '%';
+      if (type === 'found' && x.how === 'moved') setStatus('Контроллер найден по новому адресу ' + x.ip);
+      if (type === 'end') {
+        b.disabled = false; b.textContent = 'Найти контроллеры';
+        $('findMsg').textContent = x.found.length ? 'Найдено: ' + x.found.length + (x.added ? ', новых ' + x.added : '')
+          : 'Контроллер не найден — ищу дальше сам. Проверьте: питание контроллера, та же Wi-Fi, что у этого устройства' + (Host.kind === 'windows' ? ' (VPN выключить)' : '') + '.';
+        renderAll();
+      }
+    });
+    $('find').onclick = () => finder.find({ manual: true });
+    fleet.on((type, d) => { if (type === 'online') $('findMsg').textContent = ''; if (type === 'online' && d === fleet.selOnline()[0] && !d.synced) { d.synced = true; syncLib(false); } });
+    if (!MOCK) finder.watch();
+    media.clean(lib.list().map((s) => s.audio && s.audio.key).filter(Boolean)).catch(() => {});
+    $('plugFind').onclick = async () => {
+      $('plugFind').disabled = true;
+      let n = 0;
+      await Discover.findPlugs({ native: Host, fetch: Host.fetch || fetchImpl || ((u, i) => fetch(u, i)), onFound: (x) => { n++; plugs.add(x.ip, x); }, onProgress: (a, t) => { $('plugFind').textContent = 'Ищу… ' + Math.round((a / t) * 100) + '%'; } }).catch(() => {});
+      $('plugFind').disabled = false; $('plugFind').textContent = 'Найти розетки'; setStatus('Розеток найдено: ' + n); renderPlugs();
+    };
+    // скрытый ввод IP: долгое нажатие на версию (С-61) — на крайний случай
+    let vt = null;
+    $('ver').addEventListener('pointerdown', () => { clearTimeout(vt); vt = setTimeout(() => { const on = document.documentElement.classList.toggle('manualip'); setStatus(on ? 'Ввод IP вручную открыт — карточка «Устройства»' : 'Ввод IP скрыт'); if (on) $('host').scrollIntoView({ block: 'center' }); }, 1200); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => $('ver').addEventListener(ev, () => clearTimeout(vt)));
+    $('ver').addEventListener('contextmenu', (e) => e.preventDefault());
+    Host.autostart().then((v) => { if (v == null) return; $('autoRow').style.display = ''; $('autostart').checked = v; $('autostart').onchange = () => Host.autostart($('autostart').checked).then((r) => { $('autostart').checked = r; }); }).catch(() => {});
+    Host.onPack(incoming);
+    if (Host.kind === 'android') $('toEditor').onclick = (e) => { e.preventDefault(); openEditor(); };
+  }
+  // телефон: упрощённый редактор (С-52) поверх пульта — сценарий и звук не прерываются
+  function openEditor() {
+    if ($('edFrame')) return;
+    const f = el('iframe'); f.id = 'edFrame'; f.src = 'mini.htm' + location.search; document.body.appendChild(f);
+    window.__closeEditor = () => { f.remove(); window.__closeEditor = null; libChanged(); };
+  }
+  // «назад» на телефоне: закрыть редактор; иначе — свернуть (не выходить: сценарий может играть)
+  window.__back = () => {
+    const f = $('edFrame');
+    if (f) { if (!(f.contentWindow.__back && f.contentWindow.__back())) window.__closeEditor(); return true; }
+    return false;
+  };
+
   // ---------- аварийный свет и «погасить всё» ----------
   function emRgb() { return C.hexToRgb($('emColor').value) || [255, 219, 186]; }
   async function blast(kind) {
@@ -1428,7 +1674,8 @@
     const body = kind === 'on' ? (d, c) => Fleet.emergencyBody(c, emRgb(), bri) : (d, c) => Fleet.blackoutBody(c);
     renderScn();
     setStatus(kind === 'on' ? 'Аварийный свет: отправляю…' : 'Гашу всё…');
-    if (kind === 'off') plugs.list.filter((p) => p.off).forEach((p) => plugs.set(p, false));
+    if (kind === 'off') plugs.list.filter((p) => p.off || p.em).forEach((p) => plugs.set(p, false));
+    else plugs.setMarked(true);
     const res = await fleet.broadcast(body, { tries: 20, retry: 1500 });
     const bad = res.filter((x) => !x.ok).map((x) => x.ip);
     const what = kind === 'on' ? 'Аварийный свет включён' : 'Всё погашено';
@@ -1454,6 +1701,7 @@
   let wakeLock = null;
   async function setWake(v, quiet) {
     LS.set('wake', !!v);
+    if (APP) { syncAwake(); return; }
     const vid = $('wakeVid');
     if (!v) { if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } vid.pause(); return; }
     if ('wakeLock' in navigator && window.isSecureContext) {
@@ -1482,7 +1730,7 @@
   function startScenarios() {
     scnReady = true;
     renderScn();
-    window.__pult = { player, lib, fleet, plugs, react, get engine() { return engine; }, get sndOn() { return sndOn; }, get delays() { return delays; } };
+    window.__pult = { track, media, packs, finder, openBytes, player, lib, fleet, plugs, react, get engine() { return engine; }, get sndOn() { return sndOn; }, get delays() { return delays; } };
   }
 
   // ---------- старт ----------
@@ -1497,7 +1745,7 @@
     plugs.start(); renderPlugs();
     fleet.load();
     if (MOCK) { if (!fleet.devices.length) fleet.add('192.168.1.50'); }
-    else if (location.protocol === 'http:' && location.host) {
+    else if (!APP && location.protocol === 'http:' && location.host) {
       // страница открыта с самого контроллера — он в списке и отмечен
       const h = Wled.normHost(location.host);
       if (!fleet.get(h)) fleet.add(h, { first: true });
@@ -1508,6 +1756,7 @@
     fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d).then((ok) => { if (ok && d === fleet.selOnline()[0]) syncLib(false); }); });
     fleet.start((d) => dragging && d.sel);
     startScenarios();
+    startApp();
   }
   start();
 })();

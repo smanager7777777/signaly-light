@@ -1,0 +1,109 @@
+/*
+ * host.js — «где открыта страница»: программа для Windows (Electron, windows/preload.js), приложение Android
+ * (Capacitor, плагин Svet) или обычный браузер. Страницы и ядро говорят только с window.Host.
+ * Подключение — первым из модулей. В браузере Host.app = false: всё работает как раньше, без поиска и пакетов по Wi-Fi.
+ */
+(function (root) {
+  'use strict';
+  // редактор на телефоне открыт поверх пульта (iframe) — мост у родительской страницы
+  let top = root;
+  try { if (root.parent && root.parent !== root && root.parent.Host && root.parent.Host.app) top = root.parent; } catch (e) { top = root; }
+  if (top !== root) { root.Host = top.Host; return; }
+
+  const el = root.SvetNative || null;
+  const cap = root.Capacitor && root.Capacitor.isNativePlatform && root.Capacitor.isNativePlatform() ? root.Capacitor : null;
+  const kind = el ? 'windows' : cap ? 'android' : 'web';
+  const P = cap ? (cap.registerPlugin ? cap.registerPlugin('Svet') : cap.Plugins.Svet) : null;
+  const store = { getItem: (k) => root.localStorage.getItem(k), setItem: (k, v) => root.localStorage.setItem(k, v), removeItem: (k) => root.localStorage.removeItem(k) };
+  const libSubs = [];
+
+  // двоичное ↔ base64 кусками (мост Capacitor передаёт только текст)
+  function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return root.btoa(s); }
+
+  // ответ, похожий на Response: ровно то, чем пользуются модули
+  function reply(r) { const t = r.body == null ? '' : r.body; return { ok: r.status >= 200 && r.status < 300, status: r.status, text: async () => t, json: async () => JSON.parse(t) }; }
+  async function capHttp(url, init) {
+    init = init || {};
+    const h = Object.assign({}, init.headers || {});
+    let body = init.body == null ? '' : init.body, bin = false;
+    if (typeof body !== 'string') { // FormData (запись файла в контроллер)
+      const q = new Response(body); h['Content-Type'] = q.headers.get('Content-Type');
+      body = b64(new Uint8Array(await q.arrayBuffer())); bin = true;
+    }
+    const sig = init.signal;
+    if (sig && sig.aborted) throw new DOMException('Aborted', 'AbortError');
+    const p = P.http({ url: String(url), method: init.method || 'GET', headers: h, body, bin, timeout: 8000 });
+    const ab = new Promise((res, rej) => { if (sig) sig.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError')), { once: true }); });
+    return reply(await Promise.race([p, ab]));
+  }
+
+  // запросы контроллеру на телефоне: обычный fetch; если WebView не пускает в локальную сеть — через плагин
+  let lanVia = '';
+  async function lan(url, init) {
+    if (lanVia === 'native') return capHttp(url, init);
+    try { const r = await root.fetch(url, init); lanVia = 'web'; return r; }
+    catch (e) {
+      if (lanVia === 'web' || (e && e.name === 'AbortError')) throw e;
+      const r = await capHttp(url, init);
+      lanVia = 'native';
+      return r;
+    }
+  }
+
+  const Host = {
+    kind, app: kind !== 'web', version: '', name: '',
+    canCapture: kind !== 'android', canSend: kind === 'windows', canReceive: kind === 'android',
+    ready: Promise.resolve(),
+    // запрос мимо ограничений браузера (розетки Tasmota); null — обычный fetch
+    fetch: cap ? capHttp : null,
+    lan: cap ? lan : null,
+    mdns: (service, ms) => (el ? el.mdns(service, ms) : cap ? P.mdns({ service, ms }).then((r) => r.list || []) : Promise.resolve([])),
+    subnets: () => (el ? el.subnets() : cap ? P.subnets().then((r) => r.list || []) : Promise.resolve([])),
+    // хранилище библиотеки: на Windows — файл программы
+    storage: el ? {
+      getItem: (k) => (k === 'signaly-light.lib' ? el.libGet() : store.getItem(k)),
+      setItem: (k, v) => { if (k !== 'signaly-light.lib') { store.setItem(k, v); return; } const e = el.libSet(v); if (e) throw new Error(e); },
+      removeItem: store.removeItem,
+    } : null,
+    onLib(fn) { libSubs.push(fn); },
+    awake(v) { if (el) el.awake(v).catch(() => {}); if (cap) P.awake({ on: !!v }).catch(() => {}); },
+    // сохранить пакет: Windows — окно «Сохранить как» (→ путь), Android — «Сохранить» или «Отправить» (→ '')
+    async savePack(name, bytes, how) {
+      if (el) return el.savePack(name, bytes);
+      if (cap) {
+        const step = 768 * 1024;
+        for (let i = 0; i < bytes.length || i === 0; i += step) await P.packPart({ name, data: b64(bytes.subarray(i, i + step)), first: i === 0 });
+        const r = await P.packDone({ name, how: how || 'save' });
+        return r.saved ? (r.where || '') : null;
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); a.download = name;
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      return name;
+    },
+    // пакет, открытый двойным щелчком / «Открыть в…» / полученный по Wi-Fi: fn({name, bytes, from?})
+    onPack(fn) {
+      if (el) { el.onPack(fn); el.packReady(); }
+      if (cap) {
+        const take = async (x) => {
+          if (!x || !x.path) return;
+          try { const b = new Uint8Array(await (await root.fetch(cap.convertFileSrc(x.path))).arrayBuffer()); P.packUsed({ path: x.path }).catch(() => {}); fn({ name: x.name || '', bytes: b, from: x.from || '' }); }
+          catch (e) { fn({ name: x.name || '', error: e.message || String(e) }); }
+        };
+        P.addListener('pack', take); P.packReady().catch(() => {});
+      }
+    },
+    // раздать на телефон (Windows)
+    sendFind: () => el.sendFind(),
+    sendTo: (to, bytes, name) => el.sendTo(to, bytes, name),
+    onSendProgress(fn) { if (el) el.onSendProgress(fn); },
+    // получить с компьютера (Android)
+    receive: (v) => (v ? P.receiveStart() : P.receiveStop()),
+    autostart: (v) => (el ? el.autostart(v) : Promise.resolve(null)),
+    // редактор: Windows — отдельное окно; Android — поверх пульта (сценарий не прерывается)
+    openPage(page) { if (el) el.open(page); },
+  };
+  if (el) { Host.ready = el.info().then((i) => { Host.version = i.version; Host.name = i.name; }); el.onLib(() => libSubs.forEach((f) => f())); }
+  if (cap) Host.ready = P.info().then((i) => { Host.version = i.version; Host.name = i.name; }).catch(() => {});
+  root.Host = Host;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

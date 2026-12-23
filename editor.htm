@@ -89,7 +89,7 @@
     <h2 style="margin-top:14px">Файлы</h2>
     <div class="row">
       <button id="imp" class="grow">Импорт…</button>
-      <input type="file" id="impFile" accept=".json,application/json" multiple hidden>
+      <input type="file" id="impFile" accept=".svetpack,.json,application/json" multiple hidden>
     </div>
     <div class="row">
       <button id="exp" class="grow" title="Текущий сценарий в файл">Экспорт</button>
@@ -138,6 +138,7 @@
 <footer><span id="status">Загрузка…</span><small>Пробел — пуск/пауза · двойной щелчок по дорожке — точка · Delete — удалить · Ctrl+C/V — копировать/вставить (и в другой сценарий) · Alt+перетаскивание или с пустого места — рамка · белый квадрат точки — тянуть переход · стрелки — сдвиг</small></footer>
 <datalist id="wfxList"></datalist>
 
+<script src="host.js"></script>
 <script src="wled.js"></script>
 <script src="wled-mock.js"></script>
 <script src="scene.js"></script>
@@ -149,6 +150,9 @@
 <script src="audio.js"></script>
 <script src="reactive.js"></script>
 <script src="midi.js"></script>
+<script src="pack.js"></script>
+<script src="media.js"></script>
+<script src="discover.js"></script>
 <script>
 (function () {
   'use strict';
@@ -160,13 +164,15 @@
     set(k, v) { try { localStorage.setItem('signaly-light.' + k, JSON.stringify(v)); } catch (e) { /* нет хранилища */ } },
   };
   const MOCK = /[?&]mock\b/.test(location.search);
-  let storage = null; try { storage = window.localStorage; localStorage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); }
+  const APP = Host.app; // программа Windows: пакеты со звуком, контроллер находится сам
+  let storage = Host.storage; if (!storage) { try { storage = window.localStorage; localStorage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); } }
 
   // ---------- состояние ----------
   const lib = Library.createLibrary({ storage });
   const fleet = Fleet.createFleet({ store: { get: LS.get, set: LS.set } });
   const player = Player.createPlayer({ tickMs: 40 });
-  const plugs = Plug.createPlugs({ store: { get: LS.get, set: LS.set } }); // общий список с пультом (тот же адрес страницы)
+  const media = Media.createStore({}); // звук сценариев — в хранилище программы, ключ — cur.audio.key
+  const plugs = Plug.createPlugs({ store: { get: LS.get, set: LS.set }, fetch: Host.fetch }); // общий список с пультом (тот же адрес страницы)
   let cur = null;                 // текущий сценарий; меняется только целиком (commit / setCur)
   let hist = [], fut = [], lastKey = '', lastAt = 0;
   let sel = { kind: null, keys: [], mark: -1, master: -1 };
@@ -177,6 +183,7 @@
   let proba = false, clip = null, tab = 'key', dirty = false;
   let saveTimer = null, pushTimer = null;
   const timers = {};
+  let finder = null;
 
   function setStatus(t, bad) { $('status').textContent = t; $('status').classList.toggle('bad', !!bad); $('status').title = t; }
   const fmt = (ms) => { ms = Math.max(0, Math.round(ms)); const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return m + ':' + s.toFixed(1).padStart(4, '0'); };
@@ -240,8 +247,13 @@
     LS.set('ed.cur', id);
     setCur(Scene.clone(s));
     // звук: свой файл этого сценария (если открывали в этой вкладке), иначе — убрать чужой
-    if (audCache[id] && audCache[id] !== aud.file) loadAudio(audCache[id], true);
-    else if (!audCache[id] && aud.file && !(s.audio && s.audio.name === aud.name)) dropAudio();
+    const key = s.audio && s.audio.key;
+    if (audCache[id]) { if (audCache[id] !== aud.file) loadAudio(audCache[id], true); }
+    else if (key && aud.key === key) { /* тот же звук уже открыт */ }
+    else {
+      if (aud.file && !(s.audio && s.audio.name === aud.name)) dropAudio();
+      if (key) media.get(key).then((f) => { if (f && cur && cur.id === id && !audCache[id]) loadAudio(new File([f.blob], f.name, { type: f.type }), true); }).catch(() => {});
+    }
     fitView();
     renderAll();
   }
@@ -300,24 +312,35 @@
     a.download = name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  $('exp').onclick = () => { if (!cur) return; saveNow(); download(Scene.fileName(cur.name), lib.exportOne(cur.id)); setStatus('Экспорт: ' + Scene.fileName(cur.name)); };
-  $('expAll').onclick = () => { saveNow(); download('Свет — библиотека ' + new Date().toISOString().slice(0, 10) + '.svet.json', lib.exportAll()); setStatus('Экспорт всей библиотеки: ' + lib.list().length); };
+  // программа: файл — пакет .svetpack (сценарий вместе со звуком); браузер — .svet.json, как раньше
+  const packs = Pack.createPacks({ lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => LS.get('quick', []) || [], set: (l) => LS.set('quick', l) } });
+  async function savePack(make) {
+    saveNow();
+    try {
+      const pk = await make(), where = await Host.savePack(pk.name, pk.bytes);
+      if (where == null) { setStatus('Не сохранено'); return false; }
+      setStatus('Пакет сохранён: сценариев ' + pk.scenarios + ', звуков ' + pk.sounds + ' · ' + where + (pk.missing.length ? ' · без звука: ' + pk.missing.join(', ') : ''), !!pk.missing.length);
+      return true;
+    } catch (e) { setStatus('Не сохранено: ' + e.message, true); return false; }
+  }
+  $('exp').onclick = () => { if (!cur) return; if (APP) { savePack(() => packs.one(cur.id)); return; } saveNow(); download(Scene.fileName(cur.name), lib.exportOne(cur.id)); setStatus('Экспорт: ' + Scene.fileName(cur.name)); };
+  $('expAll').onclick = async () => { if (APP) { if (await savePack(() => packs.all())) LS.set('backupAt', Date.now()); return; } saveNow(); download('Свет — библиотека ' + new Date().toISOString().slice(0, 10) + '.svet.json', lib.exportAll()); setStatus('Экспорт всей библиотеки: ' + lib.list().length); };
   $('imp').onclick = () => $('impFile').click();
   $('impFile').onchange = async () => {
     const files = [...$('impFile').files]; $('impFile').value = '';
     saveNow();
     const msg = [], warn = [];
-    let first = null;
+    let first = null, bad = false;
     for (const f of files) {
-      const r = lib.importText(await f.text());
-      if (!r.ok) { msg.push(f.name + ': ' + r.errors.join('; ')); continue; }
+      let r;
+      try { r = await packs.open(new Uint8Array(await f.arrayBuffer()), f.name); } catch (e) { msg.push(e.message.includes(f.name) ? e.message : f.name + ': ' + e.message); bad = true; continue; }
       if (!first) first = (r.added[0] || r.updated[0] || r.skipped[0] || {}).id;
       msg.push(f.name + ': новых ' + r.added.length + ', обновлено ' + r.updated.length + (r.skipped.length ? ', уже есть (в библиотеке новее или такой же) ' + r.skipped.length : ''));
       warn.push(...r.warnings);
     }
     renderLib();
     if (first) open(first);
-    setStatus('Импорт — ' + msg.join(' · ') + (warn.length ? ' · исправлено: ' + warn.length : ''), msg.some((m) => /: (это|файл|в файле)/.test(m)));
+    setStatus('Импорт — ' + msg.join(' · ') + (warn.length ? ' · исправлено: ' + warn.length : ''), bad);
     if (warn.length) console.warn('Импорт, исправлено:\n' + warn.join('\n'));
   };
   $('sync').onclick = () => syncCtl(true);
@@ -788,8 +811,8 @@
     });
   }
 
-  // ---------- звук сценария (этап 2): файл в сценарий не пишется — только имя, длина, темп, начало (С-38) ----------
-  const aud = { name: '', file: null, el: null, dec: null, an: null, bands: 0, down: new Set() };
+  // ---------- звук сценария: в сценарии — имя, длина, темп, начало и ключ; сам файл — в хранилище (media.js) и в пакете ----------
+  const aud = { name: '', key: '', file: null, el: null, dec: null, an: null, bands: 0, down: new Set() };
   const audCache = {};             // id сценария → файл звука (в этой вкладке)
   let actx = null, midi = null;
   let audLag = +LS.get('ed.audLag', 0), audVol = +LS.get('ed.audVol', 100);
@@ -805,13 +828,14 @@
       if (aud.el) { aud.el.pause(); URL.revokeObjectURL(aud.el.src); }
       aud.el = new Audio(URL.createObjectURL(file)); aud.el.preload = 'auto'; aud.el.volume = audVol / 100;
       aud.dec = { samples: x, sampleRate: sr, len: Math.round(b.duration * 1000) };
-      aud.name = file.name; aud.file = file; aud.an = null; aud.bands = 0;
+      const key = await media.put(file, file.name).catch((e) => { console.warn(e.message); return ''; });
+      aud.name = file.name; aud.key = key; aud.file = file; aud.an = null; aud.bands = 0;
       await analyzeAudio();
       if (cur) {
         audCache[cur.id] = file;
-        if (!cur.audio || cur.audio.name !== file.name || cur.audio.bpm !== aud.an.bpm) {
+        if (!cur.audio || cur.audio.name !== file.name || cur.audio.bpm !== aud.an.bpm || (key && cur.audio.key !== key)) {
           const n = Scene.clone(cur);
-          n.audio = Object.assign({}, n.audio || {}, { name: file.name, len: aud.dec.len, bpm: aud.an.bpm, offset: (n.audio && n.audio.offset) || 0 });
+          n.audio = Object.assign({}, n.audio || {}, { name: file.name, key: key || undefined, len: aud.dec.len, bpm: aud.an.bpm, offset: (n.audio && n.audio.offset) || 0 });
           commit(n, { keepInspector: true });
         }
       }
@@ -827,7 +851,7 @@
     aud.bands = nb; aud.down = new Set(aud.an.downbeats);
     return aud.an;
   }
-  function dropAudio() { if (aud.el) { aud.el.pause(); URL.revokeObjectURL(aud.el.src); } Object.assign(aud, { name: '', file: null, el: null, dec: null, an: null, bands: 0, down: new Set() }); }
+  function dropAudio() { if (aud.el) { aud.el.pause(); URL.revokeObjectURL(aud.el.src); } Object.assign(aud, { name: '', key: '', file: null, el: null, dec: null, an: null, bands: 0, down: new Set() }); }
   // свет — по часам проигрывателя, звук догоняет; когда звук играет — он главный (свет подстраивается)
   function audStart() {
     if (!aud.el || player.state !== 'play') return;
@@ -862,7 +886,7 @@
       box.append(field('Начало звука в сценарии, с', num(secs(audOffset()), 0.01, -600, 600, (v) => { const n = Scene.clone(cur); n.audio = Object.assign({}, n.audio, { offset: Math.round(v * 1000) }); commit(n, { key: 'aoff', keepInspector: true }); }), 'Звук начинается в этот момент сценария (минус — звук начат раньше)'));
       box.append(field('Сдвиг света, мс (плюс — свет позже)', num(audLag, 10, -1000, 1000, (v) => { audLag = Math.round(v); LS.set('ed.audLag', audLag); }), 'Подстройка под задержку сети и колонок'));
       box.append(field('Громкость', range(audVol, 0, 100, (v) => { audVol = v; LS.set('ed.audVol', v); if (aud.el) aud.el.volume = v / 100; }, (v) => v + ' %')));
-      const rm = el('button', '', 'Убрать звук'); rm.onclick = () => { dropAudio(); delete audCache[cur.id]; renderAll(); }; box.append(rm);
+      const rm = el('button', '', 'Убрать звук'); rm.onclick = () => { dropAudio(); delete audCache[cur.id]; const n = Scene.clone(cur); delete n.audio; commit(n); }; box.append(rm);
       // «Аудио → сценарий»
       box.append(el('h2', '', 'Аудио → сценарий'));
       const ms = el('select'); ms.id = 'a2sMode'; ms.style.width = '100%';
@@ -1173,11 +1197,16 @@
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = d.sel; cb.onchange = () => fleet.select(d.ip, cb.checked);
       const info = d.client && d.client.info;
       row.append(cb, el('span', 'dot' + (d.online ? ' ok' : d.busy ? ' wait' : d.sel ? ' bad' : '')), el('span', 'grow', fleet.name(d)), el('small', '', d.ip + (info ? ' · ' + info.leds.count : '')));
-      const x = el('button', '', '×'); x.title = 'Убрать из списка'; x.onclick = () => { fleet.remove(d.ip); renderInsp(); };
+      const x = el('button', '', '×'); x.title = 'Убрать из списка'; x.onclick = () => { if (finder) finder.hide(d); fleet.remove(d.ip); renderInsp(); };
       row.append(x); box.append(row);
     });
-    if (!fleet.devices.length) box.append(el('div', 'hint', 'Пусто. Добавьте IP контроллера.'));
-    const r = el('div', 'row');
+    if (!fleet.devices.length) box.append(el('div', 'hint', APP ? 'Контроллер ищется сам: питание и та же Wi-Fi, что у компьютера.' : 'Пусто. Добавьте IP контроллера.'));
+    if (finder) {
+      const fb = el('button', 'main', finder.busy ? 'Ищу…' : 'Найти контроллеры'); fb.disabled = finder.busy; fb.id = 'find';
+      fb.onclick = () => { fb.disabled = true; fb.textContent = 'Ищу…'; finder.find({ manual: true }).then((x) => { setStatus('Найдено контроллеров: ' + x.found.length); renderInsp(); }); };
+      box.append(fb);
+    }
+    const r = el('div', 'row'); if (APP) r.style.display = 'none';
     const ip = el('input'); ip.type = 'text'; ip.placeholder = 'IP, например 192.168.1.50'; ip.className = 'grow';
     const add = el('button', 'main', 'Добавить');
     add.onclick = () => { const d = fleet.add(ip.value); if (d) { ip.value = ''; fleet.connect(d).then((ok) => setStatus(ok ? 'Подключено: ' + fleet.name(d) : 'Нет ответа от ' + d.ip, !ok)); } };
@@ -1204,7 +1233,7 @@
       const d = m[sd.key], info = d && d.client && d.client.info;
       if (info && info.leds.count !== sd.leds) box.append(el('div', 'warn', 'В сценарии ' + sd.leds + ' светодиодов, у контроллера ' + info.leds.count + ' — поправьте на вкладке «Лента».'));
     });
-    box.append(el('div', 'hint', 'Авто: по имени контроллера из вкладки «Лента», потом по IP, иначе — отмеченный. Выбор запоминается в этом браузере.'));
+    box.append(el('div', 'hint', 'Авто: по имени контроллера из вкладки «Лента», потом по IP, иначе — отмеченный. Выбор запоминается ' + (APP ? 'в программе.' : 'в этом браузере.')));
     const pr = el('label'); const pc2 = el('input'); pc2.type = 'checkbox'; pc2.checked = proba; pc2.onchange = () => setProba(pc2.checked);
     pr.append(pc2, document.createTextNode(' Проба на ленте')); box.append(pr);
   }
@@ -1241,13 +1270,19 @@
       timers.devSig = sig;
     }, 150);
   });
-  window.addEventListener('storage', (e) => {
-    if (e.key === 'signaly-light.lib') {
-      lib.load(); renderLib();
-      const s = cur && lib.get(cur.id);
-      if (s && !dirty && s.updated !== cur.updated) { setCur(Scene.clone(s)); setStatus('Сценарий изменён в другой вкладке — загружен'); }
-    }
-  });
+  function libChanged() {
+    lib.load(); renderLib();
+    const s = cur && lib.get(cur.id);
+    if (s && !dirty && s.updated !== cur.updated) { setCur(Scene.clone(s)); setStatus('Сценарий изменён в другом окне — загружен'); }
+  }
+  // пульт нашёл контроллер или убрал его — список общий
+  function devsChanged() {
+    const want = (LS.get('devices', []) || []).map((d) => d.ip).sort().join(), have = fleet.devices.map((d) => d.ip).sort().join();
+    if (want === have) return;
+    fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); });
+  }
+  window.addEventListener('storage', (e) => { if (e.key === 'signaly-light.lib') libChanged(); if (APP && e.key === 'signaly-light.devices') devsChanged(); });
+  Host.onLib(libChanged);
   window.addEventListener('beforeunload', saveNow);
   window.addEventListener('resize', () => draw());
 
@@ -1259,9 +1294,15 @@
     }
     fleet.load();
     if (MOCK && !fleet.devices.length) fleet.add('192.168.1.50');
-    else if (!MOCK && location.protocol === 'http:' && location.host) fleet.add(location.host, { first: true });
+    else if (!MOCK && !APP && location.protocol === 'http:' && location.host) fleet.add(location.host, { first: true });
     fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d).then((ok) => { if (ok && d === fleet.selOnline()[0]) syncCtl(false); }); });
     fleet.start();
+    if (APP) {
+      finder = Discover.createFinder({ fleet, native: Host, store: { get: LS.get, set: LS.set }, retryMs: 45000 });
+      if (!MOCK) finder.watch();
+      Host.ready.then(() => { $('ver').textContent = Host.version; });
+      $('exp').title = 'Текущий сценарий вместе со звуком — в пакет .svetpack'; $('expAll').title = 'Все сценарии и звук — одним пакетом .svetpack';
+    }
     const r = lib.load();
     if (r && !r.ok) setStatus('Библиотека в браузере была испорчена — сохранена копия, начата новая', true);
     let id = LS.get('ed.cur', '');
@@ -1269,7 +1310,7 @@
     if (id) open(id); else $('new').onclick();
     if (!r || r.ok) setStatus('Готово · сценариев: ' + lib.list().length + (MOCK ? ' · заглушка контроллеров' : ''));
     requestAnimationFrame(frame);
-    window.__ed = { get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, get audio() { return aud; }, get midi() { return midi; }, player, lib, fleet, plugs, view, xOf, rows, LABEL_W, seekTo };
+    window.__ed = { get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, get audio() { return aud; }, get midi() { return midi; }, media, packs, player, lib, fleet, plugs, view, xOf, rows, LABEL_W, seekTo };
   }
   start();
 })();

@@ -64,7 +64,7 @@
     function save() {
       if (!store) return;
       try { store.setItem(key, Scene.libraryFile(lib.scenarios, { deleted: lib.deleted })); }
-      catch (e) { throw new Error('память браузера переполнена — экспортируйте и удалите лишние сценарии'); }
+      catch (e) { throw new Error(e && e.name !== 'QuotaExceededError' && e.message ? 'библиотека не записана: ' + e.message : 'память переполнена — экспортируйте и удалите лишние сценарии'); }
     }
     function sortName(a, b) { return a.name.localeCompare(b.name, 'ru', { numeric: true }); }
 

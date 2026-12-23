@@ -1,15 +1,14 @@
-// Сборка: light.htm и editor.htm → dist/ одним файлом каждый (все модули внутри).
-// На контроллер загружаются только они: http://<IP>/edit → light.htm, editor.htm.
+// Сборка: страницы → dist/ одним файлом каждая (все модули внутри) и в приложения: windows/www, android/www.
 // node tools/build.mjs [версия]
+// Страницы для самого контроллера заморожены на v0.4.5 (С-54): в релизы с v0.5 они не входят.
 import fs from 'fs';
-import zlib from 'zlib';
 import path from 'path';
 import { fileURLToPath } from 'url';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ver = process.argv[2] || 'сборка ' + new Date().toISOString().slice(0, 10);
 const out = path.join(root, 'dist');
 fs.mkdirSync(out, { recursive: true });
-for (const page of ['light.htm', 'editor.htm']) {
+for (const page of ['light.htm', 'editor.htm', 'mini.htm']) {
   let html = fs.readFileSync(path.join(root, page), 'utf8');
   let n = 0;
   html = html.replace(/<script src="([\w.-]+\.js)"><\/script>/g, (m, f) => {
@@ -21,8 +20,11 @@ for (const page of ['light.htm', 'editor.htm']) {
   html = html.replace(/<span id="ver">[^<]*<\/span>/, '<span id="ver">' + ver + '</span>');
   if (/<script src="[\w.-]+\.js"><\/script>/.test(html)) throw new Error(page + ': остались внешние скрипты');
   fs.writeFileSync(path.join(out, page), html);
-  // сжатая копия: WLED сам отдаёт <имя>.gz по адресу <имя> (С-33) — меньше памяти контроллера и быстрее загрузка
-  const gz = zlib.gzipSync(Buffer.from(html, 'utf8'), { level: 9 });
-  fs.writeFileSync(path.join(out, page + '.gz'), gz);
-  console.log(page + ': модулей ' + n + ', ' + Math.round(Buffer.byteLength(html) / 1024) + ' КБ, сжатая ' + Math.round(gz.length / 1024) + ' КБ');
+  for (const a of ['windows', 'android']) {
+    fs.mkdirSync(path.join(root, a, 'www'), { recursive: true });
+    fs.writeFileSync(path.join(root, a, 'www', page), html);
+  }
+  console.log(page + ': модулей ' + n + ', ' + Math.round(Buffer.byteLength(html) / 1024) + ' КБ');
 }
+// Android открывает index.html
+fs.writeFileSync(path.join(root, 'android', 'www', 'index.html'), fs.readFileSync(path.join(out, 'light.htm')));

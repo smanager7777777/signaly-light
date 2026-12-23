@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111214">
+<title>Свет — редактор на телефоне</title>
+<style>
+  :root { --bg: #111214; --card: #1b1d21; --line: #2b2e34; --text: #e9e9ec; --dim: #9a9ca3; --acc: #ffb347; --ok: #4cd08a; --bad: #ff6b6b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, Roboto, sans-serif; }
+  body { padding: calc(env(safe-area-inset-top) + 8px) 12px 60px; max-width: 560px; margin: 0 auto; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .row:last-child { margin-bottom: 0; }
+  .grow { flex: 1 1 0; min-width: 0; }
+  input[type=text], input[type=number], select { background: #0d0e10; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; min-height: 44px; }
+  input[type=number] { width: 88px; }
+  input[type=color] { width: 52px; height: 44px; padding: 2px; border: 1px solid var(--line); border-radius: 10px; background: #0d0e10; }
+  input[type=range] { width: 100%; height: 44px; accent-color: var(--acc); margin: 0; }
+  input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); }
+  button { background: #262930; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: inherit; min-height: 44px; min-width: 44px; touch-action: manipulation; }
+  button:disabled { opacity: .4; }
+  button.main { background: var(--acc); color: #1a1205; border-color: var(--acc); font-weight: 600; }
+  button.cur { border-color: var(--acc); color: var(--acc); }
+  button.bad { color: #ffb3b3; }
+  .val { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .hint { color: var(--dim); font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  #top { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 6px 0; }
+  #pv { width: 100%; height: 34px; display: block; border-radius: 8px; border: 1px solid var(--line); background: #000; }
+  .pt { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
+  .pt > button { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; border: 0; background: none; }
+  .pt.open { border-color: var(--acc); }
+  .pt.now > button .t { color: var(--acc); }
+  .pt .t { width: 64px; font-variant-numeric: tabular-nums; }
+  .pt i { width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--line); flex: none; }
+  .form { padding: 4px 10px 10px; }
+  .sl { display: grid; grid-template-columns: 92px 1fr 48px; gap: 6px; align-items: center; }
+  .sl .val:last-child { text-align: right; }
+  #marks .row { margin-bottom: 8px; }
+  #status { min-height: 20px; } #status.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="row"><button id="back">← Пульт</button><select id="scn" class="grow" aria-label="Сценарий"></select><button id="new" title="Новый сценарий">＋</button><button id="undo" title="Отменить">↶</button></div>
+  <canvas id="pv"></canvas>
+  <div class="row"><button id="play" class="main">▶</button><input type="range" id="pos" class="grow" min="0" max="1000" value="0" aria-label="Курсор"><span id="time" class="val"></span></div>
+  <div id="status" class="hint"></div>
+</div>
+<section class="card">
+  <h2>Сценарий</h2>
+  <div class="row"><input type="text" id="name" class="grow" maxlength="80" placeholder="Название"></div>
+  <div class="row"><span class="val">Длина, с</span><input type="number" id="len" min="1" max="14400" step="1" inputmode="decimal"><select id="end" class="grow" aria-label="В конце"><option value="hold">в конце — оставить</option><option value="loop">по кругу</option><option value="off">в конце — погасить</option></select></div>
+  <div class="row"><label class="grow"><input type="checkbox" id="proba"> Проба на ленте</label><button id="dup">Копия</button><button id="del" class="bad">Удалить</button></div>
+  <div id="info" class="hint"></div>
+</section>
+<section class="card">
+  <h2>Зоны</h2>
+  <div class="chips" id="zones"></div>
+  <div class="row"><input type="text" id="zName" class="grow" maxlength="40" placeholder="Название зоны"><button id="zDel" class="bad" title="Удалить зону">✕</button></div>
+  <div class="row"><span class="val">№ с</span><input type="number" id="zFrom" min="1" inputmode="numeric"><span class="val">по</span><input type="number" id="zTo" min="1" inputmode="numeric"><button id="zAdd" class="grow" style="white-space:nowrap" title="Разделить зону пополам">＋ Зона</button></div>
+</section>
+<section class="card">
+  <h2>Точки зоны</h2>
+  <div id="pts"></div>
+  <div class="row"><button id="pAdd" class="main grow">＋ Точка в позиции курсора</button></div>
+</section>
+<section class="card">
+  <h2>Метки</h2>
+  <div id="marks"></div>
+  <div class="row"><button id="mAdd" class="grow">＋ Метка в позиции курсора</button></div>
+</section>
+<div class="hint">Здесь — точки, цвет, время, зоны и метки. Звук, «Аудио → сценарий», MIDI, дорожки розеток — в программе на компьютере; всё это в сценарии сохраняется. <span id="ver">исходники</span></div>
+
+<script src="host.js"></script>
+<script src="wled.js"></script>
+<script src="wled-mock.js"></script>
+<script src="scene.js"></script>
+<script src="render.js"></script>
+<script src="player.js"></script>
+<script src="library.js"></script>
+<script src="fleet.js"></script>
+<script>
+/* Упрощённый редактор для телефона (С-52). Открыт поверх пульта (iframe) — берёт его библиотеку и контроллеры. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem('signaly-light.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('signaly-light.' + k, JSON.stringify(v)); } catch (e) { /* нет хранилища */ } },
+  };
+  let pult = null; try { pult = window.parent !== window && window.parent.__pult || null; } catch (e) { pult = null; }
+  const lib = pult ? pult.lib : Library.createLibrary({ storage: Host.storage || window.localStorage });
+  const fleet = pult ? pult.fleet : Fleet.createFleet({ store: LS });
+  const player = Player.createPlayer({ tickMs: 40 });
+  let cur = null, zid = '', open = -1, pos = 0, proba = false;
+  const hist = []; let lastKey = '', lastAt = 0;
+  const fmt = (ms) => { ms = Math.max(0, Math.round(ms)); const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return m + ':' + s.toFixed(1).padStart(4, '0'); };
+  const say = (t, bad) => { $('status').textContent = t || ''; $('status').classList.toggle('bad', !!bad); };
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+  // ---------- правка: сразу в библиотеку; подряд по одному полю — одна отмена ----------
+  function commit(n, key, quiet) {
+    const now = Date.now();
+    if (!(key && key === lastKey && now - lastAt < 1500)) { hist.push(JSON.stringify(cur)); if (hist.length > 100) hist.shift(); }
+    lastKey = key || ''; lastAt = now;
+    save(n, quiet);
+  }
+  function save(n, quiet) {
+    try { cur = Scene.clone(lib.put(n)); } catch (e) { say('Не сохранено: ' + e.message, true); return; }
+    if (!cur.zones.some((z) => z.id === zid)) zid = cur.zones[0].id;
+    pos = Math.min(pos, cur.len);
+    player.load(cur);
+    if (proba && player.state !== 'play') player.seek(pos, { show: true });
+    if (quiet) { renderTop(); return; }
+    render();
+  }
+  function load(id) {
+    const s = lib.get(id) || lib.list()[0];
+    player.stop(); hist.length = 0; lastKey = ''; open = -1; pos = 0;
+    if (!s) { create(); return; }
+    cur = Scene.clone(s); zid = cur.zones[0].id; LS.set('mini.cur', cur.id);
+    player.load(cur); render();
+  }
+  function create() {
+    const d = fleet.selOnline()[0] || null, s = Scene.create({ leds: (d && d.client && d.client.count) || 60, devName: d ? fleet.name(d) : '', ip: d ? d.ip : '' });
+    let n = 1; while (lib.list().some((x) => x.name === 'Сценарий ' + n)) n++;
+    s.name = 'Сценарий ' + n; lib.put(s); load(s.id); say('Новый сценарий');
+  }
+
+  // ---------- экран ----------
+  const lookBg = (l) => (l.fx === 'off' || !l.bri ? '#000' : Scene.EFFECTS[l.fx].cols > 1 ? 'linear-gradient(90deg,' + l.c[0] + ',' + l.c[1] + ')' : l.fx === 'rainbow' ? 'linear-gradient(90deg,red,yellow,lime,aqua,blue,magenta)' : l.c[0]);
+  const dev = () => cur.zones.find((z) => z.id === zid).dev;
+  const leds = () => (cur.devices.find((d) => d.key === dev()) || cur.devices[0]).leds;
+  function draw() {
+    const cv = $('pv'), w = cv.clientWidth || 300, h = cv.clientHeight || 34, k = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(w * k)) { cv.width = Math.round(w * k); cv.height = Math.round(h * k); }
+    const c = cv.getContext('2d'); c.setTransform(k, 0, 0, k, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, w, h);
+    const n = leds(), px = Render.device(cur, dev(), Math.min(pos, cur.len - 1));
+    for (let i = 0; i < n; i++) { const v = px[i]; if (!v) continue; c.fillStyle = 'rgb(' + v.map(Math.round).join() + ')'; c.fillRect((i * w) / n, 2, w / n - 0.5, h - 4); }
+  }
+  function renderTop() {
+    const st = player.state;
+    $('play').textContent = st === 'play' ? '⏸' : '▶';
+    $('time').textContent = fmt(pos) + ' / ' + fmt(cur.len);
+    if (document.activeElement !== $('pos') || st === 'play') $('pos').value = Math.round((pos / cur.len) * 1000);
+    $('undo').disabled = !hist.length;
+    draw();
+  }
+  function render() {
+    const s = $('scn'); s.textContent = '';
+    lib.list().forEach((x) => { const o = el('option', '', x.name); o.value = x.id; s.appendChild(o); }); s.value = cur.id;
+    if (document.activeElement !== $('name')) $('name').value = cur.name;
+    if (document.activeElement !== $('len')) $('len').value = +(cur.len / 1000).toFixed(1);
+    $('end').value = cur.end;
+    $('info').textContent = (cur.audio && cur.audio.name ? '♪ звук «' + cur.audio.name + '» — играет на пульте. ' : '') + (cur.plugs.length ? 'Розеток в сценарии: ' + cur.plugs.length + '. ' : '') + (cur.devices.length > 1 ? 'Контроллеров: ' + cur.devices.length + '.' : '');
+    renderZones(); renderPts(); renderMarks(); renderTop();
+  }
+  function renderZones() {
+    const b = $('zones'); b.textContent = '';
+    cur.zones.forEach((z) => { const x = el('button', z.id === zid ? 'cur' : '', z.name); x.dataset.z = z.id; x.onclick = () => { zid = z.id; open = -1; render(); }; b.appendChild(x); });
+    const z = cur.zones.find((x) => x.id === zid);
+    if (document.activeElement !== $('zName')) $('zName').value = z.name;
+    if (document.activeElement !== $('zFrom')) $('zFrom').value = z.start + 1;
+    if (document.activeElement !== $('zTo')) $('zTo').value = z.stop;
+    $('zFrom').max = $('zTo').max = leds();
+    $('zDel').disabled = cur.zones.length < 2;
+  }
+  function slider(label, v, min, max, on, fv) {
+    const r = el('div', 'sl'), i = el('input'), t = el('span', 'val', fv ? fv(v) : String(v));
+    i.type = 'range'; i.min = min; i.max = max; i.value = v; i.addEventListener('input', () => { t.textContent = fv ? fv(+i.value) : i.value; on(+i.value); });
+    r.append(el('span', 'val', label), i, t);
+    return r;
+  }
+  function number(v, on) { const i = el('input'); i.type = 'number'; i.step = '0.1'; i.min = 0; i.inputMode = 'decimal'; i.value = +(v / 1000).toFixed(2); i.addEventListener('change', () => { const x = parseFloat(String(i.value).replace(',', '.')); if (isFinite(x)) on(Math.round(x * 1000)); }); return i; }
+  function renderPts() {
+    const box = $('pts'), arr = cur.tracks[zid] || []; box.textContent = '';
+    if (!arr.length) box.appendChild(el('div', 'hint', 'Точек нет — зона погашена.'));
+    const now = Scene.indexAt(arr, pos);
+    arr.forEach((k, i) => {
+      const p = el('div', 'pt' + (i === open ? ' open' : '') + (i === now ? ' now' : '')), h = el('button'), sw = el('i');
+      sw.style.background = lookBg(k.look);
+      h.append(el('span', 't', fmt(k.t)), sw, el('span', 'grow', Scene.EFFECTS[k.look.fx].name + (k.look.fx === 'off' ? '' : ' · ' + Math.round((k.look.bri * 100) / 255) + '%')), el('span', 'val', k.fade ? '⇢ ' + k.fade / 1000 + ' с' : ''));
+      h.onclick = () => { open = open === i ? -1 : i; if (open >= 0) seek(k.t); renderPts(); };
+      p.appendChild(h);
+      if (i === open) p.appendChild(form(k));
+      box.appendChild(p);
+    });
+  }
+  function form(k) {
+    const f = el('div', 'form'), at = [{ zid, t: k.t }], E = Scene.EFFECTS[k.look.fx];
+    const patch = (x, key, redraw) => { commit(Scene.ops.patchKeys(cur, at, x), key, !redraw); };
+    const mv = (t) => { const r = Scene.ops.moveKeys(cur, at, clamp(t, 0, cur.len - 1) - k.t); if (!r.keys.length) return; open = r.scenario.tracks[zid].findIndex((m) => m.t === r.keys[0].t); pos = r.keys[0].t; commit(r.scenario); };
+    const r1 = el('div', 'row'), tn = number(k.t, mv); tn.className = 'pTime';
+    r1.append(el('span', 'val', 'Время, с'), tn);
+    [[-100, '−0,1'], [100, '+0,1'], [1000, '+1']].forEach(([d, t]) => { const b = el('button', '', t); b.onclick = () => mv(k.t + d); r1.append(b); });
+    const r2 = el('div', 'row'), fx = el('select', 'grow pFx');
+    Scene.FX_ORDER.filter((x) => x !== 'wled' || k.look.fx === 'wled').forEach((id) => { const o = el('option', '', Scene.EFFECTS[id].name + (id === 'wled' ? ': ' + (k.look.wfx || '') : '')); o.value = id; fx.appendChild(o); });
+    fx.value = k.look.fx; fx.onchange = () => patch({ look: { fx: fx.value } }, '', true);
+    r2.append(fx); f.append(r1, r2);
+    if (E.cols) {
+      const r3 = el('div', 'row');
+      for (let c = 0; c < E.cols; c++) { const i = el('input'); i.type = 'color'; i.value = k.look.c[c].toLowerCase(); i.addEventListener('input', () => { const cc = [null, null]; cc[c] = i.value.toUpperCase(); patch({ look: { c: cc } }, 'c' + c); }); i.addEventListener('change', () => renderPts()); r3.append(i); }
+      ['#FFFFFF', '#FFB060', '#FF0000', '#00FF00', '#1E6BFF'].forEach((h) => { const b = el('button'); b.style.background = h; b.style.minWidth = '34px'; b.style.padding = 0; b.title = h; b.onclick = () => patch({ look: { c: [h, null] } }, '', true); r3.append(b); });
+      f.append(r3);
+    }
+    if (k.look.fx !== 'off') f.append(slider('Яркость', k.look.bri, 1, 255, (v) => patch({ look: { bri: v } }, 'bri'), (v) => Math.round((v * 100) / 255) + '%'));
+    if (E.sx) f.append(slider('Скорость', k.look.sx, 0, 255, (v) => patch({ look: { sx: v } }, 'sx')));
+    if (E.ix) f.append(slider(typeof E.ix === 'string' ? E.ix : 'Сила', k.look.ix, 0, 255, (v) => patch({ look: { ix: v } }, 'ix')));
+    const r4 = el('div', 'row'), fd = number(k.fade, (v) => patch({ fade: v }, '', true));
+    const cp = el('button', '', 'Копия на курсор'), rm = el('button', 'bad', 'Удалить');
+    cp.onclick = () => { if (Math.round(pos) === k.t) { say('Подвиньте курсор — копия встанет туда'); return; } addPoint(k.look, k.fade); };
+    rm.onclick = () => { open = -1; commit(Scene.ops.removeKeys(cur, at)); };
+    r4.append(el('span', 'val', 'Переход, с'), fd, cp, rm); f.append(r4);
+    return f;
+  }
+  function addPoint(look, fade) {
+    const t = clamp(Math.round(pos / 10) * 10, 0, cur.len - 1), n = Scene.ops.setKey(cur, zid, t, look, fade || 0);
+    open = n.tracks[zid].findIndex((m) => m.t === t); commit(n);
+  }
+  function renderMarks() {
+    const b = $('marks'); b.textContent = '';
+    cur.marks.forEach((m, i) => {
+      const r = el('div', 'row'), nm = el('input', 'grow'), st = el('input'), lb = el('label', 'val'), x = el('button', 'bad', '✕');
+      const set = (fn, key, quiet) => { const n = Scene.clone(cur); fn(n.marks[i], n); n.marks.sort((p, q) => p.t - q.t); commit(n, key, quiet); };
+      nm.type = 'text'; nm.maxLength = 40; nm.value = m.name; nm.addEventListener('input', () => set((y) => { y.name = nm.value; }, 'mark' + i, true));
+      st.type = 'checkbox'; st.checked = m.stop; st.onchange = () => set((y) => { y.stop = st.checked; });
+      lb.append(st, document.createTextNode(' ждать'));
+      x.onclick = () => { const n = Scene.clone(cur); n.marks.splice(i, 1); commit(n); };
+      r.append(number(m.t, (t) => set((y) => { y.t = clamp(t, 0, cur.len); })), nm, lb, x); b.appendChild(r);
+    });
+    if (!cur.marks.length) b.appendChild(el('div', 'hint', 'Метка — место для прыжка; «ждать» — сценарий остановится до кнопки «Дальше».'));
+  }
+
+  // ---------- проигрывание ----------
+  function seek(t) { pos = clamp(Math.round(t), 0, cur.len); player.seek(pos, { show: proba }); renderTop(); }
+  $('play').onclick = () => { if (player.state === 'play') { player.pause(); pos = player.time(); } else { if (pos >= cur.len) pos = 0; if (player.state !== 'wait') player.seek(pos); player.play(); } renderTop(); };
+  $('pos').addEventListener('input', () => { seek((+$('pos').value / 1000) * cur.len); });
+  $('pos').addEventListener('change', () => renderPts());
+  player.on((type, d) => {
+    if (type === 'wait') say('Метка «' + d.name + '»: ▶ — дальше');
+    if (type === 'state' && cur) { if (player.state !== 'play' && player.state !== 'stop') { pos = Math.min(player.time(), cur.len); renderPts(); } renderTop(); }
+    if (type === 'error') say('Контроллер не ответил', true);
+  });
+  (function frame() { if (cur && player.state === 'play') { pos = Math.min(player.time(), cur.len); renderTop(); } requestAnimationFrame(frame); })();
+  $('proba').onchange = () => {
+    proba = $('proba').checked;
+    if (proba && pult && pult.player.state === 'play') { proba = $('proba').checked = false; say('На пульте играет сценарий — сначала остановите его', true); return; }
+    player.setSink(proba ? Player.createWledSink((key) => { const d = fleet.resolve(cur.devices)[key]; return d && d.online ? d.client : null; }) : null);
+    if (proba) player.seek(pos, { show: true });
+    say(proba ? (fleet.selOnline().length ? 'Лента показывает то, что на экране' : 'Контроллер не на связи') : '', proba && !fleet.selOnline().length);
+  };
+
+  // ---------- кнопки ----------
+  $('scn').onchange = () => load($('scn').value);
+  $('new').onclick = create;
+  $('undo').onclick = () => { if (!hist.length) return; const s = JSON.parse(hist.pop()); lastKey = ''; open = -1; save(s); say('Отменено'); };
+  $('dup').onclick = () => { const c = lib.put(Scene.ops.copy(cur)); load(c.id); say('Сделана копия'); };
+  $('del').onclick = () => { if (!window.confirm('Удалить сценарий «' + cur.name + '»?')) return; lib.remove(cur.id); load(''); };
+  $('name').addEventListener('input', () => { const n = Scene.clone(cur); n.name = $('name').value; if (n.name.trim()) commit(n, 'name', true); });
+  $('name').addEventListener('change', render);
+  $('len').addEventListener('change', () => { const v = parseFloat($('len').value); if (v > 0) commit(Scene.ops.setLen(cur, Math.round(v * 1000))); });
+  $('end').onchange = () => { const n = Scene.clone(cur); n.end = $('end').value; commit(n); };
+  $('zName').addEventListener('input', () => { const n = Scene.clone(cur), z = n.zones.find((x) => x.id === zid); if (!$('zName').value.trim()) return; z.name = $('zName').value; commit(n, 'zname', true); renderZones(); });
+  const zRange = () => { const a = Math.round(+$('zFrom').value) - 1, b = Math.round(+$('zTo').value); return a >= 0 && b > a && b <= leds() ? [a, b] : null; };
+  const zSet = () => { const r = zRange(); if (!r) { say('Зона: номера от 1 до ' + leds() + ', «по» не меньше «с»', true); return; } const n = Scene.clone(cur), z = n.zones.find((x) => x.id === zid); if (z.start === r[0] && z.stop === r[1]) return; z.start = r[0]; z.stop = r[1]; say(''); commit(n); };
+  $('zFrom').addEventListener('change', zSet); $('zTo').addEventListener('change', zSet);
+  $('zAdd').onclick = () => {
+    const n = Scene.clone(cur), z = n.zones.find((x) => x.id === zid), id = Scene.newId('z');
+    // новая зона — вторая половина нынешней: сразу видно на ленте
+    const mid = Math.ceil((z.start + z.stop) / 2);
+    if (z.stop - z.start < 2) { say('Зона из одного светодиода — делить нечего', true); return; }
+    n.zones.push({ id, name: 'Зона ' + (n.zones.length + 1), dev: z.dev, start: mid, stop: z.stop }); z.stop = mid;
+    n.tracks[id] = Scene.clone(n.tracks[z.id] || []);
+    zid = id; open = -1; commit(n); say('Зона разделена пополам — границы можно поправить');
+  };
+  $('zDel').onclick = () => { if (cur.zones.length < 2) return; const n = Scene.clone(cur); n.zones = n.zones.filter((z) => z.id !== zid); delete n.tracks[zid]; open = -1; commit(n); };
+  $('pAdd').onclick = () => { const L = Scene.lookAt(cur, zid, Math.min(pos, cur.len - 1)); addPoint(L.k < 0 ? Scene.defaultLook('solid') : L.look, 0); };
+  $('mAdd').onclick = () => { const n = Scene.clone(cur); n.marks.push({ t: Math.round(pos), name: 'Метка ' + (n.marks.length + 1), stop: false }); n.marks.sort((a, b) => a.t - b.t); commit(n); };
+  function leave() { player.stop(); if (window.parent !== window && window.parent.__closeEditor) window.parent.__closeEditor(); else location.href = 'light.htm' + location.search; }
+  $('back').onclick = leave;
+  window.__back = () => { if (open >= 0) { open = -1; renderPts(); return true; } player.stop(); return false; };
+  window.addEventListener('resize', draw);
+
+  if (!pult) {
+    if (/[?&]mock\b/.test(location.search)) fleet.setFetch(WledMock.createMockFetch({ hosts: ['192.168.1.50'] }));
+    fleet.load(); if (fleet.fetch && !fleet.devices.length) fleet.add('192.168.1.50');
+    fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); fleet.start();
+  }
+  load((pult && LS.get('scnId', '')) || LS.get('mini.cur', ''));
+  window.__mini = { get cur() { return cur; }, get zid() { return zid; }, get pos() { return pos; }, lib, fleet, player, seek };
+})();
+</script>
+</body>
+</html>

@@ -1,2 +1,5 @@
 node_modules
 dist/
+windows/www/
+windows/out/
+android/www/

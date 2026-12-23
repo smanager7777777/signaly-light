@@ -1,0 +1,94 @@
+// Программа для Windows целиком (Electron): node tests/windows-smoke.mjs <путь к Svet.exe | electron> [папка windows — если electron]
+// Пакет «двойным щелчком», библиотека файлом, пульт играет сценарий со звуком на настоящий HTTP-контроллер (tests/fake-wled.js),
+// редактор — отдельным окном, второй запуск отдаёт файл первому, розетка без CORS, раздача на телефон.
+import { createRequire } from 'module';
+import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import http from 'http';
+import { spawn } from 'child_process';
+const require = createRequire(import.meta.url);
+let pw; try { pw = require('playwright'); } catch { pw = require('/opt/npm-tools/node_modules/playwright'); }
+const { createServer } = require('./fake-wled.js');
+const Scene = require('../scene.js'), Pack = require('../pack.js');
+const exe = path.resolve(process.argv[2]), dir = process.argv[3] ? [path.resolve(process.argv[3])] : [];
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'svet-'));
+const fail = (m) => { console.error('windows: FAIL —', m); process.exitCode = 1; };
+const until = async (fn, ms, what) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('не дождались: ' + what); await new Promise((r) => setTimeout(r, 100)); } };
+
+const wled = createServer(), addr = await wled.listen();
+// 4 с тишины с тоном — WAV
+const sr = 8000, n = sr * 4, wav = Buffer.alloc(44 + n * 2);
+wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(sr, 24); wav.writeUInt32LE(sr * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(n * 2, 40);
+for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(2000 * Math.sin(i / 3)), 44 + i * 2);
+const key = await Pack.hash(new Uint8Array(wav));
+const s = Scene.create({ name: 'Проба программы', leds: 60 });
+s.len = 3500; s.audio = { name: 'тон.wav', len: 4000, offset: 0, key };
+s.tracks.z1 = [{ t: 0, fade: 0, look: { fx: 'solid', c: ['#FF0000'], bri: 255 } }, { t: 1500, fade: 0, look: { fx: 'solid', c: ['#0000FF'], bri: 255 } }];
+const packFile = path.join(tmp, 'проба пакета.svetpack'), pack2 = path.join(tmp, 'второй.svetpack');
+fs.writeFileSync(packFile, Pack.build({ name: 'Проба', scenarios: [Scene.validate(s).scenario], media: [{ key, name: 'тон.wav', type: 'audio/wav', data: new Uint8Array(wav) }] }));
+const s2 = Scene.create({ name: 'Из второго' });
+fs.writeFileSync(pack2, Pack.build({ name: 'Второй', scenarios: [s2] }));
+
+const data = path.join(tmp, 'data');
+const args = [...dir, '--user-data-dir=' + data, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
+const env = Object.assign({}, process.env); delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE;
+const app = await pw._electron.launch({ executablePath: exe, args: [...args, packFile], env, timeout: 60000 });
+try {
+  const page = await app.firstWindow();
+  const errs = []; page.on('pageerror', (e) => errs.push(String(e))); page.on('dialog', (d) => d.accept());
+  await page.waitForFunction(() => window.__pult && window.__pult.lib.list().length === 1, null, { timeout: 15000 });
+  // контроллер — скрытым вводом IP (в проверке нет сети с mDNS)
+  if (await page.locator('#host').isVisible()) fail('ввод IP должен быть скрыт');
+  await page.locator('#ver').scrollIntoViewIfNeeded(); await page.hover('#ver'); await page.mouse.down(); await page.waitForTimeout(1500); await page.mouse.up();
+  await page.fill('#host', addr); await page.click('#connect');
+  await page.waitForFunction(() => window.__pult.fleet.selOnline().length === 1, null, { timeout: 8000 });
+  // пуск: звук из пакета, свет на контроллере
+  await page.click('#scnPlay');
+  await until(() => { const g = wled.dev.state.seg[0]; return g.on && g.col[0].join() === '255,0,0'; }, 4000, 'красный на ленте');
+  await page.waitForFunction(() => { const a = document.getElementById('scnAudio'); return !a.paused && a.currentTime > 0.3; }, null, { timeout: 5000 }).catch(() => fail('звук сценария не играет'));
+  await until(() => wled.dev.state.seg[0].col[0].join() === '0,0,255', 5000, 'синий на ленте');
+  const drift = await page.evaluate(() => Math.abs(window.__pult.player.time() - document.getElementById('scnAudio').currentTime * 1000));
+  if (drift > 150) fail('звук и свет разошлись на ' + Math.round(drift) + ' мс');
+  await page.waitForFunction(() => window.__pult.player.state === 'end', null, { timeout: 6000 });
+  // библиотека — файлом программы
+  const libFile = path.join(data, 'library.svet.json');
+  if (!fs.readFileSync(libFile, 'utf8').includes('Проба программы')) fail('нет файла библиотеки');
+  // редактор — отдельным окном; правка видна на пульте
+  const [ed] = await Promise.all([app.waitForEvent('window'), page.locator('#toEditor').evaluate((a) => a.click())]);
+  await ed.waitForFunction(() => window.__ed && window.__ed.cur && window.__ed.audio.name === 'тон.wav', null, { timeout: 15000 }).catch(() => fail('редактор не открыл звук сценария'));
+  await ed.fill('#name', 'Поправлено'); await page.waitForFunction(() => window.__pult.lib.list().some((x) => x.name === 'Поправлено'), null, { timeout: 5000 }).catch(() => fail('правка редактора не дошла до пульта'));
+  if (app.windows().length !== 2) fail('окон ' + app.windows().length);
+  // второй запуск с файлом — открывает его в уже работающей программе
+  const p2 = spawn(exe, [...args, pack2], { env, stdio: 'ignore' });
+  const code = await new Promise((r) => { const t = setTimeout(() => { p2.kill(); r('завис'); }, 15000); p2.on('exit', (c) => { clearTimeout(t); r(c); }); });
+  if (code !== 0) fail('второй запуск: ' + code);
+  await page.waitForFunction(() => window.__pult.lib.list().some((x) => x.name === 'Из второго'), null, { timeout: 8000 }).catch(() => fail('второй пакет не открылся'));
+  // устройство без CORS читается (Tasmota)
+  const nc = createServer({ cors: false }), na = await nc.listen();
+  if (await page.evaluate((a) => fetch('http://' + a + '/json/info').then((r) => r.ok, () => false), na) !== true) fail('ответ без CORS не читается');
+  nc.close();
+  // раздать на телефон
+  let got = 0;
+  const phone = http.createServer((q, r) => { q.on('data', (c) => { got += c.length; }); q.on('end', () => r.end('{}')); });
+  await new Promise((r) => phone.listen(0, '127.0.0.1', r));
+  const sent = await page.evaluate(async (port) => { const p = await window.__pult.packs.all(); await Host.sendTo({ ip: '127.0.0.1', port }, p.bytes, p.name); return [p.bytes.length, p.sounds]; }, phone.address().port);
+  if (got !== sent[0] || sent[1] !== 1) fail('раздача: ' + got + ' из ' + sent);
+  phone.close();
+  // сеть: mDNS и подсети отвечают без ошибок; автозапуск — только у установленной программы
+  const net = await page.evaluate(async () => [Array.isArray(await Host.mdns('_wled._tcp', 500)), Array.isArray(await Host.subnets()), await Host.autostart(), Host.version, Host.kind]);
+  if (!net[0] || !net[1] || net[4] !== 'windows') fail('сеть: ' + JSON.stringify(net));
+  console.log('windows: версия ' + net[3] + ', автозапуск ' + net[2]);
+  if (process.platform === 'win32' && !dir.length) {
+    if (net[2] !== true) fail('после первого запуска автозапуск не включён');
+    if (await page.evaluate(() => Host.autostart(false)) !== false) fail('автозапуск не выключается');
+    // системный звук без окна выбора: дорожка есть (на сервере проверки может не быть звуковой карты — тогда только сообщить)
+    console.log('windows: системный звук — ' + await page.evaluate(() => navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }).then((m) => { const k = m.getAudioTracks().length; m.getTracks().forEach((t) => t.stop()); return 'дорожек ' + k; }, (e) => 'ошибка ' + e.name + ': ' + e.message)));
+  }
+  if (process.env.SHOT) { await page.screenshot({ path: process.env.SHOT + '-pult.png', fullPage: true }); await ed.screenshot({ path: process.env.SHOT + '-editor.png' }); }
+  if (errs.length) fail('ошибки страницы: ' + errs.join(' | '));
+} catch (e) { fail(e.stack || e); }
+await app.close().catch(() => {});
+wled.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows ещё держит файлы */ }
+if (!process.exitCode) console.log('windows: OK');
+process.exit();

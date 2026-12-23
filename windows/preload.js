@@ -1,0 +1,24 @@
+// Мост страниц к программе: window.SvetNative (host.js). Страницы не видят Node — только эти команды.
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+const call = (ch, ...a) => ipcRenderer.invoke('svet', ch, ...a).then((r) => { if (r && r.error) throw new Error(r.error); return r ? r.value : undefined; });
+const on = (ch) => (fn) => { ipcRenderer.on('svet:' + ch, (e, x) => fn(x)); };
+contextBridge.exposeInMainWorld('SvetNative', {
+  kind: 'windows',
+  info: () => call('info'),
+  mdns: (service, ms) => call('mdns', service, ms),
+  subnets: () => call('subnets'),
+  // библиотека сценариев — файлом программы (не в памяти браузера): без предела 5 МБ и с ежедневными копиями
+  libGet: () => ipcRenderer.sendSync('svet:libGet'),
+  libSet: (text) => ipcRenderer.sendSync('svet:libSet', text),
+  onLib: on('lib'),
+  awake: (v) => call('awake', !!v),
+  savePack: (name, bytes) => call('savePack', name, bytes),
+  packReady: () => call('packReady'),
+  onPack: on('pack'),
+  sendFind: () => call('sendFind'),
+  sendTo: (to, bytes, name) => call('sendTo', to, bytes, name),
+  onSendProgress: on('sendProgress'),
+  autostart: (v) => call('autostart', v),
+  open: (page) => call('open', page),
+});

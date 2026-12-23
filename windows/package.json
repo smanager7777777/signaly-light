@@ -1,0 +1,31 @@
+{
+  "name": "svet",
+  "productName": "Свет",
+  "version": "0.5.0",
+  "description": "Свет для адресной ленты (WLED): пульт и редактор сценариев",
+  "author": "smanager7777777",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.signaly.svet",
+    "directories": { "output": "out" },
+    "files": ["main.js", "preload.js", "mdns.js", "send.js", "icon.png", "www/**"],
+    "electronLanguages": ["ru", "en-US"],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "icon.png", "executableName": "Svet", "signAndEditExecutable": true },
+    "nsis": {
+      "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": "always", "createStartMenuShortcut": true,
+      "shortcutName": "Свет", "uninstallDisplayName": "Свет ${version}", "language": "1049", "installerLanguages": ["ru_RU"], "deleteAppDataOnUninstall": false,
+      "artifactName": "Svet-setup-${version}.exe", "runAfterFinish": true
+    },
+    "fileAssociations": [{ "ext": "svetpack", "name": "Пакет света", "description": "Пакет сценариев «Свет»", "role": "Editor" }]
+  }
+}
