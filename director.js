@@ -53,13 +53,13 @@
     ], 33);
     const tops = L.parts.filter((x) => x.lv === 4), lastTop = tops.length > 1 ? tops[tops.length - 1].i : -1;
 
-    add('bed', 'Живой фон', 'curve', 'bed', { src: { curve: 'energy' }, p: { size: pick([0.35, 0.55, 0.75], 1), time: quiet ? 12 : 6 }, col: 'grad', bri: quiet ? 28 : 15, follow: quiet ? 45 : 70, prio: 0 });
+    add('bed', 'Живой фон', 'curve', 'bed', { src: { curve: 'energy' }, p: { size: pick([0.35, 0.55, 0.75], 1), time: quiet ? 12 : 6 }, col: 'grad', bri: quiet ? 26 : 16, follow: quiet ? 45 : 70, prio: 0 });
     L.parts.forEach((x) => {
       const { i, p, lv, d } = x, li = letters.indexOf(p.label), r2 = p.rep % 2, noLead = d.lead + d.vocal < 0.12, k = KICK[li % KICK.length], sn = SNARE[(li + (k.where.pos === 'edges' ? 1 : 0)) % SNARE.length], ld = LEAD[li % LEAD.length];
       const sn2 = sn.where.pos === k.where.pos ? SNARE.find((q) => q.where.pos !== k.where.pos) : sn; // бочка и малый — в разных местах
       // повтор: та же картинка, но в зеркале или с обратным ходом
       const vary = (q) => (r2 ? Object.assign({}, q, { where: Object.assign({}, q.where, q.where.pos === 'pitch' ? { mirror: !q.where.mirror } : {}) }) : q);
-      if (d.chord > 0.02) put('chord', 'Аккорды — цвет', 'chord', 'wash', { col: 'pitch', bri: [22, 18, 14, 12, 12][lv], p: { size: 1, time: lv < 2 ? 4 : 2, dir: 'alt' }, dec: lv < 2 ? 6000 : 2500, follow: 25, prio: 1, gap: lv < 2 ? 900 : 350 }, i);
+      if (d.chord > 0.02) put('chord', 'Аккорды — цвет', 'chord', 'wash', { mix: 'over', col: 'pitch', bri: [22, 19, 15, 13, 12][lv], p: { size: 1, time: lv < 2 ? 4 : 2, dir: 'alt' }, dec: lv < 2 ? 6000 : 2500, follow: 25, prio: 1, gap: lv < 2 ? 900 : 350 }, i);
       if (d.bass > 0.05 && lv > 0) put('bass', 'Бас', 'bass', 'note', { col: 'second', bri: [0, 28, 38, 42, 44][lv], p: { size: 0.3, hold: true, glide: 40 }, where: { pos: 'pitch', mirror: true }, att: 25, dec: 220, prio: 2 }, i);
       if (d.vocal > 0.05) put('vocal', 'Голос', 'vocal', 'note', { col: 'accent', bri: lv > 2 ? 58 : 66, p: { size: lv < 2 ? 0.3 : 0.2, hold: true, glide: 60 }, where: { a: 0.12, b: 0.88, pos: 'pitch' }, att: lv < 2 ? 120 : 60, dec: lv < 2 ? 700 : 400, prio: 4, mix: 'max' }, i);
       if (d.lead > 0.05) { const q = lv < 2 ? { fx: 'note', p: { size: 0.16, hold: true, glide: 60 }, where: { pos: 'pitch', mirror: !!r2 }, att: 70, dec: 800 } : vary(ld); put('lead', 'Мелодия', 'lead', q.fx, Object.assign({ col: 'pitch', bri: [62, 70, 74, 72, 70][lv], prio: 5, mix: 'max' }, q), i); }
@@ -72,7 +72,7 @@
       if (d.tom > 0.02) put('tom', 'Томы', 'tom', 'note', { col: 'second', bri: 75, p: { size: 0.18 }, where: { pos: 'step' }, dec: 240, prio: 6 }, i);
       // нет ни ударных, ни мелодии — дышать по долям; удары без мелодии наверху — шаги по тактам
       if (noLead && d.kick + d.snare < 0.1) put('breath', 'Дыхание', 'curve', 'breathe', { src: { curve: 'loud' }, col: 'main', bri: 18, p: { time: 4 }, follow: 50, prio: 0 }, i);
-      else if (noLead && lv >= 3) put('bar', 'Такт — ход цвета', 'bar', 'wash', { col: 'grad', bri: 20, p: { size: 1, time: 2, dir: 'alt' }, where: { pos: 'step' }, dec: 1500, prio: 1 }, i);
+      else if (noLead && lv >= 3) put('bar', 'Такт — ход цвета', 'bar', 'wash', { mix: 'over', col: 'grad', bri: 13, p: { size: 1, time: 2, dir: 'alt' }, where: { pos: 'step' }, dec: 1500, prio: 1 }, i);
       if (lv === 4 && i === lastTop) { // последний сильный повтор — самый богатый
         put('last', 'Последний раз — волны на малый', 'snare', 'wave', { col: 'hot', bri: 40, p: { size: 0.18, time: 1 }, where: { pos: 'center', mirror: true }, prio: 5 }, i);
       }

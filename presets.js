@@ -17,7 +17,7 @@
   const LIST = [
     { id: 'uni', name: 'Универсальный', note: 'Барабаны, бас и мелодия — каждый по-своему, сбросы — вся лента', rules: [
       bed(),
-      R('chord', 'Аккорды — тихая заливка', 'chord', 'wash', { col: 'pitch', bri: 14, p: { size: 1, time: 2, dir: 'alt' }, dec: 2500, follow: 30, prio: 1, gap: 400 }),
+      R('chord', 'Аккорды — тихая заливка', 'chord', 'wash', { mix: 'over', col: 'pitch', bri: 14, p: { size: 1, time: 2, dir: 'alt' }, dec: 2500, follow: 30, prio: 1, gap: 400 }),
       R('bass', 'Бас — тёмные пятна по высоте', 'bass', 'note', { col: 'second', bri: 42, p: { size: 0.3, hold: true, glide: 40 }, where: { pos: 'pitch', mirror: true }, att: 25, dec: 220, prio: 2 }),
       R('lead', 'Мелодия — светлая точка по высоте', 'lead', 'note', { col: 'pitch', bri: 78, p: { size: 0.09, hold: true, glide: 30 }, where: { pos: 'pitch' }, att: 12, dec: 260, prio: 5, mix: 'max' }),
       R('vocal', 'Голос — мягкий свет', 'vocal', 'note', { col: 'accent', bri: 55, p: { size: 0.22, hold: true, glide: 60 }, where: { pos: 'pitch' }, att: 70, dec: 420, prio: 4, mix: 'max' }),
@@ -39,7 +39,7 @@
     ] },
     { id: 'melody', name: 'Мелодия', note: 'Ноты рисуют линию по ленте, барабаны едва заметны', simple: { calm: 60, melody: 75, density: 50, dyn: 55 }, rules: [
       bed({ bri: 14, p: { size: 0.8, time: 10 } }),
-      R('chord', 'Аккорды — смена цвета', 'chord', 'wash', { col: 'pitch', bri: 22, p: { size: 1, time: 3, dir: 'alt' }, dec: 4000, follow: 20, prio: 1, gap: 500 }),
+      R('chord', 'Аккорды — смена цвета', 'chord', 'wash', { mix: 'over', col: 'pitch', bri: 22, p: { size: 1, time: 3, dir: 'alt' }, dec: 4000, follow: 20, prio: 1, gap: 500 }),
       R('bass', 'Бас — дно', 'bass', 'note', { col: 'main', bri: 38, p: { size: 0.4, hold: true, glide: 60 }, where: { pos: 'pitch', mirror: true }, att: 50, dec: 400, prio: 2 }),
       R('lead', 'Мелодия — точка по высоте', 'lead', 'note', { col: 'pitch', bri: 95, p: { size: 0.08, hold: true, glide: 45 }, where: { pos: 'pitch' }, att: 15, dec: 600, prio: 6, mix: 'max' }),
       R('trail', 'Мелодия — отзвук искрами', 'lead', 'sparks', { col: 'pitch', bri: 35, p: { count: 4, size: 0.18 }, where: { pos: 'pitch' }, dec: 700, prio: 3 }),
@@ -49,11 +49,11 @@
       crash({ bri: 40 }), build({ bri: 45 }), dropWave({ bri: 80 }), drop({ bri: 80, dec: 1800, col: 'accent' }), stop({ bri: 85 }),
     ] },
     { id: 'calm', name: 'Спокойный', note: 'Медленные волны и дыхание, без вспышек', simple: { calm: 80, melody: 60, density: 35, dyn: 45 }, rules: [
-      bed({ bri: 34, p: { size: 0.9, time: 14 } }),
+      bed({ bri: 26, p: { size: 0.9, time: 14 } }),
       R('breath', 'Дыхание с музыкой', 'curve', 'breathe', { src: { curve: 'loud' }, col: 'main', bri: 16, p: { time: 8 }, follow: 60, prio: 0 }),
-      R('chord', 'Аккорды — цвет медленно меняется', 'chord', 'wash', { col: 'pitch', bri: 26, p: { size: 1, time: 6, dir: 'alt' }, dec: 7000, follow: 20, prio: 1, gap: 1200 }),
-      R('lead', 'Мелодия — мягкие пятна', 'lead', 'note', { col: 'pitch', bri: 48, p: { size: 0.24, hold: true, glide: 90 }, where: { pos: 'pitch' }, att: 160, dec: 1100, prio: 4, mix: 'max', gap: 220 }),
-      R('vocal', 'Голос — тёплый свет', 'vocal', 'note', { col: 'accent', bri: 50, p: { size: 0.36, hold: true, glide: 90 }, where: { pos: 'pitch' }, att: 200, dec: 1200, prio: 4, mix: 'max', gap: 220 }),
+      R('chord', 'Аккорды — цвет медленно меняется', 'chord', 'wash', { mix: 'over', col: 'pitch', bri: 27, p: { size: 1, time: 6, dir: 'alt' }, dec: 7000, follow: 20, prio: 1, gap: 1200 }),
+      R('lead', 'Мелодия — мягкие пятна', 'lead', 'note', { col: 'pitch', bri: 70, p: { size: 0.24, hold: true, glide: 90 }, where: { pos: 'pitch' }, att: 160, dec: 1100, prio: 4, mix: 'max', gap: 220 }),
+      R('vocal', 'Голос — тёплый свет', 'vocal', 'note', { col: 'accent', bri: 68, p: { size: 0.36, hold: true, glide: 90 }, where: { pos: 'pitch' }, att: 200, dec: 1200, prio: 4, mix: 'max', gap: 220 }),
       R('part', 'Новая часть — волна', 'part', 'wave', { col: 'second', bri: 45, p: { size: 0.7, time: 6 }, where: { pos: 'center', mirror: true }, prio: 5, follow: 0 }),
       drop({ bri: 55, col: 'accent', att: 250, dec: 3500, duck: 20 }), stop({ bri: 60, att: 200, dec: 300 }),
     ] },
@@ -71,7 +71,7 @@
     ] },
     { id: 'beat', name: 'Только ритм', note: 'Когда мелодии нет: шаги по долям, волны, искры', simple: { calm: 45, melody: 30, density: 50, dyn: 60 }, rules: [
       bed({ bri: 12 }),
-      R('bar', 'Такт — заливка', 'bar', 'wash', { col: 'grad', bri: 24, p: { size: 1, time: 2, dir: 'alt' }, dec: 1500, prio: 1, where: { pos: 'step' } }),
+      R('bar', 'Такт — заливка', 'bar', 'wash', { mix: 'over', col: 'grad', bri: 24, p: { size: 1, time: 2, dir: 'alt' }, dec: 1500, prio: 1, where: { pos: 'step' } }),
       R('kick', 'Бочка — шагами', 'kick', 'pulse', { col: 'main', bri: 85, p: { size: 0.28 }, where: { pos: 'step' }, dec: 240, prio: 6, duck: 25 }),
       R('snare', 'Малый — волна от центра', 'snare', 'wave', { col: 'accent', bri: 80, p: { size: 0.25, time: 0.9 }, where: { pos: 'center', mirror: true }, prio: 6 }),
       R('hat', 'Тарелки — бегущие точки', 'hat', 'note', { col: 'hot', bri: 34, p: { size: 0.04 }, where: { pos: 'step' }, dec: 120, prio: 3 }),

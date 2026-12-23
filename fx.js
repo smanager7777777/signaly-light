@@ -155,7 +155,7 @@
     });
     const pitchPos = (tr, p) => { const r = range[tr]; return p < 0 || !r ? 0.5 : clamp((p - r[0]) / (r[1] - r[0]), 0, 1); };
 
-    const layers = preset.rules.map((r, i) => ({ r, i, seed: seedOf(r.id) & 0xFFFF, gain: (r.bri / 100) * groupGain(r), voices: [], maxLife: 0, lastT: -1e9, count: 0, prev: null, a: Math.round(r.where.a * n), b: Math.max(Math.round(r.where.a * n) + 1, Math.round(r.where.b * n)) }))
+    const layers = preset.rules.map((r, i) => ({ r, i, seed: seedOf(r.id) & 0xFFFF, gain: Math.pow(r.bri / 100, 1.6) * groupGain(r) /* проценты — на глаз: светодиод на 10 % тока выглядит как треть яркости */, voices: [], maxLife: 0, lastT: -1e9, count: 0, prev: null, a: Math.round(r.where.a * n), b: Math.max(Math.round(r.where.a * n) + 1, Math.round(r.where.b * n)) }))
       .filter((L) => L.r.on && !(mute && mute[L.r.id]) && (!solo || solo === L.r.id)).sort((x, y) => x.r.prio - y.r.prio || x.i - y.i);
     const partIn = (r, i) => i >= 0 && !!sc.parts[i] && (!r.src.parts.length || r.src.parts.includes(sc.parts[i].kind)) && (!r.src.at.length || r.src.at.includes(i));
     const partOk = (r, t) => (!r.src.parts.length && !r.src.at.length) || partIn(r, sc.partAt(t));
@@ -212,7 +212,7 @@
     layers.forEach((L) => { if (SOURCES[L.r.src.tr].kind !== 'curve') eventsOf(L.r).forEach((e) => add(L, e)); });
 
     // ---------- рисование ----------
-    const acc = new Float32Array(n * 3);
+    const acc = new Float32Array(n * 3), washB = new Float32Array(n * 3), washC = new Float32Array(n);
     const ease = (x) => 1 - (1 - x) * (1 - x), smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
     function env(v, a) {
       if (a < 0) return 0;
@@ -273,7 +273,7 @@
         const p = clamp(a / v.span, 0, 1.2), k = v.amp;
         const far = mir ? 1 : Math.max(X, 1 - X) || 1, front = p * (far + 0.25);
         const tail = clamp((v.end - t) / Math.max(200, v.span * 0.5), 0, 1);
-        for (let i = 0; i < N; i++) { let u = U(i); if (!mir && v.dir < 0) u = 1 - u; const s = clamp((front - dist(u, r.p.dir === 'fwd' || r.p.dir === 'back' || (r.p.dir === 'alt' && !mir) ? 0 : X, full)) / 0.25, 0, 1); put(A + i, v.c, k * s * tail, m === 'add' ? 'over' : m); }
+        for (let i = 0; i < N; i++) { let u = U(i); if (!mir && v.dir < 0) u = 1 - u; const s = clamp((front - dist(u, r.p.dir === 'fwd' || r.p.dir === 'back' || (r.p.dir === 'alt' && !mir) ? 0 : X, full)) / 0.25, 0, 1); if (s <= 0) continue; const j = (A + i) * 3, z = 1 - s, q = k * tail * s; washC[A + i] = washC[A + i] * z + s * tail; washB[j] = washB[j] * z + v.c[0] * q; washB[j + 1] = washB[j + 1] * z + v.c[1] * q; washB[j + 2] = washB[j + 2] * z + v.c[2] * q; } // новый цвет закрывает прежний, а не складывается с ним
       } else if (fx === 'strobe') {
         if (a > v.hold + v.att + v.dec) return;
         const span = v.hold || v.dec, hz = r.p.rate * (v.hold ? 0.45 + 0.75 * clamp(a / span, 0, 1) : 1), ph = (a / 1000) * hz % 1; // в нарастании — всё чаще
@@ -338,7 +338,9 @@
           let k = 0; for (let i = lo; i <= hi; i++) { const v = V[i]; if (v.end > t) k = Math.max(k, Math.min(1, v.amp) * env(v, t - v.t)); }
           if (k > 0) { const z = 1 - (r.duck / 100) * k; for (let i = L.a * 3; i < L.b * 3; i++) acc[i] *= z; }
         }
+        const wash = r.fx === 'wash'; if (wash) { washB.fill(0); washC.fill(0); }
         for (let i = lo; i <= hi; i++) if (V[i].end > t) { drawHit(L, V[i], t); live++; }
+        if (wash) for (let i = L.a; i < L.b; i++) { const j = i * 3; if (r.mix === 'max') { for (let c = 0; c < 3; c++) if (washB[j + c] > acc[j + c]) acc[j + c] = washB[j + c]; } else { if (r.mix === 'over') { const z = 1 - 0.85 * washC[i]; acc[j] *= z; acc[j + 1] *= z; acc[j + 2] *= z; } acc[j] += washB[j]; acc[j + 1] += washB[j + 1]; acc[j + 2] += washB[j + 2]; } }
       }
       const g = strength(t);
       for (let i = 0; i < n * 3; i += 3) { // не упираться в потолок грубо: сохранить оттенок, избыток — чуть в белый
