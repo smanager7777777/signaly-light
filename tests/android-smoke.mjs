@@ -31,11 +31,14 @@ try {
   const device = (await pw._android.devices())[0];
   const view = await device.webView({ pkg: PKG }, { timeout: 60000 });
   const page = await view.page();
-  const dialogs = []; page.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
   await page.waitForFunction(() => window.__pult && window.__pult.finder, null, { timeout: 60000 });
   const info = await page.evaluate(async () => ({ kind: Host.kind, ver: Host.version, name: Host.name, nets: await Host.subnets(), mdns: await Host.mdns('_wled._tcp', 800), ua: navigator.userAgent.replace(/.*(Chrome\/\d+).*/, '$1'), secure: isSecureContext, top: document.querySelector('h1').getBoundingClientRect().top }));
   console.log('android:', JSON.stringify(info));
   if (info.kind !== 'android' || !info.ver || !Array.isArray(info.mdns) || !info.nets.length) fail('мост: ' + JSON.stringify(info));
+  // Wi-Fi эмулятора поднимается не сразу
+  const t0 = Date.now(), up = await until(() => page.evaluate((a) => Host.fetch('http://' + a + '/json/info').then((x) => x.ok, () => false), addr), 90000, 'сеть эмулятора');
+  console.log('android: сеть готова через ' + Math.round((Date.now() - t0) / 1000) + ' с');
+  if (!up) console.log(adb('shell', 'dumpsys connectivity | grep -i "NetworkAgentInfo" | cut -c1-300; ip addr | grep "inet "; ping -c1 -W2 10.0.2.2'));
   // сеть: обычный путь WebView и запасной через плагин, запись файла в контроллер (FormData)
   const net = await page.evaluate(async (a) => {
     const r = {}, u = 'http://' + a + '/json/info';
@@ -57,8 +60,9 @@ try {
   await page.waitForFunction(() => /Жду пакет/.test(document.getElementById('packMsg').textContent), null, { timeout: 8000 }).catch(() => fail('приём не включился'));
   const l = await sender.find({ noMdns: true, port: 47899, ips: ['127.0.0.1'] });
   if (l.length !== 1) fail('компьютер не видит телефон'); else await sender.send(l[0], new Uint8Array(fs.readFileSync(file)), 'проба.svetpack');
+  await page.waitForFunction(() => document.getElementById('packAsk').style.display !== 'none', null, { timeout: 10000 }).catch(() => fail('не спросил перед открытием'));
+  await page.evaluate(() => document.getElementById('packYes').click());
   await page.waitForFunction(() => window.__pult.lib.list().length === 1, null, { timeout: 10000 }).catch(() => fail('пакет не открылся'));
-  if (!dialogs.length) fail('не спросил перед открытием');
   // «Открыть в…»: файл из медиатеки (content://), приложение уже открыто
   await page.evaluate(() => { const l = window.__pult.lib; l.remove(l.list()[0].id); });
   adb('push', file, '/data/local/tmp/proba.svetpack');

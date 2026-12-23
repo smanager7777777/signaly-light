@@ -54,14 +54,16 @@
   <h2>Сценарий</h2>
   <div class="row"><input type="text" id="name" class="grow" maxlength="80" placeholder="Название"></div>
   <div class="row"><span class="val">Длина, с</span><input type="number" id="len" min="1" max="14400" step="1" inputmode="decimal"><select id="end" class="grow" aria-label="В конце"><option value="hold">в конце — оставить</option><option value="loop">по кругу</option><option value="off">в конце — погасить</option></select></div>
-  <div class="row"><label class="grow"><input type="checkbox" id="proba"> Проба на ленте</label><button id="dup">Копия</button><button id="del" class="bad">Удалить</button></div>
+  <div class="row"><label class="grow"><input type="checkbox" id="proba"> Проба на ленте</label></div>
+  <div class="row"><button id="dup" class="grow">Копия сценария</button><button id="del" class="bad">Удалить</button></div>
   <div id="info" class="hint"></div>
 </section>
 <section class="card">
   <h2>Зоны</h2>
   <div class="chips" id="zones"></div>
   <div class="row"><input type="text" id="zName" class="grow" maxlength="40" placeholder="Название зоны"><button id="zDel" class="bad" title="Удалить зону">✕</button></div>
-  <div class="row"><span class="val">№ с</span><input type="number" id="zFrom" min="1" inputmode="numeric"><span class="val">по</span><input type="number" id="zTo" min="1" inputmode="numeric"><button id="zAdd" class="grow" style="white-space:nowrap" title="Разделить зону пополам">＋ Зона</button></div>
+  <div class="row"><span class="val">№ с</span><input type="number" id="zFrom" min="1" inputmode="numeric"><span class="val">по</span><input type="number" id="zTo" min="1" inputmode="numeric"></div>
+  <div class="row"><button id="zAdd" class="grow">＋ Зона (разделить эту пополам)</button></div>
 </section>
 <section class="card">
   <h2>Точки зоны</h2>

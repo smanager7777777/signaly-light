@@ -212,6 +212,7 @@
     <button id="packShare" class="grow" style="display:none">Отправить файлом…</button>
   </div>
   <div id="sendList" style="display:grid;gap:6px;margin-top:8px"></div>
+  <div id="packAsk" style="display:none;margin-top:8px"><div id="packAskT"></div><div class="row" style="margin-top:8px"><button id="packYes" class="main grow">Открыть</button><button id="packNo" class="grow">Не надо</button></div></div>
   <div id="packMsg" class="hint"></div>
   <div class="hint">Пакет <code>.svetpack</code> — один файл: сценарии, их звук, розетки и быстрые сцены. Одинаковый для компьютера и телефона.</div>
 </section>
@@ -1589,12 +1590,22 @@
     $('packRecv').textContent = recvOn ? 'Не ждать' : 'Получить с компьютера'; $('packRecv').classList.toggle('cur', recvOn);
   }
   $('packRecv').onclick = () => { const v = !recvOn; setRecv(v).then(() => { if (!v) packMsg(''); }); };
+  // вопрос прямо на странице: системное окно перекрыло бы пульт во время показа
+  let askDone = null;
+  function ask(t) {
+    if (askDone) askDone(false);
+    $('packAskT').textContent = t; $('packAsk').style.display = ''; packMsg('');
+    if (!document.body.classList.contains('locked')) $('packCard').scrollIntoView({ block: 'center' });
+    return new Promise((res) => { askDone = (v) => { askDone = null; $('packAsk').style.display = 'none'; res(v); }; });
+  }
+  $('packYes').onclick = () => askDone && askDone(true);
+  $('packNo').onclick = () => askDone && askDone(false);
   async function incoming(x) {
     if (x.error) { packMsg('Пакет не открыт: ' + x.error, true); return; }
     try {
       if (x.from) {
         const p = await Pack.parse(x.bytes); setRecv(false);
-        if (!window.confirm('Пакет с компьютера «' + x.from + '»: сценариев ' + p.scenarios.length + ', звуков ' + p.media.length + '. Открыть?')) { packMsg('Пакет не открыт'); return; }
+        if (!await ask('Пришёл пакет с компьютера «' + x.from + '»: сценариев ' + p.scenarios.length + ', звуков ' + p.media.length + '.')) { packMsg('Пакет не открыт'); return; }
       }
       await openBytes(x.bytes, x.name);
       $('packCard').scrollIntoView({ block: 'center' });

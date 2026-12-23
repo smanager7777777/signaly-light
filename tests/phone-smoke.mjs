@@ -9,7 +9,7 @@ const Scene = require('../scene.js'), Pack = require('../pack.js');
 const dir = process.argv[3] ? path.resolve(process.argv[3]) : path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const browser = await pw.chromium.launch({ executablePath: process.argv[2] || '/usr/bin/google-chrome', args: ['--no-sandbox', '--allow-file-access-from-files', '--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage({ viewport: { width: 400, height: 850 }, hasTouch: true });
-const errs = [], dialogs = []; page.on('pageerror', (e) => errs.push(String(e))); page.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
+const errs = []; page.on('pageerror', (e) => errs.push(String(e)));
 const fail = (m) => { console.error('phone: FAIL —', m); process.exitCode = 1; };
 const W = (fn, arg, t, what) => page.waitForFunction(fn, arg, { timeout: t || 6000 }).catch(() => fail(what || String(fn)));
 const s = Scene.create({ name: 'С компьютера', leds: 60 });
@@ -45,8 +45,10 @@ for (const id of ['host', 'packSend', 'sndCap']) if (await page.locator('#' + id
 // получить с компьютера: вопрос → сценарий и сцена на месте
 await page.click('#packRecv'); await W(() => window.__log.includes('recv'));
 await page.evaluate(() => window.__give('ПК'));
+await page.locator('#packAsk').waitFor({ state: 'visible', timeout: 5000 }).catch(() => fail('нет вопроса перед открытием'));
+if (!/ПК.*сценариев 1/.test(await page.textContent('#packAskT')) || await page.evaluate(() => window.__pult.lib.list().length)) fail('вопрос: ' + await page.textContent('#packAskT'));
+await page.click('#packYes');
 await W(() => window.__pult.lib.list().length === 1 && /новых сценариев 1/.test(document.getElementById('packMsg').textContent), null, 5000, 'пакет не открылся');
-if (!/ПК/.test(dialogs[0] || '')) fail('нет вопроса перед открытием: ' + dialogs);
 if (!await page.evaluate(() => window.__log.includes('stop'))) fail('приём не закрылся');
 if (!/Моя сцена/.test(await page.textContent('#qsBtns'))) fail('быстрая сцена из пакета');
 // пуск: служба показа; редактор поверх — сценарий играет дальше
