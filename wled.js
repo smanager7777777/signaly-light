@@ -397,6 +397,8 @@
       get count() { return count(); },
       async getInfo(t) { const j = await req('/json/info', undefined, t); if (isWledInfo(j)) info = j; return j; },
       async getState() { return remember(await req('/json/state')); },
+      // настройки живого потока (stream.js): {en, mso, 'no-gc', timeout, …} или null
+      async liveCfg(t) { const j = await req('/json/cfg', undefined, t); return (j && j.if && j.if.live) || null; },
       // состояние и сведения одним запросом (опрос): {state, info}
       async getSi(t) {
         const j = await req('/json/si', undefined, t);

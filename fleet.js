@@ -212,10 +212,11 @@
   function emergencyBody(c, rgb, bri) {
     const n = c.info && c.info.leds ? c.info.leds.count : 0;
     const look = { on: true, bri: 255, fx: 0, frz: false, col: [rgb, [0, 0, 0], [0, 0, 0]] };
-    if (n) return c.layout([{ start: 0, stop: n, fields: look }], { bri, tt: 0 });
-    return c.send({ on: true, bri, tt: 0, seg: look });
+    // lor: 1 — если на ленту идёт живой поток (музыка) с любого устройства, контроллер перестаёт его показывать (stream.js)
+    if (n) return c.layout([{ start: 0, stop: n, fields: look }], { bri, tt: 0, lor: 1 });
+    return c.send({ on: true, bri, tt: 0, lor: 1, seg: look });
   }
-  function blackoutBody(c) { return c.send({ on: false, tt: 0 }); }
+  function blackoutBody(c) { return c.send({ on: false, tt: 0, lor: 1 }); }
 
   const Fleet = { createFleet, emergencyBody, blackoutBody };
   if (typeof module !== 'undefined' && module.exports) module.exports = Fleet;

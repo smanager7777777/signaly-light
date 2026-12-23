@@ -10,6 +10,8 @@
  * mockFetch.reboot(ip) — перезагрузка (участки сбрасываются, uptime с нуля).
  * mockFetch.WebSocket — заглушка ws://<IP>/ws (канал живых команд): JSON → состояние, "p" → "pong";
  * o.noWs: [ip] — контроллеры без WebSocket (соединение закрывается). Розетки — o.plugs.
+ * mockFetch.udp(ip, порт, байты) — живой поток (DRGB 21324, DDP 4048) как в WLED 0.15: поверх состояния, до таймаута;
+ * "lor": 1 — поток не показывать; mockFetch.live(ip) → {on, frames, pixels}; o.noUdp: [ip] — приём выключен.
  */
 (function (root) {
   'use strict';
@@ -36,7 +38,8 @@
           leds: { count, rgbw: false, cct: false, maxpwr: 850, pwr: 300, maxseg: o.maxseg || 32 },
           wifi: { signal: 76 }, fs: { u: 220, t: 983 }, arch: 'esp32', mac: '00000000000' + n, ip, uptime: 100,
         },
-        files: {}, boot: Date.now(), upBase: 100,
+        files: {}, boot: Date.now(), upBase: 100, rt: { mode: '', until: 0, frames: 0, px: new Array(count).fill('000000') },
+        live: { en: !(o.noUdp || []).includes(ip), mso: false, 'no-gc': true, timeout: 25 },
         state: { on: true, bri: 128, transition: 7, ps: -1, pl: -1, seg: [newSeg(0, 0, count)] },
         pixels: new Array(count).fill('000000'),
         nodes: o.nodes ? (o.nodes[ip] || []) : hosts.filter((h) => h !== ip),
@@ -74,8 +77,22 @@
         });
       }
     }
+    // живой поток: включён, пока не вышел таймаут
+    function exitRt(d) { if (!d.rt.mode) return; d.rt.mode = ''; if (d.state.lor === 1) d.state.lor = 0; }
+    function rtOn(d) { if (d.rt.mode && Date.now() > d.rt.until) exitRt(d); return !!d.rt.mode; }
+    function udp(ip, port, b) {
+      const d = devices[ip];
+      if (!d || d.down || !d.live.en) return;
+      const n = d.info.leds.count, r = d.rt;
+      const lock = (ms, mode) => { if (!rtOn(d) && !d.state.lor) r.px = new Array(n).fill('000000'); r.until = Date.now() + ms; r.mode = mode; };
+      const put = (at, a, z) => { if (d.state.lor) return; for (let i = a, g = at; i + 2 < z && g < n; i += 3, g++) r.px[g] = hex([b[i], b[i + 1], b[i + 2]]); };
+      if (port === 21324 && b[0] === 2) { if (!b[1]) { r.until = 0; rtOn(d); return; } lock(b[1] * 1000 + 1, 'UDP'); put(0, 2, b.length); r.frames++; r.at = Date.now(); }
+      else if (port === 4048 && (b[0] & 0xC0) === 0x40) { lock(d.live.timeout * 100, 'DDP'); put(((b[4] << 24) | (b[5] << 16) | (b[6] << 8) | b[7]) / 3, 10, 10 + ((b[8] << 8) | b[9])); if (b[0] & 1) { r.frames++; r.at = Date.now(); } }
+    }
     function apply(d, b) {
       const st = d.state;
+      if (typeof b.lor === 'number') st.lor = Math.min(2, b.lor);
+      if (b.live === false) exitRt(d);
       if (b.on === 't') st.on = !st.on; else if (typeof b.on === 'boolean') st.on = b.on;
       if (typeof b.bri === 'number') { st.bri = Math.max(0, Math.min(255, b.bri)); if (st.bri === 0) st.on = false; }
       if (b.seg && !Array.isArray(b.seg)) {
@@ -102,6 +119,7 @@
     // что горит на ленте (сегмент с большим номером — поверх)
     function view(ip) {
       const d = devices[ip], n = d.info.leds.count, out = new Array(n).fill('000000');
+      if (rtOn(d) && !d.state.lor) return d.rt.px.slice();
       d.state.seg.forEach((s) => {
         for (let g = s.start; g < Math.min(n, s.stop); g++) {
           out[g] = !s.on ? '000000' : s.frz ? d.pixels[g] : s.fx ? 'fx' + s.fx : hex(s.col[0]);
@@ -154,6 +172,8 @@
       await wait(delay);
       const d = devices[host], get = (init.method || 'GET') === 'GET';
       d.info.uptime = d.upBase + Math.floor((Date.now() - d.boot) / 1000);
+      d.info.live = rtOn(d); d.info.lm = d.rt.mode;
+      if (path === '/json/cfg' && get) return resp({ if: { live: d.live } });
       if (path === '/json/info') return resp(d.info);
       if (path === '/json/si') return resp({ state: d.state, info: d.info });
       if (path === '/upload' && !get) {
@@ -226,6 +246,8 @@
     mockFetch.devices = devices;
     mockFetch.state = hosts.length ? devices[hosts[0]].state : null;
     mockFetch.view = view;
+    mockFetch.udp = udp;
+    mockFetch.live = (ip) => ({ on: rtOn(devices[ip]), frames: devices[ip].rt.frames, pixels: devices[ip].rt.px.slice() });
     mockFetch.setDown = setDown;
     mockFetch.reboot = reboot;
     return mockFetch;
