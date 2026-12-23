@@ -1,0 +1,10 @@
+{
+  "appId": "com.signaly.svet",
+  "appName": "Свет",
+  "webDir": "www",
+  "backgroundColor": "#111214",
+  "loggingBehavior": "debug",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "path": "native", "allowMixedContent": true },
+  "plugins": { "SystemBars": { "insetsHandling": "native", "style": "DARK" } }
+}

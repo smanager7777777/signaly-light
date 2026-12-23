@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld('SvetNative', {
   libGet: () => ipcRenderer.sendSync('svet:libGet'),
   libSet: (text) => ipcRenderer.sendSync('svet:libSet', text),
   onLib: on('lib'),
-  awake: (v) => call('awake', !!v),
+  awake: (v, playing) => call('awake', !!v, !!playing),
   savePack: (name, bytes) => call('savePack', name, bytes),
   packReady: () => call('packReady'),
   onPack: on('pack'),

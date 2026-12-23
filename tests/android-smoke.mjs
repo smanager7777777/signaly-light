@@ -1,0 +1,92 @@
+// Приложение на эмуляторе или телефоне (отладочный APK, adb): node tests/android-smoke.mjs <путь к APK>
+// Настоящие WebView и плагин: сеть, пакет «Открыть в…», показ со свёрнутым приложением, приём пакета, «назад».
+import { createRequire } from 'module';
+import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import { execFileSync } from 'child_process';
+const require = createRequire(import.meta.url);
+let pw; try { pw = require('playwright'); } catch { pw = require('/opt/npm-tools/node_modules/playwright'); }
+const { createServer } = require('./fake-wled.js');
+const Scene = require('../scene.js'), Pack = require('../pack.js'), sender = require('../windows/send.js');
+const PKG = 'com.signaly.svet', HOST = process.env.SVET_HOST || '10.0.2.2'; // 10.0.2.2 — компьютер, каким его видит эмулятор
+const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 1e8 });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const fail = (m) => { console.error('android: FAIL —', m); process.exitCode = 1; };
+const until = async (fn, ms, what) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) { fail('не дождались: ' + what); return null; } await sleep(100); } };
+
+const wled = createServer(), addr = HOST + ':' + (await wled.listen(0, '0.0.0.0')).split(':')[1];
+const s = Scene.create({ name: 'Проба телефона', leds: 60 });
+s.len = 40000; s.tracks.z1 = [];
+for (let i = 0; i < 80; i++) s.tracks.z1.push({ t: i * 500, fade: 0, look: { fx: 'solid', c: [i % 2 ? '#0000FF' : '#FF0000'], bri: 255 } });
+const file = path.join(os.tmpdir(), 'proba.svetpack');
+fs.writeFileSync(file, Pack.build({ name: 'Проба', scenarios: [s] }));
+try {
+  adb('install', '-r', process.argv[2]);
+  adb('logcat', '-c');
+  adb('push', file, '/sdcard/Download/proba.svetpack');
+  // «Открыть в…» с холодного старта (проводник отдаёт content://, здесь — файл с разрешением чтения через медиатеку)
+  adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity');
+  const device = (await pw._android.devices())[0];
+  const view = await device.webView({ pkg: PKG }, { timeout: 60000 });
+  const page = await view.page();
+  const dialogs = []; page.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
+  await page.waitForFunction(() => window.__pult && window.__pult.finder, null, { timeout: 60000 });
+  const info = await page.evaluate(async () => ({ kind: Host.kind, ver: Host.version, name: Host.name, nets: await Host.subnets(), mdns: await Host.mdns('_wled._tcp', 800), ua: navigator.userAgent.replace(/.*(Chrome\/\d+).*/, '$1'), secure: isSecureContext, top: document.querySelector('h1').getBoundingClientRect().top }));
+  console.log('android:', JSON.stringify(info));
+  if (info.kind !== 'android' || !info.ver || !Array.isArray(info.mdns) || !info.nets.length) fail('мост: ' + JSON.stringify(info));
+  // сеть: обычный путь WebView и запасной через плагин, запись файла в контроллер (FormData)
+  const net = await page.evaluate(async (a) => {
+    const r = {}, u = 'http://' + a + '/json/info';
+    r.web = await fetch(u).then((x) => x.ok, (e) => String(e));
+    r.native = await Host.fetch(u).then((x) => x.json()).then((x) => x.name, (e) => String(e));
+    const c = Wled.createClient(a, { fetch: Host.fetch });
+    r.file = await c.uploadFile('proba.json', '{"я":1}').then(() => c.readFile('proba.json'), (e) => String(e));
+    r.bad = await Host.fetch('http://' + a.split(':')[0] + ':1/').then(() => 'ответил', () => 'ошибка');
+    return r;
+  }, addr);
+  console.log('android: сеть', JSON.stringify(net));
+  if (net.web !== true) console.log('android: WebView не пустил в локальную сеть — работает запасной путь');
+  if (net.native !== 'WLED-заглушка' || net.file !== '{"я":1}' || net.bad !== 'ошибка') fail('сеть: ' + JSON.stringify(net));
+  await page.evaluate((a) => { window.__pult.fleet.add(a); window.__pult.fleet.get(a).sel = true; window.__pult.fleet.connect(window.__pult.fleet.get(a)); }, addr);
+  await page.waitForFunction(() => window.__pult.fleet.selOnline().length === 1, null, { timeout: 15000 }).catch(() => fail('контроллер не на связи'));
+  // получить с компьютера
+  adb('forward', 'tcp:47899', 'tcp:47811');
+  await page.evaluate(() => document.getElementById('packRecv').click());
+  await page.waitForFunction(() => /Жду пакет/.test(document.getElementById('packMsg').textContent), null, { timeout: 8000 }).catch(() => fail('приём не включился'));
+  const l = await sender.find({ noMdns: true, port: 47899, ips: ['127.0.0.1'] });
+  if (l.length !== 1) fail('компьютер не видит телефон'); else await sender.send(l[0], new Uint8Array(fs.readFileSync(file)), 'проба.svetpack');
+  await page.waitForFunction(() => window.__pult.lib.list().length === 1, null, { timeout: 10000 }).catch(() => fail('пакет не открылся'));
+  if (!dialogs.length) fail('не спросил перед открытием');
+  // показ: служба, свёрнутое приложение — свет меняется вовремя
+  await page.evaluate(() => document.getElementById('scnPlay').click());
+  const col = () => wled.dev.state.seg[0].col[0].join();
+  await until(() => col() === '255,0,0', 5000, 'красный');
+  if (!/PlayService/.test(adb('shell', 'dumpsys', 'activity', 'services', PKG))) fail('служба показа не запущена');
+  const count = async (ms) => { let n = 0, was = col(); const t = Date.now(); while (Date.now() - t < ms) { const c = col(); if (c !== was) { n++; was = c; } await sleep(20); } return n; };
+  const front = await count(4000);
+  adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); await sleep(1500);
+  const back = await count(8000);
+  console.log('android: смен цвета за 4 с на экране ' + front + ' (надо 8), за 8 с свёрнутым ' + back + ' (надо 16)');
+  if (front < 7 || back < 14) fail('свёрнутое приложение отстаёт');
+  adb('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); await sleep(1000);
+  // «назад»: редактор закрывается, приложение живо
+  await page.evaluate(() => document.getElementById('edBtn').click());
+  await page.waitForFunction(() => { const f = document.getElementById('edFrame'); return f && f.contentWindow.__mini && f.contentWindow.__mini.cur; }, null, { timeout: 8000 }).catch(() => fail('редактор'));
+  if (process.env.SHOT) fs.writeFileSync(process.env.SHOT + '-editor.png', execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 }));
+  adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
+  await page.waitForFunction(() => !document.getElementById('edFrame'), null, { timeout: 5000 }).catch(() => fail('«назад» не закрыл редактор'));
+  if (await page.evaluate(() => window.__pult.player.state) !== 'play') fail('показ прервался');
+  if (process.env.SHOT) fs.writeFileSync(process.env.SHOT + '-pult.png', execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 }));
+  await page.evaluate(() => document.getElementById('scnStop').click());
+  await until(() => !/ServiceRecord.*PlayService/.test(adb('shell', 'dumpsys', 'activity', 'services', PKG)), 5000, 'служба остановлена');
+  // быстрые пуск-стоп не роняют службу
+  for (let i = 0; i < 5; i++) await page.evaluate(async () => { document.getElementById('scnPlay').click(); await new Promise((r) => setTimeout(r, 30)); document.getElementById('scnStop').click(); });
+  await sleep(6000);
+  if (!await page.evaluate(() => 1).catch(() => 0)) fail('приложение упало');
+  const crash = adb('logcat', '-d', '-b', 'crash');
+  if (crash.includes(PKG)) fail('падение:\n' + crash.slice(0, 3000));
+} catch (e) { fail(e.stack || e); }
+if (process.exitCode) { try { console.error(adb('logcat', '-d', '-t', '400').split('\n').filter((x) => /svet|Capacitor|chromium|AndroidRuntime|Console/i.test(x)).slice(-60).join('\n')); } catch (e) { /* нет устройства */ } }
+else console.log('android: OK');
+process.exit();

@@ -99,7 +99,7 @@ const cmd = {
   info: () => ({ kind: 'windows', version: app.getVersion(), packaged: app.isPackaged, name: require('os').hostname() }),
   mdns: (w, service, ms) => { if (!/^_[a-z0-9-]+\._(tcp|udp)$/.test(service)) throw new Error('служба?'); return mdns.query(service, Math.max(300, Math.min(10000, ms | 0))); },
   subnets: () => mdns.subnets(),
-  awake: (w, v) => { if (w === wins.light) playing = v; awake(v); },
+  awake: (w, v, play) => { if (w !== wins.light) return; playing = !!play; awake(v); },
   packReady: () => { ready = true; givePacks([]); },
   async savePack(w, name, bytes) {
     const r = await dialog.showSaveDialog(w, { title: 'Сохранить пакет', defaultPath: path.join(conf().packDir || app.getPath('documents'), name), filters: [{ name: 'Пакет «Свет»', extensions: ['svetpack'] }] });

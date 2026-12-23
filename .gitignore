@@ -3,3 +3,5 @@ dist/
 windows/www/
 windows/out/
 android/www/
+android/node_modules/
+android/native/capacitor-cordova-android-plugins/

@@ -1,0 +1,14 @@
+{
+  "name": "svet-android",
+  "version": "0.5.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Свет — приложение для Android (Capacitor): пульт и упрощённый редактор",
+  "dependencies": {
+    "@capacitor/android": "8.7.2",
+    "@capacitor/core": "8.7.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.2"
+  }
+}

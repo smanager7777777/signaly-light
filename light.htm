@@ -1387,7 +1387,7 @@
       sndTemp = false; react.reset(); sndFifo.length = 0;
       sndMsg('Свет от звука выключен — свет остался как есть');
     }
-    renderSnd(); renderScn();
+    renderSnd(); renderScn(); syncAwake();
   }
   function sndMsg(t, bad) { $('sndStat').textContent = t; $('sndStat').classList.toggle('bad', !!bad); sndMsg.at = Date.now(); }
   const fmtS = (ms) => { ms = Math.max(0, Math.round(ms / 1000)); return Math.floor(ms / 60) + ':' + String(ms % 60).padStart(2, '0'); };
@@ -1604,7 +1604,7 @@
   // ---------- программа и приложение: поиск контроллера, экран, автозапуск, редактор ----------
   var finder = null;
   // «играет» — экран не гаснет; на телефоне ещё держится служба, чтобы Android не усыпил показ
-  function syncAwake() { if (APP) Host.awake(player.state === 'play' || player.state === 'wait' || sndOn || $('wake').checked); }
+  function syncAwake() { if (!APP) return; const p = player.state === 'play' || player.state === 'wait' || sndOn; Host.awake(p || $('wake').checked, p); }
   function startApp() {
     bindScnSound(); renderBackup();
     if (!APP) return;

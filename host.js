@@ -66,7 +66,8 @@
       removeItem: store.removeItem,
     } : null,
     onLib(fn) { libSubs.push(fn); },
-    awake(v) { if (el) el.awake(v).catch(() => {}); if (cap) P.awake({ on: !!v }).catch(() => {}); },
+    // v — экран не гаснет; playing — идёт показ (Android: служба держит приложение и Wi-Fi; Windows: вопрос при закрытии)
+    awake(v, playing) { if (el) el.awake(!!v, !!playing).catch(() => {}); if (cap) P.awake({ on: !!v, play: !!playing }).catch(() => {}); },
     // сохранить пакет: Windows — окно «Сохранить как» (→ путь), Android — «Сохранить» или «Отправить» (→ '')
     async savePack(name, bytes, how) {
       if (el) return el.savePack(name, bytes);
@@ -86,11 +87,12 @@
       if (el) { el.onPack(fn); el.packReady(); }
       if (cap) {
         const take = async (x) => {
+          if (x && x.error) { fn({ name: x.name || '', error: x.error }); return; }
           if (!x || !x.path) return;
           try { const b = new Uint8Array(await (await root.fetch(cap.convertFileSrc(x.path))).arrayBuffer()); P.packUsed({ path: x.path }).catch(() => {}); fn({ name: x.name || '', bytes: b, from: x.from || '' }); }
           catch (e) { fn({ name: x.name || '', error: e.message || String(e) }); }
         };
-        P.addListener('pack', take); P.packReady().catch(() => {});
+        P.addListener('pack', take);
       }
     },
     // раздать на телефон (Windows)
