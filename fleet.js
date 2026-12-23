@@ -25,15 +25,15 @@
     const emit = (type, d) => listeners.slice().forEach((fn) => { try { fn(type, d); } catch (e) { /* чужая ошибка */ } });
     const opts = () => (fetchImpl ? { fetch: fetchImpl } : {});
 
-    function mk(ip, name, sel) {
-      return { ip: Wled.normHost(ip), name: name || '', sel: !!sel, client: null, online: false, busy: false, fails: 0, uptime: null, want: false, lastOk: 0 };
+    function mk(ip, name, sel, mac) {
+      return { ip: Wled.normHost(ip), name: name || '', sel: !!sel, mac: mac || '', client: null, online: false, busy: false, fails: 0, uptime: null, want: false, lastOk: 0 };
     }
     function client(d) { if (!d.client) d.client = Wled.createClient(d.ip, Object.assign({ timeout }, opts())); return d.client; }
-    function save() { store.set('devices', devs.map((d) => ({ ip: d.ip, name: d.name || '', sel: !!d.sel }))); }
+    function save() { store.set('devices', devs.map((d) => ({ ip: d.ip, name: d.name || '', sel: !!d.sel, mac: d.mac || '' }))); }
     function load() {
       let l = store.get('devices', null);
       if (!Array.isArray(l)) { const h = store.get('host', ''); l = h ? [{ ip: h, sel: true }] : []; } // список этапа 1
-      devs = l.filter((x) => x && x.ip).map((x) => mk(x.ip, x.name, x.sel));
+      devs = l.filter((x) => x && x.ip).map((x) => mk(x.ip, x.name, x.sel, x.mac));
     }
     function setOnline(d, v) {
       if (d.online === v) return;
@@ -47,15 +47,29 @@
       return reboot;
     }
 
+    // контроллер узнаётся по MAC: по этому IP ответил другой (роутер раздал адреса заново)?
+    function sameBox(d, info) {
+      const mac = String(info.mac || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+      if (!mac || mac === d.mac) return true;
+      if (d.mac && devs.some((x) => x !== d && x.mac === mac)) return false; // это другой из списка — discover.js поменяет адреса
+      if (d.mac) d.name = ''; // контроллер заменили на новый
+      d.mac = mac; save();
+      return true;
+    }
+
     async function connect(d) {
       if (d.busy) return d.online;
       d.busy = true; emit('change', d);
+      const gen = d.gen; // адрес сменился, пока ждали ответа (move) — старый ответ не учитывать
       const c = client(d);
       let ok = false, info = null;
       try { info = await c.getInfo(timeout); ok = Wled.isWledInfo(info); } catch (e) { ok = false; }
+      if (d.gen !== gen) return d.online;
+      if (ok) ok = sameBox(d, info);
       if (ok) {
         await c.loadEffects();
         try { await c.getState(); } catch (e) { /* догонит опрос */ }
+        if (d.gen !== gen) return d.online;
         d.fails = 0; d.lastOk = Date.now();
       }
       const reboot = ok && sawUptime(d, info);
@@ -75,11 +89,14 @@
         if (d.sel || d.want) { await connect(d); return true; }
         return false;
       }
+      const gen = d.gen;
       try {
         const j = await client(d).getSi(timeout);
+        if (d.gen !== gen) return true;
         d.fails = 0; d.lastOk = Date.now();
         if (sawUptime(d, j && j.info)) emit('reset', d);
       } catch (e) {
+        if (d.gen !== gen) return true;
         d.fails++;
         if (d.fails >= failsToOffline) setOnline(d, false);
       }
@@ -111,6 +128,20 @@
         return d;
       },
       remove(ip) { devs = devs.filter((d) => d.ip !== Wled.normHost(ip)); save(); emit('change', null); },
+      // тот же контроллер теперь по другому адресу (узнан по MAC); если адрес занят другим из списка — меняются местами
+      move(oldIp, newIp) {
+        const d = api.get(oldIp), at = api.get(newIp); newIp = Wled.normHost(newIp);
+        if (!d || !newIp || d === at) return d;
+        const reset = (x, ip) => { if (x.client && x.client.liveClose) x.client.liveClose(); x.ip = ip; x.client = null; x.uptime = null; x.fails = 0; x.busy = false; x.gen = (x.gen || 0) + 1; setOnline(x, false); };
+        const old = d.ip;
+        if (at) reset(at, old);
+        reset(d, newIp);
+        const m = store.get('devmap', {}) || {};
+        Object.keys(m).forEach((k) => { if (m[k] === old) m[k] = newIp; else if (at && m[k] === newIp) m[k] = old; });
+        store.set('devmap', m);
+        save(); emit('moved', d); emit('change', d);
+        return d;
+      },
       select(ip, v) { const d = api.get(ip); if (!d) return; d.sel = !!v; save(); emit('change', d); if (v && !d.online) connect(d); },
       connect,
       // имя: в браузер и в контроллер (видно со всех телефонов); → true, если контроллер принял

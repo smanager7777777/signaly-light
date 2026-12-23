@@ -15,7 +15,7 @@
  *   marks:   [{t:5000, name:'…', stop:false}],                  // метки; stop — пауза до кнопки «Дальше»
  *   plugs:   [{key:'P1', name:'', ip:'', ch:0}],                 // умные розетки (v2, С-29)
  *   ptracks: { P1: [{t:0, on:true}] },                           // вкл/выкл розеток по времени (v2)
- *   audio:   {name, len, offset, bpm, …}                         // звук сценария (v2, С-38): файл не хранится
+ *   audio:   {name, len, offset, bpm, key, …}                    // звук сценария (v2, С-38); key — файл в хранилище приложения и в .svetpack
  * }
  * v1 → v2: добавлены plugs, ptracks (в старых файлах их нет — пусто); файлы пишутся с v:2.
  * Вид (look): {fx, c:['#RRGGBB','#RRGGBB'], bri 0–255, sx 0–255 (скорость), ix 0–255 (сила)}
@@ -250,6 +250,7 @@
       a.name = str(a.name, 200, '');
       a.len = int(a.len, 0, LIMITS.len[1], 0);
       a.offset = int(a.offset, -600000, 600000, 0);
+      if (a.key != null) a.key = str(a.key, 40, '').replace(/[^\w-]/g, ''); // звук в хранилище приложения (media.js)
       if (a.bpm != null) a.bpm = isNum(a.bpm) ? clamp(a.bpm, 20, 400) : null;
       s.audio = a;
     } else if (input.audio !== undefined && input.audio !== null) warn('поле «audio» не объект — убрано');

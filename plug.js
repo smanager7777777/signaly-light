@@ -100,12 +100,12 @@
     let fetchImpl = o.fetch || null, timer = null, list = [];
     const listeners = [];
     const emit = (t, d) => listeners.slice().forEach((fn) => { try { fn(t, d); } catch (e) { /* чужая ошибка */ } });
-    const mk = (x) => ({ ip: normHost(x.ip), name: x.name || '', kind: KINDS[x.kind] ? x.kind : 'auto', ch: x.ch | 0, off: x.off !== false, online: false, client: null, fails: 0 });
+    const mk = (x) => ({ ip: normHost(x.ip), name: x.name || '', kind: KINDS[x.kind] ? x.kind : 'auto', ch: x.ch | 0, off: x.off !== false, em: !!x.em, online: false, client: null, fails: 0 });
     function client(p) {
       if (!p.client) p.client = createPlug(p.ip, { kind: p.kind, ch: p.ch, fetch: fetchImpl || undefined, timeout: o.timeout });
       return p.client;
     }
-    const save = () => store.set('plugs', list.map((p) => ({ ip: p.ip, name: p.name, kind: p.kind, ch: p.ch, off: p.off })));
+    const save = () => store.set('plugs', list.map((p) => ({ ip: p.ip, name: p.name, kind: p.kind, ch: p.ch, off: p.off, em: p.em })));
     function load() { const l = store.get('plugs', []); list = (Array.isArray(l) ? l : []).filter((x) => x && x.ip).map(mk); }
     async function check(p) {
       const c = client(p);
@@ -138,6 +138,9 @@
       remove(ip) { list = list.filter((p) => p.ip !== normHost(ip)); save(); emit('change', null); },
       rename(ip, name) { const p = list.find((q) => q.ip === normHost(ip)); if (p) { p.name = name; save(); } },
       setOffAll(ip, v) { const p = list.find((q) => q.ip === normHost(ip)); if (p) { p.off = !!v; save(); } },
+      // «аварийное освещение» (С-45, С-60): включается по «Аварийный свет» и быстрым сценам
+      setEm(ip, v) { const p = list.find((q) => q.ip === normHost(ip)); if (p) { p.em = !!v; save(); emit('change', p); } },
+      setMarked(v) { return Promise.all(list.filter((p) => p.em).map((p) => api.set(p, v))); },
       async set(p, v) {
         try { await client(p).set(v); p.online = true; p.fails = 0; emit('change', p); return true; } catch (e) { p.fails++; emit('change', p); emit('error', { plug: p, error: e }); return false; }
       },

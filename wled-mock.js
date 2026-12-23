@@ -224,7 +224,7 @@
     mockFetch.WebSocket = MockWS;
     mockFetch.log = log;
     mockFetch.devices = devices;
-    mockFetch.state = devices[hosts[0]].state;
+    mockFetch.state = hosts.length ? devices[hosts[0]].state : null;
     mockFetch.view = view;
     mockFetch.setDown = setDown;
     mockFetch.reboot = reboot;

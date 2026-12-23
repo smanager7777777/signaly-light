@@ -28,6 +28,7 @@
     const auto = o.auto !== false; // false — tick() вызывают снаружи (проверки)
     let sink = o.sink || null;
     let scn = null, state = 'stop', t0 = 0, pos = 0, lastT = 0, timer = null, dim = 255;
+    let passed = -1; // метки до этого момента уже пройдены (nudge назад не останавливает на них второй раз)
     let sent = {}, sentLive = {}, sentMaster = {}, prepared = {}, sentPlug = {};
     let liveSource = null;
     const listeners = [];
@@ -111,7 +112,9 @@
       if (!scn) return;
       let t = time();
       if (state === 'play') {
-        const m = scn.marks.find((x) => x.stop && x.t > lastT && x.t <= t && x.t < scn.len);
+        const from = Math.max(lastT, passed);
+        const m = scn.marks.find((x) => x.stop && x.t > from && x.t <= t && x.t < scn.len);
+        if (t > passed) passed = -1;
         if (m) {
           t = pos = m.t; state = 'wait'; stopTimer();
           lastT = t; apply(t); emit('wait', m); emit('state', state); emit('time', t);
@@ -120,7 +123,7 @@
         if (t >= scn.len) {
           if (scn.end === 'loop') {
             const c = Math.floor(t / scn.len);
-            t0 += c * scn.len; t -= c * scn.len;
+            t0 += c * scn.len; t -= c * scn.len; passed = -1;
             emit('loop', t);
           } else {
             t = pos = scn.len; state = 'end'; stopTimer();
@@ -184,7 +187,7 @@
       seek(t, opt) {
         if (!scn) return;
         t = clamp(Math.round(t), 0, scn.len);
-        sent = {}; sentPlug = {};
+        sent = {}; sentPlug = {}; passed = -1;
         if (state === 'play') { t0 = now() - t; lastT = t; tick(); return; }
         pos = t; lastT = t;
         if (state === 'end') state = 'pause';
@@ -193,6 +196,13 @@
           apply(Math.min(t, scn.len - 1));
         }
         emit('time', t); emit('state', state);
+      },
+      // подправить часы на ходу (звук главный, track.js): без пересылки всего и без пропуска и повтора меток
+      nudge(t) {
+        if (!scn || state !== 'play') return;
+        t = clamp(Math.round(t), 0, scn.len);
+        if (t < lastT) passed = Math.max(passed, lastT);
+        t0 = now() - t;
       },
       // переслать всё заново контроллеру dev (после обрыва связи или перезагрузки)
       resync(dev) {
