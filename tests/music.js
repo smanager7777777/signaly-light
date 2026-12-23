@@ -1,7 +1,7 @@
 // Проверки музыки без DOM: формат партитуры, поток на ленту, движок реакций, точность разбора. node tests/music.js
 'use strict';
 const assert = require('assert');
-const Score = require('../score.js'), Stream = require('../stream.js'), Fx = require('../fx.js'), Presets = require('../presets.js'), Analyze = require('../analyze.js');
+const Score = require('../score.js'), Stream = require('../stream.js'), Fx = require('../fx.js'), Presets = require('../presets.js'), Analyze = require('../analyze.js'), Director = require('../director.js'), Live = require('../live.js'), Audio2 = require('../audio.js'), MusicPlay = require('../musicplay.js'), ToScene = require('../toscene.js'), Render = require('../render.js');
 const Wled = require('../wled.js'), Fleet = require('../fleet.js'), { createMockFetch } = require('../wled-mock.js'), T = require('./tracks.js'), M = require('./measure.js');
 const IP = '192.168.1.50', sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DEMO = () => Score.create({ key: 'k1', name: 'проба', len: 16000, bpm: 120, meter: 4, beats: Array.from({ length: 32 }, (_, i) => i * 500), bars: Array.from({ length: 8 }, (_, i) => i * 4), mode: 'minor', tonic: 9,
@@ -82,6 +82,39 @@ const DEMO = () => Score.create({ key: 'k1', name: 'проба', len: 16000, bpm
   }
   // разная музыка — разная картинка: доля совпавших «вспышек» у двух треков мала
   { const f = (s) => { const S = Fx.createScene({ score: Score.open(s), preset: Presets.get('uni'), n: 30 }), b = new Float32Array(90), out = []; for (let t = 30000; t < 40000; t += 50) { S.render(t, b); out.push(...b); } return out; }, A = f(songs.dnb), B = f(songs.waltz), m = (x) => x.reduce((p, q) => p + q, 0) / x.length, ma = m(A), mb = m(B); let ab = 0, aa = 0, bb = 0; A.forEach((x, i) => { ab += (x - ma) * (B[i] - mb); aa += (x - ma) ** 2; bb += (B[i] - mb) ** 2; }); const cor = ab / Math.sqrt(aa * bb); assert(cor < 0.4, 'картинки двух треков похожи: ' + cor.toFixed(2)); }
+  // ---------- режиссёр ----------
+  for (const n of names) {
+    const s = songs[n], sc = Score.open(s), P = Director.direct(s); assert(P.rules.length >= 5 && P.rules.length <= 60, n + ': правил ' + P.rules.length); assert.deepStrictEqual(Director.direct(s), P, 'один трек — один вариант'); assert.notDeepStrictEqual(Director.direct(s, { seed: 1 }).rules, P.rules, '«Другой вариант» — другой');
+    const S = Fx.createScene({ score: sc, preset: P, n: 60 }), b = new Float32Array(180), lum = s.parts.map((p) => { let q = 0, k = 0; for (let t = p.t + 300; t < p.end; t += 90) { S.render(t, b); q += pow(b); k++; } return q / Math.max(1, k); });
+    const by = s.parts.map((p, i) => [p.energy, lum[i]]).sort((x, y) => x[0] - y[0]); assert(by[by.length - 1][1] > 1.8 * by[0][1], n + ': громкая часть ярче тихой: ' + by.map((x) => x[0] + ':' + x[1].toFixed(1)).join(' '));
+  }
+  { // строб и белая вспышка всей ленты — в одном месте трека, остальные сбросы скромнее
+    const s = songs.dnb, P = Director.direct(s), drops = s.moments.filter((m) => m.kind === 'drop').length; assert.strictEqual(drops, 2); const main = P.rules.find((r) => r.id === 'drop'), rest = P.rules.find((r) => r.id === 'drop2'); assert.strictEqual(main.src.at.length, 1); assert(rest && rest.bri < main.bri && !rest.src.at.includes(main.src.at[0])); const st = P.rules.find((r) => r.id === 'strobe'); assert(st && st.src.at.length <= 2);
+    const cnt = Fx.createScene({ score: Score.open(s), preset: P, n: 60 }).counts(); assert.strictEqual(cnt.drop, 1); assert.strictEqual(cnt.strobe, 1, 'строб — один раз за трек');
+    // повтор той же музыки: похож, но не копия
+    const A = s.parts.filter((p) => p.kind === 'drop'); assert.strictEqual(A[0].label, A[1].label); const S = Fx.createScene({ score: Score.open(s), preset: P, n: 40 }), f = (t0) => { const o = []; for (let t = 4000; t < 9000; t += 40) o.push(...S.render(t0 + t, new Float32Array(120))); return o; }, x = f(A[0].t), y = f(A[1].t); let d = 0, e = 0; x.forEach((v, i) => { d += Math.abs(v - y[i]); e += v; }); assert(d / e > 0.15, 'повтор — точная копия');
+  }
+  { const s = Score.create({ len: 60000, bpm: 0 }); const P = Director.direct(Score.validate(s).score); assert(P.rules.length); render(s, P, 1000); } // пустая партитура не роняет
+
+  // ---------- живой звук ----------
+  { const c = T.compose('house'), au = T.render(Object.assign({}, c, { len: 46000, notes: c.notes.filter((x) => x.t < 45000) })), x = Audio2.mono([au.L, au.R]), L = Live.createLive({ sampleRate: 44100, fftSize: 2048 }), mag = new Float32Array(1024), got = [], S = Fx.createScene({ score: L.score, preset: Presets.get('uni'), n: 30 }), b = new Float32Array(90); let lit2 = 0, fr = 0;
+    for (let i = 0; i + 2048 < x.length; i += 882) { Audio2.spectrum(x, i, 2048, mag); const t = (i + 2048) / 44.1; L.step(mag, t).forEach((q) => { S.feed(q.tr, q.e); got.push(q); }); S.render(t, b); assert(b.every((v) => v >= 0 && v <= 1)); fr++; if (pow(b) > 1) lit2++; }
+    const k = T.match(c.notes.filter((q) => q.tr === 'kick' && q.t < 45000).map((q) => q.t), got.filter((q) => q.tr === 'kick').map((q) => q.e[0]), 90); assert(k.f > 0.65, 'живая бочка: ' + k.f.toFixed(2)); assert(k.bias < 45, 'задержка: ' + k.bias); assert(lit2 > fr * 0.3); assert(L.score.parts.length > 1, 'тихо и громко различаются'); }
+
+  // ---------- часы звука и показ ----------
+  { let tn = 0; const m = { currentTime: 0, paused: false, seeking: false, ended: false, playbackRate: 1 }, ck = MusicPlay.createClock({ media: m, latency: () => 50, now: () => tn }); let last = -1e9, bad = 0, err = 0; for (let i = 0; i < 2000; i++) { tn += 8; m.currentTime = Math.floor(tn / 23) * 23 / 1000; const p = ck.heard(); if (p < last - 0.01) bad++; last = p; if (i > 200) err = Math.max(err, Math.abs(p - (tn - 50))); } assert.strictEqual(bad, 0, 'часы не идут назад'); assert(err < 30, 'ошибка часов ' + err); m.currentTime = 100; assert(Math.abs(ck.heard() - 99950) < 1, 'перемотка — сразу'); m.paused = true; assert.strictEqual(ck.heard(), 100000); }
+  { const f = createMockFetch({ hosts: [IP, '192.168.1.51'], leds: { [IP]: 60, '192.168.1.51': 30 }, delay: 1 }), fl = Fleet.createFleet({}); fl.setFetch(f); fl.add(IP); fl.add('192.168.1.51'); await Promise.all(fl.devices.map((q) => fl.connect(q)));
+    const sh = MusicPlay.createShow({ fleet: fl, udp: f.udp, wait: (ms) => sleep(ms / 20) }), sc = Score.open(DEMO()); sh.set({ score: sc, preset: Presets.get('uni') }); sh.light(true); await sleep(80); assert(sh.stat().every((q) => q.via === 'udp') && sh.stat().length === 2);
+    const hex = (q, i) => [0, 1, 2].map((c) => Math.round(Math.min(1, q.rgb[i * 3 + c]) * 255)); sh.frame(9100); const v2 = sh.view(9100), px = f.live(IP).pixels; let worst = 0; for (let i = 0; i < 60; i++) hex(v2, i).forEach((x, c) => { worst = Math.max(worst, Math.abs(x - parseInt(px[i].substr(c * 2, 2), 16))); }); assert(worst <= 2, 'экран и лента: разница ' + worst);
+    // лента с конца; ленты подряд — одна картинка
+    sh.layout({ strips: [{ ip: IP, a: 0, b: 1, rev: true }] }); await sleep(20); sh.frame(9100); const rp = f.live(IP).pixels; assert(Math.abs(parseInt(rp[0].slice(0, 2), 16) - parseInt(px[59].slice(0, 2), 16)) <= 2 && Math.abs(parseInt(rp[10].slice(2, 4), 16) - parseInt(px[49].slice(2, 4), 16)) <= 2, 'с конца');
+    sh.layout({ strips: [], mode: 'chain' }); assert.strictEqual(sh.view(9100).n, 90); await sleep(20); sh.frame(9100); const cv = sh.view(9100), p51 = f.live('192.168.1.51').pixels; assert(Math.abs(hex(cv, 60)[0] - parseInt(p51[0].slice(0, 2), 16)) <= 2, 'вторая лента продолжает первую');
+    // контроллер пропал и вернулся — поток поднимается сам
+    f.setDown('192.168.1.51', true); await fl.poll(true).catch(() => {}); sh.light(false); await sleep(20); assert(!f.live(IP).on); sh.dispose(); }
+
+  // ---------- музыка → сценарий ----------
+  { const s = songs.waltz, S = Fx.createScene({ score: Score.open(s), preset: Presets.get('uni'), n: 48 }), r = await ToScene.convert({ scene: S, len: s.len, zones: 6, name: 'проба', leds: 48, audio: { name: 'a.wav', len: s.len, key: 'k' }, marks: [{ t: 0, name: 'А' }] }); assert.strictEqual(r.scenario.zones.length, 6); assert(r.keys > 300 && r.keys <= 5000, 'точек ' + r.keys); assert.deepStrictEqual(r.warnings, []);
+    let e = 0, k = 0; const b = new Float32Array(144); for (let t = 20000; t < 30000; t += 70) { S.render(t + 5, b); const D = Render.device(r.scenario, 'A', t); for (let z = 0; z < 6; z++) { let g = 0, h = 0; for (let i = z * 8; i < z * 8 + 8; i++) { g += b[i * 3] + b[i * 3 + 1] + b[i * 3 + 2]; } h = D[z * 8 + 4].reduce((m, x) => m + Math.pow(x / 255, 2.2), 0); e += Math.abs(g / 8 - h); k += g / 8; } } assert(e / k < 0.45, 'сценарий похож на показ: ' + (e / k).toFixed(2)); }
   await assert.rejects(Analyze.analyze({ L: new Float32Array(100), sr: 44100 }, {}));
   { const s = await Analyze.analyze({ L: new Float32Array(44100 * 5), sr: 44100 }, {}); assert.deepStrictEqual(Object.values(s.tracks).flat(), [], 'в тишине событий нет'); }
   console.log('music: OK');

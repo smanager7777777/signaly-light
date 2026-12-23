@@ -46,7 +46,9 @@ await page.selectOption('#sndWhere', '2');
 await page.click('#sndOn');
 await W(() => window.__pult.sndOn && window.__pult.player.scenario && window.__pult.player.scenario.zones.length === 2);
 const t0 = Date.now();
-await page.waitForTimeout(6000);
+// темп — медиана за последние 3 с: одно мгновенное значение на загруженной машине сборки прыгает на 2–3 удара
+await page.waitForTimeout(3000); const bpms = []; for (let i = 0; i < 15; i++) { await page.waitForTimeout(200); bpms.push(await page.evaluate(() => window.__pult.engine.detector.bpm)); }
+const bpm = bpms.sort((a, b) => a - b)[7];
 const r = await page.evaluate(() => {
   const L = window.__mockFetch.log.filter((x) => x.method === 'WS' && x.at > Date.now() - 5000);
   const bri = L.map((x) => (x.body.seg && x.body.seg[0] && x.body.seg[0].bri) || 0);
@@ -56,7 +58,7 @@ if (r.n < 40) fail('мало живых команд по WebSocket за 5 с: '
 if (r.n > 5 * 34) fail('слишком часто: ' + r.n + ' за 5 с');
 if (!(r.max >= 240 && r.min <= 40)) fail('вспышки: яркость ' + r.min + '…' + r.max);
 if (r.segs !== 2) fail('пачка не по 2 зонам: ' + r.segs);
-if (Math.abs(r.bpm - 120) > 2) fail('темп в браузере: ' + r.bpm);
+if (Math.abs(bpm - 120) > 2) fail('темп в браузере: ' + bpms.map((x) => x.toFixed(1)).join(' '));
 if (!/WebSocket/.test(r.stat)) fail('нет строки о канале: ' + r.stat);
 // выключить: живые команды прекращаются
 await page.click('#sndOn');
