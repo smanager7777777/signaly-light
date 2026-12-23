@@ -13,6 +13,8 @@ const PKG = 'com.signaly.svet', HOST = process.env.SVET_HOST || '10.0.2.2'; // 1
 const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 1e8 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fail = (m) => { console.error('android: FAIL —', m); process.exitCode = 1; };
+// картинка в журнал сборки (файлы сборки сессии недоступны): уменьшенная, base64
+const shot = (name) => { if (!process.env.SHOT) return; const f = process.env.SHOT + '-' + name + '.png'; fs.writeFileSync(f, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 })); try { console.log('SHOT ' + name + ' ' + execFileSync('convert', [f, '-resize', '360x', '-quality', '45', 'jpg:-'], { maxBuffer: 1e7 }).toString('base64')); } catch (e) { /* нет ImageMagick */ } };
 const until = async (fn, ms, what) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) { fail('не дождались: ' + what); return null; } await sleep(100); } };
 
 const wled = createServer(), addr = HOST + ':' + (await wled.listen(0, '0.0.0.0')).split(':')[1];
@@ -86,11 +88,14 @@ try {
   // «назад»: редактор закрывается, приложение живо
   await page.evaluate(() => document.getElementById('edBtn').click());
   await page.waitForFunction(() => { const f = document.getElementById('edFrame'); return f && f.contentWindow.__mini && f.contentWindow.__mini.cur; }, null, { timeout: 8000 }).catch(() => fail('редактор'));
-  if (process.env.SHOT) fs.writeFileSync(process.env.SHOT + '-editor.png', execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 }));
+  shot('editor');
+  const focus = () => (/mCurrentFocus=(.*)/.exec(adb('shell', 'dumpsys', 'window')) || [])[1] || '';
+  await until(() => focus().includes(PKG), 20000, 'окно приложения впереди');
+  await page.evaluate(() => { const b = window.__back; window.__backs = []; window.__back = () => { let v; try { v = b(); } catch (e) { v = String(e); } window.__backs.push(v); return v; }; });
   adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
-  await page.waitForFunction(() => !document.getElementById('edFrame'), null, { timeout: 5000 }).catch(() => fail('«назад» не закрыл редактор'));
+  await page.waitForFunction(() => !document.getElementById('edFrame'), null, { timeout: 5000 }).catch(async () => fail('«назад» не закрыл редактор: вызовы ' + await page.evaluate(() => JSON.stringify(window.__backs)) + ', впереди ' + focus()));
   if (await page.evaluate(() => window.__pult.player.state) !== 'play') fail('показ прервался');
-  if (process.env.SHOT) fs.writeFileSync(process.env.SHOT + '-pult.png', execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 }));
+  shot('pult');
   await page.evaluate(() => document.getElementById('scnStop').click());
   await until(() => !/ServiceRecord.*PlayService/.test(adb('shell', 'dumpsys', 'activity', 'services', PKG)), 5000, 'служба остановлена');
   // быстрые пуск-стоп не роняют службу
