@@ -39,7 +39,7 @@ function create(o) {
   }
   function ready() {
     if (!has()) return Promise.reject(new Error('нет модели')); if (srv && !(srv.by === 'gpu' && o.busy())) return Promise.resolve(srv); if (srv) kill();
-    return warm || (warm = (async () => { try { const l = o.busy() || o.off('llm') || process.env.SVET_LLM === 'cpu' ? [] : await listCards().catch(() => []); if (l.length) try { return await start(l[0]); } catch (e) { if (/остановлено/.test(e.message)) throw e; o.mark('llm', String(e.message).slice(0, 160)); st.why = e.message; } return await start(null); } catch (e) { st.state = 'off'; st.why = e.message; throw e; } finally { warm = null; } })());
+    return warm || (warm = (async () => { st.state = 'load'; st.why = ''; try { const l = o.busy() || o.off('llm') || process.env.SVET_LLM === 'cpu' ? [] : await listCards().catch(() => []); if (l.length) try { return await start(l[0]); } catch (e) { if (/остановлено/.test(e.message)) throw e; o.mark('llm', String(e.message).slice(0, 160)); st.why = e.message; } return await start(null); } catch (e) { st.state = 'off'; st.why = e.message; throw e; } finally { warm = null; } })());
   }
   const idle = () => { clearTimeout(timer); timer = setTimeout(kill, IDLE); if (timer.unref) timer.unref(); };
   return {

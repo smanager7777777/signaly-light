@@ -557,7 +557,7 @@ public class SvetPlugin extends Plugin {
             case "info":
                 r.put("asr", voice.kind()).put("link", new JSObject().put("on", link.on()).put("name", link.name()).put("port", linkPort));
                 if (g == null && packs().dir(VOICE_PACK) != null) r.put("why", llmBad());
-                if (g != null) r.put("llm", new JSObject().put("by", "cpu").put("state", llm.step).put("load", llm.load));
+                if (g != null) r.put("llm", new JSObject().put("by", "cpu").put("state", llm.step).put("load", llm.load).put("why", llm.why));
                 break;
             case "begin": voice.begin(Boolean.TRUE.equals(call.getBoolean("always", false))); break;
             case "end": voice.end(); break;

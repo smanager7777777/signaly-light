@@ -9,7 +9,7 @@
   const el = root.SvetNative, P = Host.kind === 'android' ? Host.native : null, subs = [], emit = (x) => subs.slice().forEach((f) => f(x));
   const over = (p, ms, t) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(t)), ms))]);
   // модель ещё грузится: немного подождать; первый запуск (она читает подсказку) — минута-две, столько не ждём, отвечает словарь
-  const soon = async (info, warm) => { for (let t = Date.now(), k = 0; ; k++) { const i = await info(); if (!i.llm || i.llm.state === 'on') return; if (!k && i.llm.state !== 'load') warm(); if (Date.now() - t > 9000) throw new Error('ещё готовится — первый раз это минута-две, потом сразу'); await new Promise((r) => setTimeout(r, 250)); } };
+  const soon = async (info, warm) => { for (let t = Date.now(), k = 0; ; k++) { const i = await info(); if (!i.llm || i.llm.state === 'on') return; if (k && i.llm.state === 'off' && i.llm.why) throw new Error('не запустилась: ' + i.llm.why); if (!k && i.llm.state !== 'load') warm(); if (Date.now() - t > 9000) throw new Error('ещё готовится — первый раз это минута-две, потом сразу'); await new Promise((r) => setTimeout(r, 250)); } };
   if (el && el.voice) {
     // микрофон: 16 кГц моно кусками по 0,1 с; Chromium сам убирает из него звук колонок этого компьютера
     let mic = null;

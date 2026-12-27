@@ -27,6 +27,7 @@ public class Llm {
     private volatile long used = 0;
     volatile String step = "off";
     volatile long load = 0;
+    volatile String why = "";
 
     public Llm(File exe, File libs, File work) {
         this.exe = exe;
@@ -78,6 +79,7 @@ public class Llm {
         stop();
         long t0 = System.currentTimeMillis();
         step = "load";
+        why = "";
         try {
             try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) { port = s.getLocalPort(); }
             work.mkdirs();
@@ -119,6 +121,7 @@ public class Llm {
             step = "on";
         } catch (Exception e) {
             stop();
+            why = e.getMessage() == null ? e.toString() : e.getMessage();
             throw e;
         }
         watch();
