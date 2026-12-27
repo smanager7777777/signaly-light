@@ -6,8 +6,9 @@ const { createMockFetch } = require('../wled-mock.js');
 function createServer(o) {
   o = o || {};
   const IP = '192.168.1.50', mock = createMockFetch({ hosts: [IP], leds: { [IP]: o.leds || 60 }, delay: 1 });
+  const seen = []; // последние запросы — для разбора сбоев
   const srv = http.createServer((q, r) => {
-    const parts = [];
+    const parts = [], log = { t: Date.now(), m: q.method, u: q.url.slice(0, 40), p: q.socket.remotePort }; seen.push(log); if (seen.length > 60) seen.shift(); r.on('close', () => { log.ms = Date.now() - log.t; log.s = r.statusCode; });
     q.on('data', (c) => parts.push(c));
     q.on('end', async () => {
       const h = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Headers': '*' };
@@ -26,6 +27,6 @@ function createServer(o) {
   });
   let sock = null; // поток приходит на этот же компьютер
   if (o.udp) { sock = require('dgram').createSocket({ type: 'udp4', reuseAddr: true }); sock.on('message', (b) => mock.udp(IP, 21324, new Uint8Array(b))); sock.on('error', () => {}); sock.bind(21324, o.udpHost || '127.0.0.1'); }
-  return { mock, dev: mock.devices[IP], srv, listen: (port, host) => new Promise((res) => srv.listen(port || 0, host || '127.0.0.1', () => res((host || '127.0.0.1') + ':' + srv.address().port))), close: () => { srv.close(); if (sock) sock.close(); } };
+  return { mock, seen, dev: mock.devices[IP], srv, listen: (port, host) => new Promise((res) => srv.listen(port || 0, host || '127.0.0.1', () => res((host || '127.0.0.1') + ':' + srv.address().port))), close: () => { srv.close(); if (sock) sock.close(); } };
 }
 module.exports = { createServer };

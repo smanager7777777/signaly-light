@@ -37,6 +37,7 @@ const app = await pw._electron.launch({ executablePath: exe, args: [...args, pac
 try {
   const page = await app.firstWindow();
   const errs = []; page.on('pageerror', (e) => errs.push(String(e))); page.on('dialog', (d) => d.accept());
+  await page.evaluate(() => { const f = window.fetch.bind(window), l = window.__net = []; window.fetch = (u, o) => { const x = { t: Date.now(), m: (o && o.method) || 'GET', u: String(u).replace(/^http:\/\/[^/]+/, '').slice(0, 30) }; l.push(x); if (l.length > 40) l.shift(); return f(u, o).then((r) => { x.ms = Date.now() - x.t; x.s = r.status; return r; }, (e) => { x.ms = Date.now() - x.t; x.e = e.name + ' ' + e.message; throw e; }); }; });
   await page.waitForFunction(() => window.__pult && window.__pult.lib.list().length === 1, null, { timeout: 15000 });
   // контроллер — скрытым вводом IP (в проверке нет сети с mDNS)
   if (await page.locator('#host').isVisible()) fail('ввод IP должен быть скрыт');
@@ -91,7 +92,7 @@ try {
     if (!wled.dev.rt.px.some((x) => x !== '000000')) fail('музыка: лента тёмная');
     if (process.env.SHOT) await mu.screenshot({ path: process.env.SHOT + '-music.png' });
     await page.evaluate(() => document.getElementById('emOn').click()); await mu.waitForFunction(() => !__music.show.wanted, null, { timeout: 5000 }).catch(() => fail('аварийная кнопка пульта не остановила музыку'));
-    await until(() => wled.dev.state.seg[0].col[0].join() === '255,219,186' && !(wled.dev.rt.mode && !wled.dev.state.lor), 8000, 'аварийный свет поверх музыки').catch(async (e) => { console.log('windows: пульт — ' + await page.evaluate(() => (document.getElementById('status') || {}).textContent) + ' · контроллер ' + JSON.stringify([wled.dev.rt.mode, wled.dev.rt.until - Date.now(), wled.dev.state.lor, wled.dev.state.on, wled.dev.state.seg[0].col[0]])); throw e; }); await mu.close();
+    await until(() => wled.dev.state.seg[0].col[0].join() === '255,219,186' && !(wled.dev.rt.mode && !wled.dev.state.lor), 8000, 'аварийный свет поверх музыки').catch(async (e) => { console.log('windows: пульт — ' + await page.evaluate(() => (document.getElementById('status') || {}).textContent) + ' · запросы пульта ' + await page.evaluate(() => JSON.stringify(window.__net.slice(-14).map((x) => [x.t - Date.now(), x.m, x.u, x.ms, x.s || x.e]).concat([['окно', document.visibilityState, document.hasFocus()]]))) + ' · сервер ' + JSON.stringify(wled.seen.slice(-14).map((x) => [x.t - Date.now(), x.m, x.u, x.ms, x.s, x.p])) + ' соединений ' + await new Promise((r) => wled.srv.getConnections((e2, n) => r(n))) + ' · контроллер ' + JSON.stringify([wled.dev.rt.mode, wled.dev.rt.until - Date.now(), wled.dev.state.lor, wled.dev.state.on, wled.dev.state.seg[0].col[0]])); throw e; }); await mu.close();
   }
   // второй запуск с файлом — открывает его в уже работающей программе
   const p2 = spawn(exe, [...args, pack2], { env, stdio: 'ignore' });
