@@ -1,6 +1,7 @@
 # Модели нейросетевого разбора: скачать у авторов, проверить отпечаток, перевести в ONNX → windows/models/.
 # Делает GitHub Actions (задание models); программа для Windows получает их внутри установщика, сеть ей не нужна.
-# python3 tools/models.py [куда]      Нужны: numpy onnx tensorflow-cpu, а для долей — torch, torchaudio, beat-this
+# python3 tools/models.py [куда]      Нужны: numpy onnx onnxruntime tensorflow-cpu, а для долей и частей — torch, beat-this, omegaconf, hydra-core
+# SVET_ONLY=spleeter,basicpitch — только эти
 import hashlib, io, os, sys, tarfile, urllib.request, zipfile
 import numpy as np, onnx
 from onnx import helper as h, numpy_helper as nh, TensorProto as T
@@ -57,24 +58,106 @@ def basicpitch():
     p = get('https://files.pythonhosted.org/packages/py2.py3/b/basic-pitch/basic_pitch-0.4.0-py2.py3-none-any.whl', 'basic_pitch-0.4.0-py2.py3-none-any.whl', '738adb503aae7fdfc7d1e1511aa0ce35052315f260a19531ef4c356708425db0')
     with zipfile.ZipFile(p) as z: open(os.path.join(out, 'basicpitch.onnx'), 'wb').write(z.read('basic_pitch/saved_models/icassp_2022/nmp.onnx'))
 
-# ---------- Beat This! small0 (CPJKU, MIT: код и веса — README авторов) ----------
-def beats():
+# веса умножений, свёрток и LSTM → байт на число, свой масштаб у каждого выхода; при загрузке разворачиваются обратно, счёт обычный
+def quant8(path, skip=()):
+    m = onnx.load(path); g = m.graph; big = {t.name: t for t in g.initializer if t.data_type == T.FLOAT and np.prod(t.dims) >= 4096 and t.name not in skip}; ax = {}
+    for n in g.node:
+        for i, x in enumerate(n.input):
+            if x in big: a = {'MatMul': 1 if i == 1 else None, 'Conv': 0 if i == 1 else None, 'ConvTranspose': 1 if i == 1 else None, 'LSTM': 1 if i in (1, 2) else None, 'Gemm': (0 if any(q.name == 'transB' and q.i for q in n.attribute) else 1) if i == 1 else None}.get(n.op_type); ax.setdefault(x, set()).add(a)
+    new = []
+    for x, a in ax.items():
+        if len(a) != 1 or None in a: continue
+        a = a.pop(); w = nh.to_array(big[x])
+        if w.ndim < 2: continue
+        sc = np.maximum(np.abs(w).max(axis=tuple(i for i in range(w.ndim) if i != a)), 1e-9) / 127; sh = [1] * w.ndim; sh[a] = -1
+        g.initializer.remove(big[x]); g.initializer.extend([nh.from_array(np.clip(np.round(w / sc.reshape(sh)), -127, 127).astype(np.int8), x + '_q'), nh.from_array(sc.astype(np.float32), x + '_s'), nh.from_array(np.zeros(sc.shape, np.int8), x + '_z')])
+        new.append(h.make_node('DequantizeLinear', [x + '_q', x + '_s', x + '_z'], [x], name=x + '_dq', axis=a))
+    old = list(g.node); del g.node[:]; g.node.extend(new + old); onnx.checker.check_model(m); onnx.save(m, path)
+
+def runs(f, x): import onnxruntime as o; return o.InferenceSession(f, providers=['CPUExecutionProvider']).run(None, x)
+
+# ---------- Beat This! final0–2 (CPJKU, MIT: код и веса — README авторов): три больших сети, ответы усредняются ----------
+JKU = 'https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/'
+def beat_model(name, to, sha):
     import torch
     from beat_this.inference import load_model
-    p = get('https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/small0.ckpt', 'small0.ckpt', os.environ.get('SVET_BEATS_SHA', BEATS_SHA))
-    m = load_model(p, 'cpu').eval()
+    m = load_model(get(JKU + name + '.ckpt', name + '.ckpt', sha), 'cpu').eval()
     class W(torch.nn.Module):
         def __init__(s): super().__init__(); s.m = m
         def forward(s, x): r = s.m(x); return r['beat'], r['downbeat']
-    x = torch.rand(1, 1500, 128) * 5; f = os.path.join(out, 'beats.onnx')
-    with torch.inference_mode(): a = W()(x)
-    torch.onnx.export(W(), (x,), f, input_names=['spect'], output_names=['beat', 'downbeat'], opset_version=17, dynamo=False)
-    import onnxruntime as o; b = o.InferenceSession(f, providers=['CPUExecutionProvider']).run(None, {'spect': x.numpy()})
-    d = max(float(np.abs(p1.numpy() - p2).max()) for p1, p2 in zip(a, b)); print('beats: разница с PyTorch', d, flush=True)
-    if d > 0.02: raise SystemExit('beats: перевод в ONNX неточен')
-BEATS_SHA = '6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b'
+    w = W().eval(); r = np.random.RandomState(1); x = torch.from_numpy(np.clip(r.gamma(1.5, 1.2, (1, 1500, 128)), 0, 9).astype(np.float32)); f = os.path.join(out, to)
+    with torch.inference_mode(): a = w(x)
+    torch.onnx.export(w, (x,), f, input_names=['spect'], output_names=['beat', 'downbeat'], opset_version=17, dynamo=False)
+    d = max(float(np.abs(p.numpy() - q).max()) for p, q in zip(a, runs(f, {'spect': x.numpy()}))); quant8(f); d2 = max(float(np.abs(p.numpy() - q).mean()) for p, q in zip(a, runs(f, {'spect': x.numpy()})))
+    print(to, ': разница с PyTorch', d, ', после сжатия в среднем', d2, flush=True)
+    if d > 0.05 or d2 > 0.25: raise SystemExit(to + ': перевод в ONNX неточен')
+BEATS_SHA = [None, None, None]
+SMALL0_SHA = '6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b' # малая сеть v0.5.18 — только для меры (real.yml)
+def beats():
+    for i in range(3): beat_model('final%d' % i, 'beats%d.onnx' % i, BEATS_SHA[i])
 
-for f in (spleeter, basicpitch, beats):
+# ---------- All-In-One (Taejun Kim, MIT: код и веса): части песни; восемь сетей по 0,3 млн чисел, ответы усредняются ----------
+# Вход — четыре дорожки (бас, барабаны, остальное, голос): спектр madmom, 81 полоса, 100 кадров/с. Внимание NATTEN 0.14 переписано обычными действиями.
+def parts():
+    import torch, types
+    p = get('https://files.pythonhosted.org/packages/b7/6d/e301dee03fb8b0d72e55ba6022d53cb0fd997437dd4693de34b1c605b90d/allin1-1.1.0-py3-none-any.whl', 'allin1-1.1.0-py3-none-any.whl', '90edc464637ce7f71113f518c320359e9fef3c17e71e4940cb3637c4081f800e'); d = os.path.join(tmp, 'allin1src')
+    with zipfile.ZipFile(p) as z: z.extractall(d)
+    def _n(x, i): return torch._shape_as_tensor(x)[i]
+    def win(t, k, dl): # индексы соседей и смещений [T, k]; у краёв окно сдвигается внутрь (natten_cpu_commons.h)
+        fl = lambda x: torch.div(x, dl, rounding_mode='floor'); r = k // 2; i = torch.arange(t); m = i - fl(i) * dl; a = fl(t) * dl; b = t - a; lo = (i - r * dl) < 0; hi = (i + r * dl) >= t
+        st = torch.where(lo, m, torch.where(hi, torch.where(m < b, a + m - 2 * r * dl, a + m - k * dl), i - r * dl)); pb = torch.where(lo, k - 1 - fl(i), torch.where(hi, fl(t - i - 1), torch.full_like(i, r))); q = torch.arange(k)
+        return st[:, None] + q * dl, pb[:, None] + q
+    def qk1(q, k, rpb, ks, dl): w, b = win(_n(q, 2), ks, dl); return (q.unsqueeze(3) * k[:, :, w]).sum(-1) + rpb[:, b]
+    def av1(a, v, ks, dl): w, _ = win(_n(v, 2), ks, dl); return (a.unsqueeze(-1) * v[:, :, w]).sum(3)
+    def nb2(x, ks, dl): wh, ph = win(_n(x, 2), ks, dl); ww, pw = win(_n(x, 3), ks, dl); return x[:, :, wh][:, :, :, :, ww].permute(0, 1, 2, 4, 3, 5, 6).flatten(4, 5), ph, pw
+    def qk2(q, k, rpb, ks, dl): y, ph, pw = nb2(k, ks, dl); return (q.unsqueeze(4) * y).sum(-1) + rpb[:, ph][:, :, :, pw].permute(0, 1, 3, 2, 4).flatten(3, 4)
+    def av2(a, v, ks, dl): y, _, _ = nb2(v, ks, dl); return (a.unsqueeze(-1) * y).sum(4)
+    nat, fn = types.ModuleType('natten'), types.ModuleType('natten.functional'); fn.natten1dqkrpb, fn.natten1dav, fn.natten2dqkrpb, fn.natten2dav = qk1, av1, qk2, av2; nat.functional = fn; sys.modules.update({'natten': nat, 'natten.functional': fn})
+    for n, q in (('allin1', 'allin1'), ('allin1.models', 'allin1/models')): k = types.ModuleType(n); k.__path__ = [os.path.join(d, q)]; sys.modules[n] = k
+    from omegaconf import OmegaConf
+    from allin1.models.allinone import AllInOne
+    ms = []
+    for n, sha in PARTS_SHA.items():
+        c = torch.load(get('https://huggingface.co/taejunkim/allinone/resolve/main/' + n, n, sha), map_location='cpu', weights_only=False); m = AllInOne(OmegaConf.create(c['config'])); m.load_state_dict(c['state_dict']); ms.append(m)
+    class W(torch.nn.Module):
+        def __init__(s): super().__init__(); s.ms = torch.nn.ModuleList(ms)
+        def forward(s, x):
+            o = [m(x) for m in s.ms]; k = len(o); return sum(a.logits_section for a in o) / k, sum(a.logits_function for a in o) / k, sum(a.logits_beat for a in o) / k, sum(a.logits_downbeat for a in o) / k
+    w = W().eval(); f = os.path.join(out, 'parts.onnx'); r = np.random.RandomState(1); mk = lambda t: torch.from_numpy(np.clip(r.gamma(1.2, 0.6, (1, 4, t, 81)), 0, 3).astype(np.float32))
+    with torch.inference_mode():
+        x = mk(10240); torch.onnx.export(w, (x,), f, input_names=['spec'], output_names=['section', 'function', 'beat', 'downbeat'], opset_version=17, dynamo=False, dynamic_axes={'spec': {2: 't'}, 'section': {1: 't'}, 'function': {2: 't'}, 'beat': {1: 't'}, 'downbeat': {1: 't'}})
+        w.eval(); x = mk(13013); a = w(x)
+    e = max(float(np.abs(p.numpy() - q).max()) for p, q in zip(a, runs(f, {'spec': x.numpy()}))); print('parts: разница с PyTorch', e, flush=True)
+    if e > 0.02: raise SystemExit('parts: перевод в ONNX неточен')
+PARTS_SHA = {'harmonix-fold0-0vra4ys2.pth': None, 'harmonix-fold1-3ozjhtsj.pth': None, 'harmonix-fold2-gmgo0nsy.pth': None, 'harmonix-fold3-i92b7m8p.pth': None, 'harmonix-fold4-1bql5qo0.pth': None, 'harmonix-fold5-x4z5zeef.pth': None, 'harmonix-fold6-x7t226rq.pth': None, 'harmonix-fold7-qwwskhg6.pth': None}
+
+# ---------- SCNet small (starrytong, код — MIT; обучена на MUSDB18, отдельной строки о весах нет): разделение чище Spleeter ----------
+# В программу не входит: ждёт решения автора (16, раздел 7). Собрать для меры: SVET_ONLY=scnet, папка MSST — git clone ZFTurbo/Music-Source-Separation-Training
+def scnet():
+    import torch, math, yaml
+    sys.path[0] = os.environ['MSST']; from models.scnet.scnet import SCNet
+    u = 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v.1.0.6/'; L = type('L', (yaml.SafeLoader,), {}); L.add_constructor('tag:yaml.org,2002:python/tuple', lambda l, n: tuple(l.construct_sequence(n)))
+    m = SCNet(**yaml.load(open(get(u + 'config_musdb18_scnet.yaml', 'scnet.yaml', None)), L)['model']); c = torch.load(get(u + 'scnet_checkpoint_musdb18.ckpt', 'scnet.ckpt', None), map_location='cpu', weights_only=True); c = c.get('state_dict', c.get('state', c)); m.load_state_dict(c); m.eval()
+    N = 476; n = np.arange(N); a = 2 * np.pi * np.arange(N // 2 + 1)[:, None] * n / N; q = 1 / math.sqrt(N); v = np.full(N // 2 + 1, 2.0); v[0] = v[-1] = 1; f4 = [torch.tensor(z, dtype=torch.float32) for z in ((np.cos(a) * q).T, (-np.sin(a) * q).T, np.cos(a) * q * v[:, None], -np.sin(a) * q * v[:, None])]
+    class FC(torch.nn.Module): # преобразование Фурье по времени — умножением на готовую матрицу
+        def __init__(s, ch, inv): super().__init__(); s.ch, s.inv = ch, inv; [s.register_buffer('ft_' + k, z) for k, z in zip('abcd', f4)]
+        def forward(s, x): return x[:, :s.ch // 2] @ s.ft_c + x[:, s.ch // 2:] @ s.ft_d if s.inv else torch.cat([x @ s.ft_a, x @ s.ft_b], 1)
+    fc = m.separation_net.feature_conversion
+    for i in range(len(fc)): fc[i] = FC(fc[i].channels, fc[i].inverse)
+    class W(torch.nn.Module): # [1, 4 (лево re, im, право re, im), 2049, 476] → [4 дорожки, re/im, 2049, 476], моно
+        def __init__(s): super().__init__(); s.m = m
+        def forward(s, x):
+            sk = []
+            for l in m.encoder: r = l(x); x = r[0]; sk.append(r[1:])
+            x = m.separation_net(x)
+            for fu, su in m.decoder: k = sk.pop(); x = su(fu(x, k[0]), k[1], k[2])
+            return x.reshape(4, 2, 2, 2049, N).mean(1)
+    w = W().eval(); x = torch.randn(1, 4, 2049, N) * 0.2; f = os.path.join(out, 'scnet.onnx')
+    with torch.inference_mode(): a = w(x).numpy(); torch.onnx.export(w, (x,), f, input_names=['spec'], output_names=['stems'], opset_version=17, dynamo=False)
+    e = float(np.abs(a - runs(f, {'spec': x.numpy()})[0]).max()); quant8(f, skip={t.name for t in onnx.load(f).graph.initializer if 'ft_' in t.name}); b = runs(f, {'spec': x.numpy()})[0]
+    print('scnet: разница с PyTorch', e, ', после сжатия', float(np.abs(a - b).mean() / np.abs(a).mean()), flush=True)
+
+for f in (spleeter, basicpitch, beats, parts) + ((scnet,) if 'scnet' in os.environ.get('SVET_ONLY', '') else ()) if __name__ == '__main__' else ():
     if os.environ.get('SVET_ONLY') and f.__name__ not in os.environ['SVET_ONLY'].split(','): continue
     f()
-for f in sorted(os.listdir(out)): print(f, os.path.getsize(os.path.join(out, f)) // 1024, 'КБ', hashlib.sha256(open(os.path.join(out, f), 'rb').read()).hexdigest()[:16], flush=True)
+for f in sorted(os.listdir(out)) if __name__ == '__main__' else (): print(f, os.path.getsize(os.path.join(out, f)) // 1024, 'КБ', hashlib.sha256(open(os.path.join(out, f), 'rb').read()).hexdigest()[:16], flush=True)

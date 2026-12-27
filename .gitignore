@@ -8,4 +8,5 @@ android/native/capacitor-cordova-android-plugins/
 windows/models/
 windows/analyze.js
 windows/score.js
+windows/grid.js
 __pycache__/

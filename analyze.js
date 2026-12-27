@@ -537,6 +537,7 @@
     const side = a.R && a.R !== a.L ? (C) => { const o2 = new Float32Array(C), w = Math.round(sr / 25); for (let i = 0; i < C; i++) { let s = 0, m = 1e-9; for (let k = i * w; k < (i + 1) * w && k < mix.length; k += 3) { const d = 0.5 * (a.L[k] - a.R[k]); s += d * d; m += mix[k] * mix[k]; } o2[i] = Math.sqrt(s / (s + m)); } return smoothArr(o2, 6); } : null;
     const cv = curves(D, side, ev, len);
     if (ST) { const w = Math.round(sr / 25), C = cv.out.loud.length, v = new Float32Array(C); for (let i = 0; i < C; i++) { let s = 0; for (let k = i * w; k < (i + 1) * w && k < ST.vocals.length; k += 2) s += ST.vocals[k] * ST.vocals[k]; v[i] = 10 * Math.log10(s / w * 2 + 1e-9); } const t = pctl(v, 0.97); cv.out.vocal = norm(v, Math.max(t - 28, -50), Math.max(t, -26)); }
+    if (o.inner) o.inner({ CH, bt, mt, ev, cv }); // для меры (tests/real.js)
     const str = structure({ beats: bt.beats, bars: mt.bars, meter: mt.meter, len, cv, CH, ev }), key = keyOf(CH, ev.bass);
     await tick(1);
     const s = Score.create({ key: a.key || '', name: a.name || '', len, engine: o.engine || 'dsp', ev: o.ev || VERSION, bpm: Math.round(bt.bpm * 100) / 100, meter: mt.meter, beats: bt.beats.map(Math.round), bars: mt.bars, tonic: key.tonic, mode: key.mode, parts: str.parts, moments: str.moments, tracks: ev, rate: 25, curves: {} });

@@ -32,6 +32,7 @@
       "ai-core.js",
       "analyze.js",
       "score.js",
+      "grid.js",
       "icon.png",
       "www/**",
       "models/**",

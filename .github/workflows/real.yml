@@ -1,0 +1,77 @@
+# Мера разбора на настоящей музыке (RWC Music Database, CC BY-NC 4.0) — только по ветке real-*; в релизы не входит, записи нигде не хранятся.
+# Итог — строки DUMP в журнале; таблицу строит tests/real-score.js.
+name: real
+on:
+  push:
+    branches: ['real-*']
+permissions:
+  contents: read
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: /tmp/m, key: "real-models-${{ hashFiles('tools/models.py') }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Собрать модели
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy onnx onnxruntime onnxscript tensorflow-cpu beat-this omegaconf hydra-core pyyaml
+          git clone -q --depth 1 https://github.com/ZFTurbo/Music-Source-Separation-Training /tmp/msst
+          mkdir -p /tmp/m/new /tmp/m/old /tmp/m/folds
+          python3 tools/models.py /tmp/m/new
+          MSST=/tmp/msst SVET_ONLY=scnet python3 tools/models.py /tmp/m/new
+          cp /tmp/m/new/spleeter4.onnx /tmp/m/new/basicpitch.onnx /tmp/m/old/
+          cd tools && python3 -c "import sys; sys.argv = ['x', '/tmp/m/old']; import models as M; M.beat_model('small0', 'beats.onnx', M.SMALL0_SHA)"
+          python3 -c "import sys; sys.argv = ['x', '/tmp/m/folds']; import models as M; [M.beat_model('fold%d' % i, 'fold%d.onnx' % i, None) for i in range(8)]"
+          ls -laR /tmp/m; sha256sum /tmp/svet-models/*.ckpt /tmp/svet-models/*.pth
+      - uses: actions/upload-artifact@v4
+        with: { name: real-models, path: /tmp/m, if-no-files-found: error, retention-days: 3 }
+  measure:
+    needs: models
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: v0.5.18, path: old }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v4
+        with: { name: real-models, path: /tmp/m }
+      - name: Разобрать настоящие записи
+        run: |
+          which ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg) > /dev/null; pip install -q remotezip
+          git clone -q --depth 1 https://github.com/rwc-music/rwc-annotations /tmp/rwc; git clone -q --depth 1 https://github.com/CPJKU/beat_this_annotations /tmp/bt
+          (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null)
+          RWC_ANN=/tmp/rwc BT_ANN=/tmp/bt python3 tests/real.py ${{ matrix.k }} 16 /tmp/s
+          node tests/real.js /tmp/s /tmp/m/new /tmp/m/old old /tmp/m/folds
+  # Windows без общих библиотек Visual C++ (их нет на чистом компьютере): прежняя программа и нейросеть
+  bare:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Программа v0.5.18 без MSVCP140.dll
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          npm i --no-save playwright@1
+          gh release download v0.5.18 -p '*.exe' --repo "$GITHUB_REPOSITORY"
+          powershell -Command "Start-Process -Wait -FilePath Svet-setup-0.5.18.exe -ArgumentList '/S'"
+          EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); echo "$EXE"
+          ls -la /c/Windows/System32/ | grep -i 'msvcp140\|vcruntime140'
+          find "/c/Program Files/Microsoft Visual Studio" -ipath '*x64*CRT*' -iname 'msvcp140*.dll' | head
+          node -e "
+            const {execSync}=require('child_process');for(const f of ['msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll']){const p='C:\\\\Windows\\\\System32\\\\'+f;try{execSync('takeown /f '+p+' && icacls '+p+' /grant *S-1-5-32-544:F && ren '+p+' '+f+'.off',{stdio:'pipe'});console.log('убрана',f)}catch(e){console.log('не вышло',f,String(e.stderr||e.message).slice(0,200))}}"
+          node tests/windows-smoke.mjs "$EXE" 2>&1 | head -40 || true
