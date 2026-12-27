@@ -7,7 +7,7 @@
  *   library.svet.json библиотека сценариев (scene.js, libraryFile)
  *   setup.json        {devices:[{name, mac, leds}], plugs:[{name, kind, ch, ip, off, em}], quick:[{name, look, plugs}]}
  *   audio/<ключ>.<расширение>   звук сценариев; сценарий ссылается полем audio.key (отпечаток содержимого)
- *   music.json        «Музыка» (musiclib.js), если есть: {format:'signaly-music-pack', v:1, tracks:[{key, name, len, file?, type?}], presets[], sett{}, common}
+ *   music.json        «Музыка» (musiclib.js), если есть: {format:'signaly-music-pack', v:1, tracks:[{key, name, len, file?, type?}], presets[], sett{}, common, tune, run, commonAt}
  *   score/<ключ>.json партитуры треков (score.js). Старые версии программы эти файлы не замечают — сценарии открываются как раньше.
  * Пишется без сжатия (звук уже сжат), читается и сжатый zip (если пакет пересобрали архиватором).
  */
@@ -127,7 +127,7 @@
       const at = {}; media.forEach((m) => { at[m.key] = m; });
       (mu.media || []).forEach((m) => { if (at[m.key]) return; const x = { file: 'audio/' + m.key + '.' + extOf(m.name, m.type), type: m.type || typeOf(m.name) }; at[m.key] = x; extra.push({ name: x.file, data: m.data }); });
       const has = new Set((mu.media || []).map((m) => m.key));
-      extra.push({ name: 'music.json', data: js({ format: MUSIC, v: 1, tracks: (mu.tracks || []).map((t) => Object.assign({ key: t.key, name: t.name, len: t.len }, has.has(t.key) ? { file: at[t.key].file, type: at[t.key].type } : {})), presets: mu.presets || [], sett: mu.sett || {}, common: mu.common || '' }) });
+      extra.push({ name: 'music.json', data: js({ format: MUSIC, v: 1, tracks: (mu.tracks || []).map((t) => Object.assign({ key: t.key, name: t.name, len: t.len }, has.has(t.key) ? { file: at[t.key].file, type: at[t.key].type } : {})), presets: mu.presets || [], sett: mu.sett || {}, common: mu.common || '', tune: mu.tune || null, run: mu.run || null, commonAt: mu.commonAt || 0 }) });
       Object.keys(mu.scores || {}).forEach((k) => { if (/^[a-z0-9]{4,64}$/i.test(k)) extra.push({ name: 'score/' + k + '.json', data: enc.encode(Score.toText(mu.scores[k])) }); });
     }
     return zip([
@@ -166,7 +166,7 @@
         const m = JSON.parse(await text('music.json'));
         if (!isObj(m) || m.format !== MUSIC) throw new Error('не тот формат');
         if (m.v > 1) throw new Error('из более новой версии программы');
-        music = { tracks: [], scores: {}, presets: (Array.isArray(m.presets) ? m.presets : []).filter(isObj).slice(0, 200).map(Fx.normPreset), sett: isObj(m.sett) ? m.sett : {}, common: str(m.common, 40), media: [] };
+        music = { tracks: [], scores: {}, presets: (Array.isArray(m.presets) ? m.presets : []).filter(isObj).slice(0, 200).map(Fx.normPreset), sett: isObj(m.sett) ? m.sett : {}, common: str(m.common, 40), tune: isObj(m.tune) ? m.tune : null, run: isObj(m.run) ? m.run : null, commonAt: isFinite(m.commonAt) ? +m.commonAt : 0, media: [] };
         for (const t of (Array.isArray(m.tracks) ? m.tracks : []).filter((x) => isObj(x) && /^[a-z0-9]{4,64}$/i.test(String(x.key || ''))).slice(0, 900)) {
           music.tracks.push({ key: t.key, name: str(t.name, 200) || 'звук', len: Math.max(0, t.len | 0) });
           if (t.file && files[t.file]) { try { music.media.push({ key: t.key, name: str(t.name, 200) || 'звук', type: str(t.type, 60) || typeOf(t.name), data: await files[t.file]() }); } catch (e) { warnings.push('трек «' + t.name + '»: ' + e.message); } }

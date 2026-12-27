@@ -24,8 +24,12 @@
     let udp = Host.udp, finder = null;
     if (MOCK) { const f = WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }); fleet.setFetch(f); root.__mockFetch = f; udp = /[?&]noudp\b/.test(location.search) ? null : f.udp; }
     const show = MusicPlay.createShow({ fleet, udp });
-    const UI = Object.assign({ vol: 80, auto: true, xfade: true, tab: 'simple', stripMode: 'same', strips: [], offs: {} }, LS.get('music.ui', {}));
+    const UI = Object.assign({ vol: 80, auto: true, xfade: true, sec: 'play', tab: 'tune', stripMode: 'same', strips: [], offs: {} }, LS.get('music.ui', {}));
     const saveUI = () => LS.set('music.ui', UI);
+    // раздел (С-106): play — играть, light — свет, tracks — треки; tab — вкладка внутри «Света»
+    const TABS = ['tune', 'colors', 'strips'].concat(PHONE ? [] : ['rules', 'events']);
+    let sec = ['play', 'light', 'tracks'].includes(UI.sec) ? UI.sec : 'play', tab = { simple: 'tune', full: 'rules' }[UI.tab] || UI.tab; if (!TABS.includes(tab)) tab = 'tune';
+    const inEvents = () => sec === 'light' && tab === 'events';
     let cur = null;       // {key, t, score, open, preset}
     let live = null;      // {engine, L, preset} — звук компьютера
     let solo = null, mute = {}, calOn = false, seekHold = false;
@@ -56,10 +60,11 @@
     const setId = () => { const s = cur ? lib.sett(cur.key) || {} : {}, id = s.preset || lib.common; return id !== 'auto' && !lib.preset(id) ? 'auto' : id; };
     // общие ползунки и палитра — на все треки; у трека могут быть свои
     const common = () => Object.assign({ simple: null, palette: '', colors: null }, LS.get('music.commonTune', {}));
+    const commonRun = () => Fx.normRun(LS.get('music.run', null)); // бегущие полосы — общие для всех режимов (С-105)
     function presetNow() {
       if (!cur) return null;
       const b = JSON.parse(JSON.stringify(baseFor(cur.key))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) { b.palette = c.palette; b.colors = c.colors; }
-      const s = lib.sett(cur.key) || {}; if (s.rules) b.rules = s.rules; if (s.simple) b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) { b.palette = s.palette; b.colors = s.colors || null; }
+      const s = lib.sett(cur.key) || {}; b.run = s.run || commonRun(); if (s.rules) b.rules = s.rules; if (s.simple) b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) { b.palette = s.palette; b.colors = s.colors || null; }
       return Fx.normPreset(b);
     }
     function refresh(what) { // набор или партитура изменились → картинка, экран
@@ -82,7 +87,7 @@
         if (j === job && job) i.style.width = Math.round((job.p || 0) * 100) + '%'; if (j) { j.bar = i; j.txt = sp; }
         r.append(b, x, i); box.appendChild(r);
       });
-      const q = jobs.length + (job ? 1 : 0); $('qStop').style.display = q ? '' : 'none'; $('qmsg').textContent = q ? 'Осталось разобрать: ' + q : lib.tracks.length ? '' : 'Список пуст';
+      const q = jobs.length + (job ? 1 : 0); $('qStop').style.display = q ? '' : 'none'; $('qmsg').textContent = q ? 'Осталось разобрать: ' + q : lib.tracks.length ? 'Всего треков: ' + lib.tracks.length : 'Список пуст'; $('navQ').textContent = q; $('navQ').classList.toggle('hide', !q);
       $('empty').style.display = cur || live ? 'none' : ''; if (started) renderAi();
     }
     function dropJob(key) { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].key === key) jobs.splice(i, 1); if (job && job.key === key) job.stop = true; }
@@ -140,7 +145,7 @@
       const t = lib.track(key); if (!t) return;
       if (live && !keep) stopLive();
       const same = cur && cur.key === key, sc = await lib.score(key);
-      cur = { key, t, score: sc, open: sc ? Score.open(sc) : null, preset: null }; solo = null; if (!same) { mute = {}; sel = null; undo.length = 0; }
+      cur = { key, t, score: sc, open: sc ? Score.open(sc) : null, preset: null }; solo = null; if (!same) { mute = {}; sel = null; undo.length = 0; $('onlyThis').checked = hasOwn(key); }
       LS.set('music.last', key); $('empty').style.display = 'none';
       if (!keep || !aud().src) await load(key);
       if (cur.open) { if (!same) { view.a = 0; view.b = cur.open.len; } refresh(); } else { show.set({ score: null }); renderOpts(); if (!(job && job.key === key) && !jobs.some((q) => q.key === key)) enqueue(key, { first: true }); }
@@ -155,7 +160,7 @@
     async function resume() { audio(); if (ctx.state === 'suspended') await ctx.resume(); try { await aud().play(); if (show.wanted) Host.bus({ type: 'take' }, 'music'); } catch (e) { if (e.name !== 'AbortError') msg('Не играет: ' + e.message, true); } awake(); renderPlay(); }
     function stopAudio() { decks.forEach((d) => d.a.pause()); renderPlay(); }
     const playing = () => !aud().paused && !aud().ended;
-    function renderPlay() { $('play').textContent = playing() ? '⏸\uFE0E' : '▶\uFE0E'; }
+    function renderPlay() { $('play').textContent = $('miniPlay').textContent = playing() ? '⏸\uFE0E' : '▶\uFE0E'; }
     function awake() { if (APP) Host.awake(playing() || show.wanted, (playing() && show.wanted) || !!live); }
     function step1(d, auto) { const l = lib.tracks, i = l.findIndex((t) => cur && t.key === cur.key); if (!l.length) return; if (d < 0 && !auto && aud().currentTime > 3) { aud().currentTime = 0; return; } const j = i + d; if (j < 0 || j >= l.length) { if (auto) { awake(); renderPlay(); } return; } open(l[j].key, true); }
     // плавный переход: следующий трек вступает, пока этот затихает; свет на середине перехода меняет хозяина через тёмное место
@@ -178,7 +183,7 @@
     decks.forEach((d, i) => { d.a.addEventListener('ended', () => { if (i !== dk || xf) return; renderPlay(); if (UI.auto && !calOn) step1(1, true); else awake(); }); ['play', 'pause'].forEach((e) => d.a.addEventListener(e, () => { if (i === dk) { renderPlay(); awake(); } })); });
 
     // ---------- звук компьютера (живой) ----------
-    const livePreset = () => { const id = lib.common === 'auto' || !lib.preset(lib.common) ? 'uni' : lib.common, b = JSON.parse(JSON.stringify(lib.preset(id))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) { b.palette = c.palette; b.colors = c.colors; } b.rules.forEach((r) => { r.src.cmin = Math.min(r.src.cmin, 40); }); return Fx.normPreset(b); };
+    const livePreset = () => { const id = lib.common === 'auto' || !lib.preset(lib.common) ? 'uni' : lib.common, b = JSON.parse(JSON.stringify(lib.preset(id))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) { b.palette = c.palette; b.colors = c.colors; } b.run = commonRun(); b.rules.forEach((r) => { r.src.cmin = Math.min(r.src.cmin, 40); }); return Fx.normPreset(b); };
     async function startLive() {
       if (live) { stopLive(); return; }
       stopAudio(); audio();
@@ -202,8 +207,12 @@
     let heatBusy = true, heatX = 0, heatN = 48, heatS = null, heatBuf = null, heatImg = null;
     let heatOld = false; function heatReset(keep) { heatX = 0; heatS = null; heatOld = !!keep; heatBusy = true; } // keep — прежняя развёртка видна, пока считается новая
     const X = (t) => (t - view.a) / (view.b - view.a) * W, Tm = (x) => view.a + x / W * (view.b - view.a);
-    function lanes() { return Score.ORDER.filter((k) => cur && cur.open && (cur.open.tracks[k] || []).length || (tab === 'events' && ['kick', 'snare', 'hat', 'bass', 'lead', 'vocal'].includes(k))); }
-    const H = () => { const l = PHONE ? [] : lanes(); return { part: 24, heat: PHONE ? 90 : 96, lane: 26, tall: 44, list: l }; };
+    function lanes() { return Score.ORDER.filter((k) => cur && cur.open && (cur.open.tracks[k] || []).length || (inEvents() && ['kick', 'snare', 'hat', 'bass', 'lead', 'vocal'].includes(k))); }
+    const NARROW = matchMedia('(max-width: 860px)');
+    function H() {
+      const small = PHONE || (NARROW.matches && !inEvents()), l = small ? [] : lanes(), q = { part: 24, heat: small ? 64 : 96, lane: 26, tall: 44, list: l }; if (!l.length || inEvents()) return q;
+      const n = l.filter((k) => Score.TRACKS[k].pitch).length, need = q.heat + (l.length - n) * q.lane + n * q.tall, k = clamp((innerHeight - 350 - q.part) / need, 0.56, 1); q.heat = Math.round(q.heat * Math.max(0.7, k)); q.lane = Math.round(q.lane * k); q.tall = Math.round(q.tall * k); return q;
+    }
     function layoutStage() {
       const dpr = devicePixelRatio || 1; W = Math.max(200, $('stage').clientWidth); const q = H(); let y = q.part + q.heat; laneOf = q.list.map((k) => { const h = Score.TRACKS[k].pitch ? q.tall : q.lane, r = { k, y, h }; y += h; return r; }); const h = y + (q.list.length ? 6 : 0);
       [[tl, h], [led, 58], [back, h]].forEach(([c, hh]) => { const w = Math.round(W * dpr), k = Math.round(hh * dpr); if (c.width !== w || c.height !== k) { c.width = w; c.height = k; } }); tl.style.height = h + 'px'; led.style.height = '58px';
@@ -264,12 +273,12 @@
     const hitEv = (x, y) => { const L = laneOf.find((l) => y >= l.y && y < l.y + l.h); if (!L) return null; const l = cur.open.tracks[L.k] || [], T = Score.TRACKS[L.k]; let best = null, bd = 9; const i0 = Math.max(0, Score.last(l, Tm(x) - 6000, (e) => e[0])); for (let i = i0; i < l.length && X(l[i][0]) < x + 10; i++) { const e = l[i], a = X(e[0]), b = T.pitch ? Math.max(a + 3, X(e[0] + e[1])) : a + 4; let d = x < a ? a - x : x > b ? x - b : 0; if (T.pitch && e[3] >= 0) { const yy = L.y + 5 + (L.h - 9) * (1 - (e[3] - L.r[0]) / (L.r[1] - L.r[0])); d += Math.max(0, Math.abs(y - yy) - 5); } if (d < bd) { bd = d; best = { tr: L.k, t: e[0], p: e[3], e }; } } return best || { tr: L.k, none: true, L }; };
     tl.addEventListener('pointerdown', (e) => {
       if (!cur || !cur.open || live) return; const x = e.offsetX, y = e.offsetY;
-      if (tab === 'events' && !PHONE) { if (y < 24) { const i = cur.open.partAt(Tm(x)); if (i >= 0) { sel = { part: i }; dirty = true; renderEvent(); } } else { const q = hitEv(x, y); if (q && !q.none) { sel = q; drag = { x, y, q, moved: false }; tl.setPointerCapture(e.pointerId); dirty = true; renderEvent(); return; } if (q) { sel = null; dirty = true; renderEvent(); } } }
+      if (inEvents()) { if (y < 24) { const i = cur.open.partAt(Tm(x)); if (i >= 0) { sel = { part: i }; dirty = true; renderEvent(); } } else { const q = hitEv(x, y); if (q && !q.none) { sel = q; drag = { x, y, q, moved: false }; tl.setPointerCapture(e.pointerId); dirty = true; renderEvent(); return; } if (q) { sel = null; dirty = true; renderEvent(); } } }
       drag = { seek: true }; tl.setPointerCapture(e.pointerId); seek(Tm(x));
     });
     tl.addEventListener('pointermove', (e) => { if (!drag) return; if (drag.seek) { seek(Tm(e.offsetX)); return; } if (Math.abs(e.offsetX - drag.x) + Math.abs(e.offsetY - drag.y) > 4) drag.moved = true; drag.to = [e.offsetX, e.offsetY]; });
     tl.addEventListener('pointerup', () => { const d = drag; drag = null; if (!d || d.seek || !d.moved || !d.to) return; const L = laneOf.find((l) => l.k === d.q.tr), dt = Math.round((d.to[0] - d.x) / W * (view.b - view.a)), dp = L && L.r && d.q.p >= 0 ? Math.round(-(d.to[1] - d.y) / (L.h - 9) * (L.r[1] - L.r[0])) : 0; edit({ op: 'set', tr: d.q.tr, t: d.q.t, p0: d.q.p, t1: d.q.t + dt, pitch: d.q.p >= 0 ? d.q.p + dp : -1 }, { t: d.q.t + dt, p: d.q.p >= 0 ? d.q.p + dp : -1 }); });
-    tl.addEventListener('dblclick', (e) => { if (tab !== 'events' || !cur || !cur.open) return; const q = hitEv(e.offsetX, e.offsetY); if (!q || !q.none) return; const T = Score.TRACKS[q.tr], L = q.L, t = Math.round(Tm(e.offsetX)), p = T.pitch ? Math.round(L.r[0] + (1 - (e.offsetY - L.y - 5) / (L.h - 9)) * (L.r[1] - L.r[0])) : -1; edit({ op: 'add', tr: q.tr, t, dur: T.pitch ? 300 : 60, vel: 80, pitch: p }, { tr: q.tr, t, p }); });
+    tl.addEventListener('dblclick', (e) => { if (!inEvents() || !cur || !cur.open) return; const q = hitEv(e.offsetX, e.offsetY); if (!q || !q.none) return; const T = Score.TRACKS[q.tr], L = q.L, t = Math.round(Tm(e.offsetX)), p = T.pitch ? Math.round(L.r[0] + (1 - (e.offsetY - L.y - 5) / (L.h - 9)) * (L.r[1] - L.r[0])) : -1; edit({ op: 'add', tr: q.tr, t, dur: T.pitch ? 300 : 60, vel: 80, pitch: p }, { tr: q.tr, t, p }); });
 
     // ---------- правка событий ----------
     const undo = [];
@@ -300,28 +309,46 @@
     $('evReset').onclick = async () => { undo.push(JSON.stringify(cur.score.edits)); cur.score.edits = []; await commit(); };
     $('reAn').onclick = () => { if (cur) { enqueue(cur.key, { first: true }); tip('Разбираю заново — правки останутся'); } };
 
-    // ---------- «Просто» ----------
+    // ---------- режимы, ползунки, полосы, палитра ----------
     const only = () => $('onlyThis').checked && !!cur;
-    function setSimple(k, v) { if (only()) { const s = lib.sett(cur.key) || {}; s.simple = Object.assign({}, presetNow().simple, s.simple, { [k]: v }); lib.setSett(cur.key, s); } else { const c = common(); c.simple = Object.assign({}, c.simple, { [k]: v }); LS.set('music.commonTune', c); } }
-    function setPal(id, colors) { if (only()) { const s = lib.sett(cur.key) || {}; s.palette = id; s.colors = colors; lib.setSett(cur.key, s); } else { const c = common(); c.palette = id; c.colors = colors || null; LS.set('music.commonTune', c); } refresh(); }
-    function chooseSet(id) { if (only()) { const s = lib.sett(cur.key) || {}; s.preset = id; delete s.rules; lib.setSett(cur.key, s); } else { lib.common = id; LS.set('music.commonTune', {}); if (cur) { const s = lib.sett(cur.key); if (s) { delete s.preset; delete s.rules; lib.setSett(cur.key, s); } } } refresh(); }
-    const SL = [['calm', 'спокойно', 'бурно', (v) => 100 - v], ['melody', 'ритм', 'мелодия', (v) => v], ['density', 'реже', 'плотнее', (v) => v], ['dyn', 'ровно', 'тихое — тише', (v) => v], ['bri', 'темнее', 'ярче', (v) => v]];
-    SL.forEach(([k, a, b, f]) => { const e = el('div', 'ends dim'), i = el('input'); e.append(el('span', '', a), el('span', '', b)); i.type = 'range'; i.min = k === 'bri' ? 5 : 0; i.max = 100; i.id = 's_' + k; i.setAttribute('aria-label', a + ' — ' + b); let tm = 0; i.addEventListener('input', () => { setSimple(k, f(+i.value)); clearTimeout(tm); tm = setTimeout(() => refresh('draw'), 90); }); i.addEventListener('change', () => refresh()); $('sliders').append(e, i); });
-    function renderSimple() {
-      const s = cur ? lib.sett(cur.key) : null, id = live ? lib.common : setId(), P = live ? live.preset : cur && cur.preset;
-      const box = $('sets'); box.textContent = '';
+    const hasOwn = (key) => { const s = lib.sett(key); return !!s && !!(s.preset || s.simple || s.palette || s.rules || s.run); }; // у трека свои настройки
+    const forTrack = (fn) => { const s = lib.sett(cur.key) || {}; fn(s); lib.setSett(cur.key, s); };
+    function setCommon(k, v) { LS.set('music.' + k, v); LS.set('music.commonAt', Date.now()); } // время — для пакета: новее главнее
+    function setSimple(k, v) { if (only()) forTrack((s) => { s.simple = Object.assign({}, presetNow().simple, s.simple, { [k]: v }); }); else { const c = common(); c.simple = Object.assign({}, c.simple, { [k]: v }); setCommon('commonTune', c); } }
+    function setPal(id, colors) { if (only()) forTrack((s) => { s.palette = id; s.colors = colors; }); else { const c = common(); c.palette = id; c.colors = colors || null; setCommon('commonTune', c); } refresh(); }
+    function setRun(x) { if (only()) forTrack((s) => { s.run = Object.assign({}, presetNow().run, x); }); else setCommon('run', Object.assign(commonRun(), x)); }
+    function chooseSet(id) { if (only()) forTrack((s) => { s.preset = id; delete s.rules; }); else { lib.common = id; setCommon('commonTune', {}); if (cur && lib.sett(cur.key)) forTrack((s) => { delete s.preset; delete s.rules; }); } refresh(); }
+    const SL = [['calm', 'спокойно', 'бурно', (v) => 100 - v], ['melody', 'ярче ритм', 'ярче мелодия', (v) => v], ['density', 'реже', 'плотнее', (v) => v], ['dyn', 'ровно', 'тихое — тише', (v) => v], ['bri', 'темнее', 'ярче', (v) => v]];
+    SL.forEach(([k, a, b, f], n) => { const e = el('div', 'ends dim'), i = el('input'); e.append(el('span', '', a), el('span', '', b)); i.type = 'range'; i.min = k === 'bri' ? 5 : 0; i.max = 100; i.id = 's_' + k; i.setAttribute('aria-label', a + ' — ' + b); let tm = 0; i.addEventListener('input', () => { setSimple(k, f(+i.value)); clearTimeout(tm); tm = setTimeout(() => refresh('draw'), 90); }); i.addEventListener('change', () => refresh()); $(n < 2 ? 'sl1' : 'sl2').append(e, i); });
+    // бегущие полосы: на сколько музыки одна полоса и самая короткая
+    Object.keys(Fx.RUNS).forEach((k) => { const b = el('button', '', Fx.RUNS[k]); b.dataset.run = k; b.onclick = () => { setRun({ per: k }); refresh(); }; $('runPer').appendChild(b); });
+    { let tm = 0; $('runMin').addEventListener('input', () => { setRun({ min: +$('runMin').value * 100 }); renderRun(); clearTimeout(tm); tm = setTimeout(() => refresh('draw'), 90); }); $('runMin').addEventListener('change', () => refresh()); }
+    const secs = (ms) => (ms / 1000).toFixed(1).replace('.', ',') + ' с', curPreset = () => (live ? live.preset : cur && cur.preset);
+    function renderRun() {
+      const s = cur && !live ? lib.sett(cur.key) || {} : {}, r = s.run || commonRun(), P = curPreset(); document.querySelectorAll('#runPer button').forEach((b) => b.classList.toggle('on', b.dataset.run === r.per)); $('runMin').value = Math.round(r.min / 100); $('runMinV').textContent = secs(r.min); $('runMinBox').style.display = r.per === 'note' ? 'none' : '';
+      const has = !P || P.rules.some((q) => q.on && Fx.isRun(q)); let t = '';
+      if (!has) t = 'В этом режиме бегущих полос нет: они есть в «Клубном» и, если подходит музыке, в «Режиссёре».';
+      else if (r.per === 'note') t = 'Каждая нота запускает свою полосу — часто и быстро.';
+      else if (cur && cur.open && !live) { const l = Fx.runSpans(cur.open, r).map((q) => q[1] - q[0]).sort((a, b) => a - b), m = l[l.length >> 1]; t = m ? 'В этом треке полоса бежит около ' + secs(m) + ' и приходит к концу ленты вместе с ' + { bar: 'тактом', bar2: 'двумя тактами', phrase: 'фразой' }[r.per] + '.' : ''; }
+      $('runHint').textContent = t;
+    }
+    function renderModes() {
+      const id = live ? lib.common : setId(), box = $('sets'); box.textContent = '';
       const card = (pid, name, note) => { const b = el('button', pid === id ? 'on' : ''); b.append(name); if (note) b.appendChild(el('small', '', note)); b.onclick = () => chooseSet(pid); b.dataset.set = pid; box.appendChild(b); };
       card('auto', 'Режиссёр', cur && cur.open && !live ? Director.direct(cur.open).note : 'сам подбирает под каждый трек'); lib.presets().forEach((p) => card(p.id, p.name, p.note));
-      $('again').style.display = id === 'auto' && !live ? '' : 'none'; $('reset').style.display = s ? '' : 'none';
-      if (P) SL.forEach(([k, , , f]) => { const i = $('s_' + k); if (document.activeElement !== i) i.value = f(P.simple[k]); });
-      const pb = $('pals'); pb.textContent = ''; const pid = P ? P.palette : 'auto', pal = (k, name, c) => { const b = el('button', pid === k ? 'on' : ''), i = el('i'); i.style.background = c ? 'linear-gradient(90deg,' + c.slice(1).join(',') + ')' : 'conic-gradient(#f55,#fd5,#5f8,#5cf,#a5f,#f55)'; b.append(i, el('small', '', name)); b.title = name; b.dataset.pal = k; b.onclick = () => setPal(k, k === 'custom' ? (P && P.colors) || ownColors() : null); pb.appendChild(b); };
+      $('again').style.display = id === 'auto' && !live ? '' : 'none';
+    }
+    const modeName = () => { const id = live ? lib.common : setId(); return id === 'auto' ? (live ? 'Универсальный (режиссёру нужен разобранный трек)' : 'Режиссёр') : (lib.preset(id) || {}).name || ''; };
+    function renderTune() { const P = curPreset(); $('modeNow').textContent = modeName(); if (P) SL.forEach(([k, , , f]) => { const i = $('s_' + k); if (document.activeElement !== i) i.value = f(P.simple[k]); }); renderRun(); }
+    function renderColors() {
+      const P = curPreset(), pb = $('pals'); pb.textContent = ''; const pid = P ? P.palette : 'auto', pal = (k, name, c) => { const b = el('button', pid === k ? 'on' : ''), i = el('i'); i.style.background = c ? 'linear-gradient(90deg,' + c.slice(1).join(',') + ')' : 'conic-gradient(#f55,#fd5,#5f8,#5cf,#a5f,#f55)'; b.append(i, el('small', '', name)); b.title = name; b.dataset.pal = k; b.onclick = () => setPal(k, k === 'custom' ? (P && P.colors) || ownColors() : null); pb.appendChild(b); };
       pal('auto', 'Сама', null); Object.keys(Fx.PALETTES).forEach((k) => pal(k, Fx.PALETTES[k].name, Fx.PALETTES[k].c)); pal('custom', 'Своя', (P && P.colors) || ownColors());
       const ob = $('own'); ob.style.display = pid === 'custom' ? '' : 'none'; ob.textContent = ''; if (pid === 'custom') P.colors.forEach((c, i) => { const n = el('input'); n.type = 'color'; n.value = c.toLowerCase(); n.title = ['Фон', 'Главный', 'Второй', 'Акцент', 'Самый яркий'][i]; n.onchange = () => { const q = P.colors.slice(); q[i] = n.value.toUpperCase(); LS.set('music.ownPal', q); setPal('custom', q); }; ob.appendChild(n); });
     }
     const ownColors = () => LS.get('music.ownPal', ['#100010', '#FF3C00', '#0050FF', '#FFC800', '#FFFFFF']);
     $('again').onclick = () => { if (!cur) return; const s = lib.sett(cur.key) || {}; s.seed = (s.seed || 0) + 1; delete s.rules; lib.setSett(cur.key, s); refresh(); tip('Вариант ' + (s.seed + 1) + ' — только для этого трека'); };
-    $('reset').onclick = () => { lib.setSett(cur.key, null); $('onlyThis').checked = false; refresh(); };
-    $('onlyThis').onchange = () => renderOpts();
+    $('reset').onclick = () => { lib.setSett(cur.key, null); $('onlyThis').checked = false; refresh(); tip('У этого трека снова общие настройки'); };
+    $('onlyThis').onchange = () => renderOpts(); $('modeGo').onclick = () => go('play');
 
     // ---------- «Подробно»: правила ----------
     let openRule = null;
@@ -368,7 +395,7 @@
       if (cur.open.parts.length > 1 && (editable() === 'track' || r.src.at.length)) chips('Места этого трека (пусто — все)', 'src.at', cur.open.parts.map((p, k) => [k, fmt(p.t) + ' ' + p.label]));
       h('Что делать'); pick('Приём', 'fx', Object.fromEntries(Object.entries(Fx.EFFECTS).filter(([, v]) => (v.kind === 'flow') === flow)));
       if (['flash', 'pulse', 'wave', 'comet', 'note', 'fill', 'sparks', 'bed', 'level'].includes(r.fx)) range(r.fx === 'bed' ? 'Крупность' : 'Размер', 'p.size', 0.01, 1, 0.01, (v) => pc(v * 100));
-      if (['wave', 'comet', 'wash', 'breathe'].includes(r.fx)) range('Длится, долей', 'p.time', 0.25, 16, 0.25); if (r.fx === 'bed') range('Медленность', 'p.time', 0.5, 30, 0.5, (v) => v + ' с');
+      if (Fx.isRun(r) && cur.preset.run.per !== 'note') f.appendChild(el('div', 'dim w', 'Как долго бежит — «Настройка» → «Бегущие полосы»: сейчас одна ' + Fx.RUNS[cur.preset.run.per] + '.')); else if (['wave', 'comet', 'wash', 'breathe'].includes(r.fx)) range('Длится, долей', 'p.time', 0.25, 16, 0.25); if (r.fx === 'bed') range('Медленность', 'p.time', 0.5, 30, 0.5, (v) => v + ' с');
       if (['sparks', 'shimmer'].includes(r.fx)) range('Сколько', 'p.count', 1, 60, 1); if (r.fx === 'strobe') range('Частота', 'p.rate', 1, 30, 1, (v) => v + ' Гц');
       if (['comet', 'wash', 'fill'].includes(r.fx)) pick('Направление', 'p.dir', Fx.DIRS, false); if (['note', 'flash', 'pulse'].includes(r.fx)) check('держать, пока звучит нота', 'p.hold'); if (r.fx === 'note') range('Скольжение между нотами', 'p.glide', 0, 100, 1, pc);
       h('Где'); range('От', 'where.a', 0, 0.98, 0.01, (v) => pc(v * 100)); range('До', 'where.b', 0.02, 1, 0.01, (v) => pc(v * 100)); if (!flow || r.fx === 'level') pick('Точка', 'where.pos', Fx.POS, false); check('зеркально от центра', 'where.mirror');
@@ -391,27 +418,35 @@
     function renderStrips() {
       $('stripMode').value = UI.stripMode; const box = $('strips'); box.textContent = ''; const l = fleet.selected();
       if (!l.length) { box.appendChild(el('div', 'dim', 'Контроллер пока не найден.')); return; }
-      l.forEach((d) => { let c = UI.strips.find((s) => (s.mac && s.mac === d.mac) || s.ip === d.ip); const r = el('div', 'row wrap'), get = () => { if (!c) { c = { ip: d.ip, mac: d.mac, a: 0, b: 1 }; UI.strips.push(c); } return c; }, n = (d.client && d.client.count) || 0, save = () => { saveUI(); show.layout({ strips: UI.strips }); dirty = true; };
-        r.appendChild(el('span', 'grow', fleet.name(d) + (n ? ' · ' + n : ' · нет связи'))); const mk = (t, k) => { const x = el('label', 'dim row'), i = el('input'); i.type = 'checkbox'; i.checked = !!(c && c[k]); i.onchange = () => { get()[k] = i.checked; save(); }; x.append(i, t); r.appendChild(x); }; mk('с конца', 'rev'); mk('замкнута в кольцо', 'loop');
-        if (n) { const mkn = (t, k, dv) => { const i = el('input'); i.type = 'number'; i.min = 0; i.max = n; i.value = Math.round((c && c[k] != null ? c[k] : dv) * n); i.title = t; i.onchange = () => { get()[k] = clamp(+i.value / n, 0, 1); save(); }; r.appendChild(i); }; mkn('С какого светодиода', 'a', 0); mkn('По какой светодиод', 'b', 1); } box.appendChild(r); });
+      l.forEach((d) => { let c = UI.strips.find((s) => (s.mac && s.mac === d.mac) || s.ip === d.ip); const r = el('div', 'box'), w = el('div', 'row wrap'), w2 = el('div', 'row dim'), get = () => { if (!c) { c = { ip: d.ip, mac: d.mac, a: 0, b: 1 }; UI.strips.push(c); } return c; }, n = (d.client && d.client.count) || 0, save = () => { saveUI(); show.layout({ strips: UI.strips }); dirty = true; };
+        r.style.margin = '0'; r.appendChild(el('div', '', fleet.name(d) + (n ? ' · светодиодов ' + n : ' · нет связи'))); w.style.cssText = 'gap:4px 16px;margin:6px 0'; const mk = (t, k) => { const x = el('label', 'dim row'), i = el('input'); i.type = 'checkbox'; i.checked = !!(c && c[k]); i.onchange = () => { get()[k] = i.checked; save(); }; x.append(i, t); w.appendChild(x); }; mk('с конца', 'rev'); mk('замкнута в кольцо', 'loop');
+        r.append(w, w2); if (n) { const mkn = (t, k, dv) => { const i = el('input'); i.type = 'number'; i.min = 0; i.max = n; i.value = Math.round((c && c[k] != null ? c[k] : dv) * n); i.title = t; i.onchange = () => { get()[k] = clamp(+i.value / n, 0, 1); save(); }; w2.append(i); }; w2.append('Работают с'); mkn('С какого светодиода', 'a', 0); w2.append('по'); mkn('По какой светодиод', 'b', 1); } box.appendChild(r); });
     }
     $('stripMode').onchange = () => { UI.stripMode = $('stripMode').value; saveUI(); show.layout({ mode: UI.stripMode }); dirty = true; };
 
-    let tab = PHONE ? 'simple' : UI.tab;
-    function renderOpts() { ['simple', 'full', 'events'].forEach((t) => { $('tab-' + t).style.display = tab === t ? '' : 'none'; }); document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab)); if (tab === 'simple') renderSimple(); if (tab === 'full') { renderRules(); renderStrips(); } if (tab === 'events') { renderEvent(); renderLanes(); } }
-    document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => { tab = UI.tab = b.dataset.tab; saveUI(); sel = null; renderOpts(); dirty = true; }; });
+    // ---------- разделы ----------
+    function renderOpts() {
+      const m = $('main'); m.dataset.sec = sec; m.dataset.tab = tab; document.querySelectorAll('#nav button').forEach((b) => { b.classList.toggle('on', b.dataset.sec === sec); b.setAttribute('aria-current', b.dataset.sec === sec); });
+      document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab)); TABS.concat(PHONE ? ['rules', 'events'] : []).forEach((t) => { $('tab-' + t).style.display = tab === t ? '' : 'none'; });
+      $('scope').style.display = cur && !live && (sec === 'play' || ['tune', 'colors', 'rules'].includes(tab)) ? '' : 'none'; $('reset').style.display = cur && !live && ['tune', 'colors', 'rules'].includes(tab) && lib.sett(cur.key) ? '' : 'none';
+      if (sec === 'play') renderModes(); if (sec !== 'light') return;
+      if (tab === 'tune') renderTune(); if (tab === 'colors') renderColors(); if (tab === 'strips') renderStrips(); if (tab === 'rules') renderRules(); if (tab === 'events') { renderEvent(); renderLanes(); }
+    }
+    function go(s2, t2) { const was = sec + inEvents(); sec = UI.sec = s2; if (t2 && TABS.includes(t2)) tab = UI.tab = t2; saveUI(); sel = null; renderOpts(); if (was !== sec + inEvents()) dirty = true; if (NARROW.matches) root.scrollTo(0, 0); else $('side').scrollTop = 0; }
+    document.querySelectorAll('#nav button').forEach((b) => { b.onclick = () => go(b.dataset.sec); });
+    document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => { go('light', b.dataset.tab); dirty = true; }; });
     // темп: один на весь трек или как он меняется
     function tempoText(s) { const m = root.Grid.tempo(s.beats).map((x) => Math.round(x.bpm)).filter((v, i, a) => !i || Math.abs(v - a[i - 1]) > 1); return m.length < 2 ? Math.round(s.bpm) + ' уд/мин' : m.length < 6 ? 'темп ' + m.join(' → ') : 'темп меняется, ' + Math.min(...m) + '–' + Math.max(...m) + ' уд/мин'; }
-    function renderInfo() { const s = cur && cur.score; $('info').textContent = live ? 'Свет идёт за звуком компьютера: без заглядывания вперёд, поэтому сбросы угадываются хуже, чем в разобранном файле.' : s ? cur.t.name + ' · ' + tempoText(s) + ', ' + s.meter + '/4' + (s.tonic >= 0 ? ', ' + ['до', 'до♯', 'ре', 'ре♯', 'ми', 'фа', 'фа♯', 'соль', 'соль♯', 'ля', 'ля♯', 'си'][s.tonic] + (s.mode === 'minor' ? ' минор' : ' мажор') : '') + ' · ' + 'частей ' + s.parts.length + ', фраз ' + cur.open.phrases.length + ' · ' + (s.engine === 'ai' ? 'разобрано нейросетью' + (s.ev < root.MusicAi.EV ? ' (прежней — можно точнее: кнопка под списком треков)' : '') : 'разобрано без нейросети' + (ai && ai.state.ok ? ' — кнопка «Разобрать точнее» под списком треков' : PHONE ? ' — точнее разберёт компьютер: пакет с него' : '')) : ''; }
+    function renderInfo() { const s = cur && cur.score; const nm = live ? 'Звук компьютера' : cur ? cur.t.name.replace(/\.[a-z0-9]{2,5}$/i, '') : 'Трек не выбран'; $('title').textContent = nm; $('miniName').textContent = nm; $('info').textContent = live ? 'Свет идёт за звуком компьютера: без заглядывания вперёд, поэтому сбросы угадываются хуже, чем в разобранном файле.' : s ? tempoText(s) + ', ' + s.meter + '/4' + (s.tonic >= 0 ? ', ' + ['до', 'до♯', 'ре', 'ре♯', 'ми', 'фа', 'фа♯', 'соль', 'соль♯', 'ля', 'ля♯', 'си'][s.tonic] + (s.mode === 'minor' ? ' минор' : ' мажор') : '') + ' · частей ' + s.parts.length + (PHONE ? '' : ', фраз ' + cur.open.phrases.length + ' · ' + (s.engine === 'ai' ? 'разобрано нейросетью' + (s.ev < root.MusicAi.EV ? ' (прежней — можно точнее: «Треки» → «Разобрать точнее»)' : '') : 'разобрано без нейросети' + (ai && ai.state.ok ? ' — «Треки» → «Разобрать точнее»' : PHONE ? ' — точнее разберёт компьютер: пакет с него' : ''))) : ''; }
 
     // ---------- свет на ленту ----------
     function renderLight() {
-      const on = show.wanted, st = show.stat(), n = fleet.selOnline().length; $('lightOn').classList.toggle('on', on); $('lightOn').textContent = 'Свет на ленту: ' + (on ? 'включён' : 'выключен');
+      const on = show.wanted, st = show.stat(), n = fleet.selOnline().length; $('lightOn').classList.toggle('on', on); $('lightOn').textContent = 'Свет на ленту: ' + (on ? 'включён' : 'выключен'); $('miniLight').classList.toggle('on', on); $('miniLight').textContent = on ? 'Свет вкл' : 'Свет выкл';
       $('dot').className = 'dot ' + (n ? 'ok' : fleet.selected().length ? '' : 'none'); $('devs').textContent = n ? fleet.selOnline().map((d) => fleet.name(d) + ' (' + ((d.client && d.client.count) || '?') + ')').join(', ') : fleet.selected().length ? 'нет связи с контроллером' : 'контроллер не найден';
-      if (on && st.length) msg(st.map((s) => (s.via === 'udp' ? 'Каждый светодиод отдельно, ' + Math.round(s.fps) + ' кадров/с' : s.via === 'ws' ? 'Запасной канал (кусками ленты)' + (s.why ? ': ' + s.why : '') : 'Подключаю…')).join(' · ') + (off() ? ' · сдвиг ' + off() + ' мс' : '')); else if (on && !n) msg('Свет включится, как только контроллер появится в сети'); else if (!on && !$('msg').classList.contains('bad')) msg('');
+      if (on && st.length) msg(st.map((s) => (s.via === 'udp' ? 'Каждый светодиод отдельно, ' + Math.round(s.fps) + ' кадров/с' : s.via === 'ws' ? 'Запасной канал (кусками ленты)' + (s.why ? ': ' + s.why : '') : 'Подключаю…')).join(' · ') + (off() ? ' · сдвиг ' + off() + ' мс' : '')); else if (on && !n) msg('Свет включится, как только контроллер появится в сети'); else if (!on && !$('msg').classList.contains('bad')) msg(!n && NARROW.matches ? 'Свет: ' + $('devs').textContent : ''); // на телефоне наверху — только точка
     }
     function light(v, x) { if (v) { Host.bus({ type: 'take' }, 'music'); } show.light(v, x); UI.light = !!v; saveUI(); renderLight(); awake(); }
-    $('lightOn').onclick = () => light(!show.wanted);
+    $('lightOn').onclick = $('miniLight').onclick = () => light(!show.wanted);
     show.on((t, d) => { if (t === 'override') { UI.light = false; saveUI(); tip('На «' + fleet.name(d) + '» управление взяло другое устройство (аварийная кнопка или показ) — музыка света остановлена', true); renderLight(); awake(); } else renderLight(); });
     Host.onBus((m) => { if (!m) return; if (m.type === 'stop' || m.type === 'take') { if (show.wanted) { light(false, { quiet: m.type === 'stop' }); tip(m.type === 'stop' ? 'Нажата аварийная кнопка — музыка света остановлена' : 'На пульте начался показ — музыка света остановлена'); } } }, 'music');
     async function blast(kind) {
@@ -451,11 +486,11 @@
         const r = await ToScene.convert({ scene: S, len: cur.open.len, zones: 8, name: 'Музыка: ' + cur.t.name.replace(/\.\w+$/, ''), devName: d ? fleet.name(d) : '', leds: n, audio: { name: cur.t.name, len: cur.open.len, key: cur.key, bpm: cur.score.bpm }, marks: cur.open.parts.map((p) => ({ t: p.t, name: Score.PARTS[p.kind] + ' ' + p.label })), progress: (p) => { b.textContent = 'Считаю… ' + Math.round(p * 100) + ' %'; } });
         scnLib.put(r.scenario); tip('Сценарий «' + r.scenario.name + '» — в редакторе и на пульте: точек ' + r.keys);
       } catch (e) { tip('Не получилось: ' + e.message, true); }
-      b.disabled = false; b.textContent = 'В сценарий';
+      b.disabled = false; b.textContent = 'Свет этого трека — в сценарий';
     };
 
     // ---------- кнопки ----------
-    $('add').onclick = () => $('file').click(); $('file').onchange = () => { const f = [...$('file').files]; $('file').value = ''; addFiles(f); }; $('addDir').onclick = () => $('dir').click(); $('dir').onchange = () => { const f = [...$('dir').files]; $('dir').value = ''; addFiles(f); };
+    $('add').onclick = $('emptyAdd').onclick = () => $('file').click(); $('miniPlay').onclick = () => $('play').click(); $('file').onchange = () => { const f = [...$('file').files]; $('file').value = ''; addFiles(f); }; $('addDir').onclick = () => $('dir').click(); $('dir').onchange = () => { const f = [...$('dir').files]; $('dir').value = ''; addFiles(f); };
     document.addEventListener('dragover', (e) => { e.preventDefault(); }); document.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files, true); });
     $('qStop').onclick = () => { jobs.length = 0; if (job) job.stop = true; renderList(); };
     $('play').onclick = () => { if (live) { stopLive(); return; } if (!cur) { if (lib.tracks[0]) open(lib.tracks[0].key, true); else $('file').click(); return; } if (playing()) { aud().pause(); if (xf) decks[1 - dk].a.pause(); } else resume(); };
@@ -463,8 +498,8 @@
     $('vol').value = UI.vol; $('vol').oninput = () => { UI.vol = +$('vol').value; saveUI(); if (ctx && !xf) decks.forEach((d) => { d.g.gain.value = UI.vol / 100; }); };
     $('auto').checked = UI.auto; $('auto').onchange = () => { UI.auto = $('auto').checked; saveUI(); }; $('xfade').checked = UI.xfade; $('xfade').onchange = () => { UI.xfade = $('xfade').checked; saveUI(); };
     $('pos').addEventListener('pointerdown', () => { seekHold = true; }); $('pos').addEventListener('change', () => { seekHold = false; }); $('pos').oninput = () => { if (cur) seek((+$('pos').value / 10000) * (aud().duration * 1000 || 0)); };
-    document.addEventListener('keydown', (e) => { if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return; if (e.code === 'Space') { e.preventDefault(); $('play').click(); } if (tab !== 'events' || !cur) return; if (e.key === 'Delete' && evOf()) edit({ op: 'del', tr: sel.tr, t: sel.t, p0: sel.p }); if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); $('undo').click(); } if (/^Arrow(Left|Right)$/.test(e.key) && evOf()) { e.preventDefault(); const d = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 50 : 10); edit({ op: 'set', tr: sel.tr, t: sel.t, p0: sel.p, t1: sel.t + d }, { t: sel.t + d }); } });
-    root.addEventListener('resize', () => { heatReset(); dirty = true; });
+    document.addEventListener('keydown', (e) => { if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return; if (e.code === 'Space') { e.preventDefault(); $('play').click(); } if (/^[123]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) { go(['play', 'light', 'tracks'][e.key - 1]); return; } if (!inEvents() || !cur) return; if (e.key === 'Delete' && evOf()) edit({ op: 'del', tr: sel.tr, t: sel.t, p0: sel.p }); if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); $('undo').click(); } if (/^Arrow(Left|Right)$/.test(e.key) && evOf()) { e.preventDefault(); const d = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 50 : 10); edit({ op: 'set', tr: sel.tr, t: sel.t, p0: sel.p, t1: sel.t + d }, { t: sel.t + d }); } });
+    root.addEventListener('resize', () => { heatReset(); dirty = true; }); new ResizeObserver(() => { if ($('stage').clientWidth && Math.abs($('stage').clientWidth - W) > 1) dirty = true; }).observe($('stage'));
     if (root.parent !== root && root.parent.__closeMusic) { $('back').style.display = ''; $('back').onclick = () => root.parent.__closeMusic(); } else if (!APP) { $('back').style.display = ''; $('back').onclick = () => { location.href = 'light.htm' + location.search; }; }
 
     // ---------- такт ----------
@@ -480,8 +515,8 @@
     function frame(ts) {
       if (document.visibilityState === 'visible') {
         const t = live ? live.t : clock.heard(); draw(t);
-        if (!live && cur) { const d = aud().duration * 1000 || (cur.open ? cur.open.len : 0); if (!seekHold) $('pos').value = d ? Math.round(clock.raw() / d * 10000) : 0; $('time').textContent = fmt(clock.raw()) + ' / ' + fmt(d); if (playing() && view.b - view.a < d * 0.9 && (t > view.b || t < view.a) && !drag) { const w = view.b - view.a; view.a = clamp(t - w * 0.1, 0, Math.max(0, d - w)); view.b = view.a + w; heatReset(); dirty = true; } }
-        if (tab === 'full' && cur && cur.open && !live) { const v = show.view(t), a = v ? v.scene.active(t) : {}; document.querySelectorAll('#rules em').forEach((n) => { const k = a[n.dataset.r] || 0; n.style.background = k > 0.05 ? 'rgba(255,179,71,' + k.toFixed(2) + ')' : '#333'; }); }
+        if (!live && cur) { const d = aud().duration * 1000 || (cur.open ? cur.open.len : 0); if (!seekHold) $('pos').value = d ? Math.round(clock.raw() / d * 10000) : 0; $('time').textContent = $('miniTime').textContent = fmt(clock.raw()) + ' / ' + fmt(d); if (playing() && view.b - view.a < d * 0.9 && (t > view.b || t < view.a) && !drag) { const w = view.b - view.a; view.a = clamp(t - w * 0.1, 0, Math.max(0, d - w)); view.b = view.a + w; heatReset(); dirty = true; } }
+        if (sec === 'light' && tab === 'rules' && cur && cur.open && !live) { const v = show.view(t), a = v ? v.scene.active(t) : {}; document.querySelectorAll('#rules em').forEach((n) => { const k = a[n.dataset.r] || 0; n.style.background = k > 0.05 ? 'rgba(255,179,71,' + k.toFixed(2) + ')' : '#333'; }); }
         if (calOn) { const p = ((clock.heard() - off()) % 1000 + 1000) % 1000, k = Math.round(255 * Math.exp(-p / 90)); $('calFl').style.background = 'rgb(' + k + ',' + k + ',' + k + ')'; }
         if (ts - secT > 700) { secT = ts; renderLight(); }
       }
@@ -491,15 +526,15 @@
     // ---------- старт ----------
     (async () => {
       show.layout({ strips: UI.strips, mode: UI.stripMode }); fleet.load(); if (MOCK && !fleet.devices.length) fleet.add('192.168.1.50');
-      fleet.on((t) => { if (t === 'online' || t === 'offline') { renderLight(); if (tab === 'full') renderStrips(); dirty = true; heatReset(); } });
+      fleet.on((t) => { if (t === 'online' || t === 'offline') { renderLight(); if (sec === 'light' && tab === 'strips') renderStrips(); dirty = true; heatReset(); } });
       fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); fleet.start();
       if (APP) { finder = Discover.createFinder({ fleet, native: Host, store, retryMs: 45000 }); if (!MOCK) finder.watch(); Host.ready.then(() => { $('ver').textContent = Host.version; }); }
       // список контроллеров поменяли на пульте
       root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks') { lib.reload(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
-      whichOut(); renderList(); renderOpts(); renderLight(); requestAnimationFrame(frame);
+      if (!lib.tracks.length) sec = 'play'; whichOut(); renderList(); renderInfo(); renderOpts(); renderLight(); requestAnimationFrame(frame);
       started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {});
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
-      root.__music = { lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
+      root.__music = { go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
     })();
     function renderAi() { if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < root.MusicAi.EV) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip }); }
     root.__back = () => { if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
