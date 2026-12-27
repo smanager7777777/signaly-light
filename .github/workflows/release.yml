@@ -211,8 +211,21 @@ jobs:
       - name: Файлы моделей
         env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}' }
         run: |
-          gh release view models-1 --repo "$R" > /dev/null 2>&1 || gh release create models-1 --repo "$R" --target "$GITHUB_SHA" --latest=false --title 'Модели для «Свет»' --notes 'Файлы моделей для программы «Свет». Скачать один раз и выбрать в программе — она сама проверит и подключит; при обновлении программы заново не нужны. **Только для некоммерческого использования** (условия авторов — внутри файла и в windows/LICENSES.txt).'
+          gh release view models-1 --repo "$R" > /dev/null 2>&1 || gh release create models-1 --repo "$R" --target "$GITHUB_SHA" --latest=false --title 'Модели для «Свет»' --notes 'Файлы моделей для программы «Свет».'
           have=$(gh release view models-1 --repo "$R" --json assets --jq '.assets[].name'); for f in packs/*; do grep -qx "$(basename "$f")" <<< "$have" || gh release upload models-1 "$f" --repo "$R"; done
+          cat > models.md <<'EOF'
+          Файлы моделей для программы «Свет». Скачать один раз и выбрать в программе или приложении — она сама проверит и подключит их. При обновлении программы заново не нужны; подключённые скачанные файлы можно удалить. Без них всё тоже работает, проще.
+
+          **На компьютер (Windows):**
+          - `Svet-modeli-muzyka.svetmodel` — точный разбор музыки. Выбрать: «Музыка» → «Треки». **Только для некоммерческого использования.**
+          - `Svet-modeli-golos-noutbuk-1.svetmodel` и `Svet-modeli-golos-noutbuk-2.svetmodel` (нужны обе части) — точное распознавание речи и умная модель для свободных фраз. Выбрать обе: «Музыка» → микрофон → «Настройки».
+
+          **На телефон (Android 9 и новее, от 6 ГБ памяти):**
+          - `Svet-modeli-golos-telefon.svetmodel` — точное распознавание речи и умная модель на случай, когда ноутбука рядом нет. Выбрать: «Музыка» → микрофон → «Настройки».
+
+          Авторы и условия — внутри файлов и в `windows/LICENSES.txt`, `windows/LICENSES-VOICE.txt`.
+          EOF
+          gh release edit models-1 --repo "$R" --notes-file models.md
       - name: Релиз
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
@@ -221,6 +234,8 @@ jobs:
           **Windows:** скачайте \`Svet-setup-$SVET_VERSION.exe\` и запустите. Windows может показать «Система Windows защитила ваш компьютер» (программа без платной подписи) — «Подробнее» → «Выполнить в любом случае».
 
           **Android:** скачайте \`Svet-$SVET_VERSION.apk\` на телефон и откройте; разрешите установку из этого источника.
+
+          **Модели** (по желанию, скачать один раз): точный разбор музыки и умный голос — [отдельной страницей](https://github.com/$GITHUB_REPOSITORY/releases/tag/models-1). Уже подключённые заново не нужны.
 
           Новая версия ставится поверх старой, сценарии остаются. Страницы для самого контроллера (запасной вариант) — v0.4.5.
           Коммит: $GITHUB_SHA
