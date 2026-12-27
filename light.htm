@@ -51,6 +51,7 @@
   #hex { width: 120px; font-family: ui-monospace, Consolas, monospace; text-transform: uppercase; }
   #hex.err { border-color: var(--bad); }
   #favs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  #csSw { display: flex; gap: 5px; } #csSw button { width: 34px; min-width: 0; min-height: 40px; height: 40px; padding: 0; border-radius: 9px; border: 1px solid #ffffff30; }
   .fav { position: relative; width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--line); padding: 0; }
   .fav .x { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; min-width: 0; min-height: 0; padding: 0;
     border-radius: 50%; font-size: 12px; line-height: 18px; background: #000; border: 1px solid var(--line); display: none; }
@@ -336,6 +337,10 @@
       <button id="favEdit" title="Удалить из избранного">✎</button>
     </div>
     <div id="favs"></div>
+    <div class="row wrap" id="csRow" style="margin-top:10px">
+      <select id="csSel" class="grow" style="min-width:120px" aria-label="Набор цветов"></select><span id="csSw"></span>
+    </div>
+    <div class="row wrap" style="margin-top:8px"><button id="csGrad" class="grow" title="Все цвета набора — плавным переходом от края до края">Набор плавно по ленте</button><button id="csEdit">Наборы…</button><button id="colGrid">Сетка…</button></div>
   </section>
 
   <section class="card">
@@ -459,6 +464,8 @@
 
 <script src="host.js"></script>
 <script src="wled.js"></script>
+<script src="colors.js"></script>
+<script src="colorpick.js"></script>
 <script src="wled-mock.js"></script>
 <script src="scene.js"></script>
 <script src="render.js"></script>
@@ -485,6 +492,7 @@
     get(k, d) { try { const v = localStorage.getItem('signaly-light.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('signaly-light.' + k, JSON.stringify(v)); } catch (e) { /* нет хранилища */ } },
   };
+  const colorSets = Colors.create(LS); ColorPick.install({ sets: colorSets }); // выбор цвета и наборы — общие для всех страниц
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
   const MOCK = /[?&]mock\b/.test(location.search);
@@ -733,7 +741,7 @@
   }
   cv.addEventListener('pointerdown', (e) => { dragging = true; cv.setPointerCapture(e.pointerId); pick(e); });
   cv.addEventListener('pointermove', (e) => { if (dragging && cv.hasPointerCapture(e.pointerId)) pick(e); });
-  ['pointerup', 'pointercancel'].forEach((n) => cv.addEventListener(n, () => { dragging = false; }));
+  ['pointerup', 'pointercancel'].forEach((n) => cv.addEventListener(n, () => { if (dragging) colorSets.use(C.rgbToHex(ui.rgb)); dragging = false; }));
   $('hex').addEventListener('input', () => {
     const rgb = C.hexToRgb($('hex').value);
     $('hex').classList.toggle('err', !rgb);
@@ -764,6 +772,20 @@
     if (favs.indexOf(hex) < 0) { favs.push(hex); if (favs.length > 30) favs.shift(); LS.set('favs', favs); renderFavs(); }
   };
   $('favEdit').onclick = () => $('favs').classList.toggle('edit');
+
+  // ---------- наборы цветов — общие с музыкой и редактором (colors.js) ----------
+  function renderSets() {
+    const s = $('csSel'), v = s.value || LS.get('pultSet', 'ember'); s.textContent = ''; colorSets.list().forEach((q) => { const o = el('option', '', q.name); o.value = q.id; s.appendChild(o); }); s.value = colorSets.get(v) ? v : 'ember';
+    const w = $('csSw'); w.textContent = ''; colorSets.get(s.value).c.forEach((c, i) => { const b = el('button'); b.style.background = c; b.title = Colors.ROLES[i] + ' ' + c; b.setAttribute('aria-label', Colors.ROLES[i] + ' ' + c); b.onclick = () => { colorSets.use(c); setColor(C.hexToRgb(c)); }; w.appendChild(b); });
+  }
+  $('csSel').onchange = () => { LS.set('pultSet', $('csSel').value); renderSets(); };
+  $('csEdit').onclick = () => ColorPick.manage(renderSets); window.addEventListener('storage', (e) => { if (e.key === 'signaly-light.colors.sets') renderSets(); }); renderSets();
+  $('colGrid').onclick = () => ColorPick.open({ value: C.rgbToHex(ui.rgb), title: 'Цвет ленты', onInput: (h) => setColor(C.hexToRgb(h)) });
+  $('csGrad').onclick = () => {
+    const a = active(); if (target === 'leds') { setStatus('Набор — на всю ленту или участок: выберите их в «Цвет».'); return; }
+    const c = colorSets.get($('csSel').value).c.map(C.hexToRgb), o = { stops: [c[1], c[2], c[3]], c1: c[1], c2: c[3], speed: 0 }; fxKind = 'gradient'; fxUser = { target, kind: 'gradient' };
+    if (target === 'all') each((x) => x.setEffect('gradient', o)); else if (a && targetSeg()) run(a.client.setEffect('gradient', Object.assign({ ids: [targetSeg().id] }, o))); renderFx();
+  };
 
   // ---------- белый ----------
   function renderKel() { $('kelVal').textContent = $('kel').value + ' К'; }
@@ -1528,7 +1550,7 @@
   setInterval(() => track.tick(), 100);
 
   // ---------- пакеты .svetpack (С-53, С-63) ----------
-  const music = MusicLib.createMusicLib({ store: { get: LS.get, set: LS.set }, media: Media.createStore({ db: 'svet-music' }), scores: Media.createStore({ db: 'svet-scores' }) });
+  const music = MusicLib.createMusicLib({ colors: colorSets, store: { get: LS.get, set: LS.set }, media: Media.createStore({ db: 'svet-music' }), scores: Media.createStore({ db: 'svet-scores' }) });
   const packs = Pack.createPacks({ music, lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => quick, set: (l) => { quick = normQuick(l); LS.set('quick', quick); renderQuick(); } } });
   function packMsg(t, bad) { $('packMsg').textContent = t; $('packMsg').style.color = bad ? 'var(--bad)' : ''; }
   const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' МБ';
@@ -1700,6 +1722,7 @@
   // «назад» на телефоне: закрыть редактор; иначе — свернуть (не выходить: сценарий может играть)
   window.__back = () => {
     if (document.body.classList.contains('locked')) return true; // экран заблокирован на время показа
+    if (ColorPick.back()) return true;
     const mf = $('musFrame'); if (mf && mf.style.display !== 'none') { if (!(mf.contentWindow.__back && mf.contentWindow.__back())) window.__closeMusic(); return true; }
     const f = $('edFrame');
     if (f) { if (!(f.contentWindow.__back && f.contentWindow.__back())) window.__closeEditor(); return true; }

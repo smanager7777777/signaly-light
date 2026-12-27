@@ -80,6 +80,8 @@
   }
   // яркость отдельного светодиода: у WLED её нет — цвет умножается на bri/255
   function scaleRgb(rgb, bri) { return rgb.map((v) => byte((v * clamp(bri, 0, 255)) / 255)); }
+  // плавный переход через несколько цветов
+  function gradientOf(n, stops) { return Array.from({ length: n }, (_, k) => { const x = (n > 1 ? k / (n - 1) : 0) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), t = x - i; return stops.length < 2 ? stops[0].map(byte) : [0, 1, 2].map((j) => byte(stops[i][j] + (stops[i + 1][j] - stops[i][j]) * t)); }); }
   // плавный переход c1 → c2 на n светодиодов
   function gradient(n, c1, c2) {
     const out = [];
@@ -354,18 +356,18 @@
       } catch (e) { /* старые номера */ }
       return Object.assign({}, fx);
     }
-    // эффект: kind 'solid' | 'blink' | 'gradient'; o = {ids, c1, c2, speed 0–255, intensity}
+    // эффект: kind 'solid' | 'blink' | 'gradient'; o = {ids, c1, c2, speed 0–255, intensity}; stops [[r,g,b], …] — неподвижный переход через все эти цвета
     // градиент со скоростью 0 — неподвижный, считается здесь и уходит командой "i"
     function setEffect(kind, o) {
       o = o || {};
       const c1 = (o.c1 || [255, 255, 255]).map(byte), c2 = (o.c2 || [0, 0, 0]).map(byte);
       const speed = byte(o.speed == null ? 128 : o.speed);
-      if (kind === 'gradient' && speed === 0) {
+      if (kind === 'gradient' && (speed === 0 || o.stops)) {
         const n = count(), own = ownerMap(last, n);
         const set = o.ids == null ? segsOf(last).map((s) => s.id) : [].concat(o.ids);
         const idx = [];
         for (let g = 0; g < n; g++) if (set.indexOf(own[g]) >= 0) idx.push(g);
-        const cols = gradient(idx.length, c1, c2), map = {};
+        const cols = o.stops ? gradientOf(idx.length, o.stops) : gradient(idx.length, c1, c2), map = {};
         idx.forEach((g, k) => { map[g] = { rgb: cols[k], bri: 255 }; });
         return send({ on: true, seg: segPatch(set, { col: [c1, c2], fx: fx.solid }) }).then(() => setLeds(map));
       }
@@ -554,7 +556,7 @@
 
   const Wled = {
     normHost, createClient, probe, scan, isWledInfo,
-    color: { rgbToHex, hexToRgb, hsvToRgb, rgbToHsv, kelvinToRgb, scaleRgb, gradient },
+    color: { rgbToHex, hexToRgb, hsvToRgb, rgbToHsv, kelvinToRgb, scaleRgb, gradient, gradientOf },
     briFromStep, stepFromBri,
     i: { encode: encodeI, encodeEntries, chunk: chunkI, decode: decodeI },
     segsOf, ownerMap, segColor, mergePatch,

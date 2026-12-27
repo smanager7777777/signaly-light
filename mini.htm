@@ -79,6 +79,8 @@
 
 <script src="host.js"></script>
 <script src="wled.js"></script>
+<script src="colors.js"></script>
+<script src="colorpick.js"></script>
 <script src="wled-mock.js"></script>
 <script src="scene.js"></script>
 <script src="render.js"></script>
@@ -95,6 +97,7 @@
     get(k, d) { try { const v = localStorage.getItem('signaly-light.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('signaly-light.' + k, JSON.stringify(v)); } catch (e) { /* нет хранилища */ } },
   };
+  const colorSets = Colors.create(LS); ColorPick.install({ sets: colorSets }); // выбор цвета и наборы — общие для всех страниц
   let pult = null; try { pult = window.parent !== window && window.parent.__pult || null; } catch (e) { pult = null; }
   const lib = pult ? pult.lib : Library.createLibrary({ storage: Host.storage || window.localStorage });
   const fleet = pult ? pult.fleet : Fleet.createFleet({ store: LS });
@@ -285,7 +288,7 @@
   $('mAdd').onclick = () => { const n = Scene.clone(cur); n.marks.push({ t: Math.round(pos), name: 'Метка ' + (n.marks.length + 1), stop: false }); n.marks.sort((a, b) => a.t - b.t); commit(n); };
   function leave() { player.stop(); if (window.parent !== window && window.parent.__closeEditor) window.parent.__closeEditor(); else location.href = 'light.htm' + location.search; }
   $('back').onclick = leave;
-  window.__back = () => { if (open >= 0) { open = -1; renderPts(); return true; } player.stop(); return false; };
+  window.__back = () => { if (ColorPick.back()) return true; if (open >= 0) { open = -1; renderPts(); return true; } player.stop(); return false; };
   window.addEventListener('resize', draw);
 
   if (!pult) {

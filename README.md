@@ -19,6 +19,7 @@
 - Быстрые сцены — вид ленты одним касанием; сцена может заодно включить или выключить розетки «аварийное освещение».
 - Умные розетки по Wi-Fi без облака: Shelly, Tasmota; «Найти розетки».
 - Звук → свет: музыка из файлов, на Windows — ещё весь звук компьютера.
+- Свои наборы цветов — назвать, изменить, скопировать готовый — общие для музыки, пульта и редактора. Цвет выбирается по плавному градиенту или по сетке готовых, рядом — последние использованные.
 - Цвет, белый, эффекты WLED, участки ленты, отдельные светодиоды, ночной режим, блокировка на время показа.
 
 **Редактор:** на компьютере — полный (таймлайн, звуковая дорожка, «Аудио → сценарий», MIDI, дорожки розеток), отдельным окном; на телефоне — упрощённый (точки, цвет, время, зоны, метки), показ при этом не прерывается.
@@ -49,6 +50,7 @@
 | `scene.js`, `render.js`, `player.js`, `library.js` | формат сценариев, картинка, проигрыватель, библиотека |
 | `pack.js`, `media.js`, `track.js` | пакет `.svetpack`, хранилище звука, звук сценария |
 | `audio.js`, `reactive.js`, `midi.js`, `plug.js` | анализ звука, звук → свет, MIDI, розетки |
+| `colors.js`, `colorpick.js` | наборы цветов; окно выбора цвета на всех страницах |
 | `score.js`, `analyze.js`, `live.js` | партитура (формат), разбор трека без нейросети, живой звук |
 | `grid.js` | сетка: ответы сети → ровные доли и такты; карта темпа; фразы |
 | `fx.js`, `presets.js`, `director.js` | движок реакций, готовые наборы, режиссёр |
@@ -78,11 +80,11 @@
 ## Проверки и сборка
 ```
 node tools/check.mjs                         # синтаксис
-for t in unit core plug audio app net music; do node tests/$t.js; done
+for t in unit core plug audio app net colors music; do node tests/$t.js; done
 node tests/measure.js                       # таблица точности разбора на выдуманных треках (tests/tracks.js)
 # настоящая музыка (RWC Music Database, CC BY-NC 4.0; M. Goto, AIST): ветка real-* → журнал сборки; python3 tests/real-score.py, node tests/real-tune.js
 node tools/build.mjs [версия]                # страницы → dist/, windows/www, android/www
-for t in ui pult editor mini phone sound music; do node tests/$t-smoke.mjs [Chrome] dist; done   # нужен LANG=C.UTF-8
+for t in ui pult editor mini phone sound colors music; do node tests/$t-smoke.mjs [Chrome] dist; done   # нужен LANG=C.UTF-8
 node tests/ai-time.js windows/models 240      # сколько идёт разбор, по шагам
 node tests/windows-smoke.mjs <Svet.exe>      # или: <electron> windows
 node tests/android-smoke.mjs <APK>           # отладочный APK, adb

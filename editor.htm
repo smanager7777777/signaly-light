@@ -140,6 +140,8 @@
 
 <script src="host.js"></script>
 <script src="wled.js"></script>
+<script src="colors.js"></script>
+<script src="colorpick.js"></script>
 <script src="wled-mock.js"></script>
 <script src="scene.js"></script>
 <script src="render.js"></script>
@@ -167,6 +169,7 @@
     get(k, d) { try { const v = localStorage.getItem('signaly-light.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('signaly-light.' + k, JSON.stringify(v)); } catch (e) { /* нет хранилища */ } },
   };
+  const colorSets = Colors.create(LS); ColorPick.install({ sets: colorSets }); // выбор цвета и наборы — общие для всех страниц
   const MOCK = /[?&]mock\b/.test(location.search);
   const APP = Host.app; // программа Windows: пакеты со звуком, контроллер находится сам
   let storage = Host.storage; if (!storage) { try { storage = window.localStorage; localStorage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); } }
@@ -317,7 +320,7 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   // программа: файл — пакет .svetpack (сценарий вместе со звуком); браузер — .svet.json, как раньше
-  const packs = Pack.createPacks({ music: MusicLib.createMusicLib({ store: { get: LS.get, set: LS.set }, media: Media.createStore({ db: 'svet-music' }), scores: Media.createStore({ db: 'svet-scores' }) }), lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => LS.get('quick', []) || [], set: (l) => LS.set('quick', l) } });
+  const packs = Pack.createPacks({ music: MusicLib.createMusicLib({ colors: colorSets, store: { get: LS.get, set: LS.set }, media: Media.createStore({ db: 'svet-music' }), scores: Media.createStore({ db: 'svet-scores' }) }), lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => LS.get('quick', []) || [], set: (l) => LS.set('quick', l) } });
   async function savePack(make) {
     saveNow();
     try {
@@ -1045,6 +1048,10 @@
     }
     if (E.cols >= 1 || L.fx === 'wled') box.append(field(E.cols === 2 ? 'Цвет 1' : 'Цвет', colorPick(L.c[0], (v) => patchSel({ look: { c: [v, null] } }, 'c0'))));
     if (E.cols === 2) box.append(field(L.fx === 'gradfix' || L.fx === 'gradient' ? 'Цвет 2 (конец градиента)' : 'Цвет 2 (фон)', colorPick(L.c[1], (v) => patchSel({ look: { c: [null, v] } }, 'c1'))));
+    if (kfs.length > 1 && (E.cols >= 1 || L.fx === 'wled')) { // несколько точек — цвета набора по кругу: главный, второй, акцент
+      const r = el('div', 'row'), s = el('select'), b = el('button', '', 'Раскрасить'); s.className = 'grow'; s.id = 'setSel'; colorSets.list().forEach((q) => { const o = el('option', '', q.name); o.value = q.id; s.appendChild(o); }); s.value = colorSets.get(LS.get('edSet', '')) ? LS.get('edSet', '') : 'ember'; b.id = 'setPaint';
+      b.onclick = () => { LS.set('edSet', s.value); const c = colorSets.get(s.value).c; let n = cur; sel.keys.forEach((k0, i) => { n = Scene.ops.patchKeys(n, [k0], { look: { c: [c[1 + i % 3], E.cols === 2 ? c[1 + (i + 1) % 3] : null] } }); }); commit(n); renderInsp(); }; r.append(s, b); box.append(field('Набор цветов — на выбранные точки', r));
+    }
     if (L.fx !== 'off') box.append(field('Яркость участка', range(L.bri, 0, 255, (v) => patchSel({ look: { bri: v } }, 'bri'), (v) => Math.round(v / 2.55) + ' %')));
     if (E.sx) box.append(field('Скорость', range(L.sx, 0, 255, (v) => patchSel({ look: { sx: v } }, 'sx'), (v) => String(v))));
     if (E.ix) box.append(field(E.ix === 1 ? 'Сила' : E.ix, range(L.ix, 0, 255, (v) => patchSel({ look: { ix: v } }, 'ix'), (v) => String(v))));
@@ -1314,7 +1321,7 @@
     if (id) open(id); else $('new').onclick();
     if (!r || r.ok) setStatus('Готово · сценариев: ' + lib.list().length + (MOCK ? ' · заглушка контроллеров' : ''));
     requestAnimationFrame(frame);
-    window.__ed = { get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, get audio() { return aud; }, get midi() { return midi; }, media, packs, player, lib, fleet, plugs, view, xOf, rows, LABEL_W, seekTo };
+    window.__ed = { commit, select(keys) { sel = { kind: 'keys', keys, pkeys: [] }; tab = 'key'; renderInsp(); }, get cur() { return cur; }, get sel() { return sel; }, get pos() { return pos; }, get audio() { return aud; }, get midi() { return midi; }, media, packs, player, lib, fleet, plugs, view, xOf, rows, LABEL_W, seekTo };
   }
   start();
 })();

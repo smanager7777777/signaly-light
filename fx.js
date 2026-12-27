@@ -1,6 +1,6 @@
 /*
  * fx.js — движок реакций: партитура + набор правил → свет каждого светодиода в момент t. Без DOM и сети.
- * Подключение: после score.js, render.js; window.Fx / require('./fx.js').
+ * Подключение: после score.js, render.js, colors.js; window.Fx / require('./fx.js').
  *
  * Картинка — функция времени: один и тот же t всегда даёт один и тот же кадр (случайности — от времени события).
  * Поэтому на экране и на ленте одно и то же, можно прыгать по треку и показывать свет заранее, с учётом задержек.
@@ -27,6 +27,7 @@
   const req = typeof require === 'function' ? require : null;
   const Score = root.Score || (req ? req('./score.js') : null);
   const Render = root.Render || (req ? req('./render.js') : null);
+  const Colors = root.Colors || (req ? req('./colors.js') : null);
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const hash = Render.hash, seedOf = Render.seedOf;
   const FORMAT = 'signaly-music', VERSION = 1;
@@ -47,19 +48,7 @@
   const COLS = { base: 'Фон', main: 'Главный', second: 'Второй', accent: 'Акцент', hot: 'Самый яркий', grad: 'По месту', pitch: 'По высоте ноты', hue: 'Радуга по нотам' };
   const DIRS = { out: 'Наружу', fwd: 'Вперёд', back: 'Назад', alt: 'По очереди' };
   const MIX = { add: 'Сложить', max: 'Ярче из двух', over: 'Закрыть' };
-  // палитры: фон, главный, второй, акцент, самый яркий
-  const PALETTES = {
-    ember: { name: 'Угли', c: ['#3A0A02', '#FF4A12', '#C81E3C', '#FFB03A', '#FFE9C8'] },
-    ocean: { name: 'Океан', c: ['#02142E', '#0A6CFF', '#00B4C8', '#5CF0D8', '#D8FFF6'] },
-    neon: { name: 'Неон', c: ['#14022E', '#FF1E9C', '#5A2BFF', '#00E0FF', '#FFFFFF'] },
-    forest: { name: 'Лес', c: ['#04200C', '#1EB450', '#86C81E', '#FFD23C', '#F4FFD8'] },
-    dusk: { name: 'Сумерки', c: ['#180830', '#7A32FF', '#FF5A8C', '#FFA050', '#FFE6D2'] },
-    ice: { name: 'Лёд', c: ['#061A30', '#5AB4FF', '#A8DCFF', '#FFFFFF', '#FFFFFF'] },
-    gold: { name: 'Золото', c: ['#241000', '#FF9A1E', '#FFC850', '#FF5A1E', '#FFF2D0'] },
-    toxic: { name: 'Кислота', c: ['#061E06', '#78FF14', '#14E6B4', '#FFF014', '#F0FFE0'] },
-    blood: { name: 'Кровь', c: ['#200004', '#E60A14', '#8C0A50', '#FF6432', '#FFDCD2'] },
-    aurora: { name: 'Сияние', c: ['#021E1E', '#1EE696', '#1E8CFF', '#B45AFF', '#E6FFF5'] },
-  };
+  const PALETTES = Colors.READY; // готовые наборы цветов: фон, главный, второй, акцент, самый яркий
   const DEF_SIMPLE = { calm: 50, melody: 50, density: 50, bri: 100, dyn: 60 };
   const RUNS = { bar: 'на такт', bar2: 'на 2 такта', phrase: 'на фразу', note: 'по нотам' }, DEF_RUN = { per: 'bar', min: 1000 };
 
@@ -92,7 +81,7 @@
     const custom = x.colors && Array.isArray(x.colors) && x.colors.length === 5 && x.colors.every(isHex) ? x.colors.map((c) => c.toUpperCase()) : null;
     return {
       format: FORMAT, v: VERSION, id: String(x.id || 'p' + Math.random().toString(36).slice(2, 10)).slice(0, 40), name: String(x.name || 'Набор').slice(0, 60), note: String(x.note || '').slice(0, 300),
-      palette: PALETTES[x.palette] || x.palette === 'auto' || (x.palette === 'custom' && custom) ? x.palette : 'auto', colors: custom,
+      palette: PALETTES[x.palette] || x.palette === 'auto' || (x.palette === 'custom' && custom) ? x.palette : 'auto', colors: custom, pid: custom && x.palette === 'custom' && /^[\w-]{1,40}$/.test(String(x.pid || '')) ? String(x.pid) : '', // pid — свой набор (colors.js): поменяли его — поменялось и здесь
       simple: { calm: num(sm.calm, 0, 100, 50), melody: num(sm.melody, 0, 100, 50), density: num(sm.density, 0, 100, 50), bri: num(sm.bri, 5, 100, 100), dyn: num(sm.dyn, 0, 100, 60) },
       run: normRun(x.run), rules, updated: num(x.updated, 0, 1e14, 0),
     };

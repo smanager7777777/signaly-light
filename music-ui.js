@@ -18,7 +18,8 @@
 
     // ---------- хранилище, контроллеры, показ ----------
     const media = Media.createStore({ db: 'svet-music' }), scores = Media.createStore({ db: 'svet-scores' });
-    const lib = MusicLib.createMusicLib({ store, media, scores });
+    const colorSets = Colors.create(store); ColorPick.install({ sets: colorSets }); // наборы цветов — общие с пультом и редактором (С-107)
+    const lib = MusicLib.createMusicLib({ store, media, scores, colors: colorSets });
     const fleet = Fleet.createFleet({ store });
     if (Host.lan) fleet.setFetch(Host.lan);
     let udp = Host.udp, finder = null;
@@ -59,12 +60,13 @@
     function baseFor(key) { const s = lib.sett(key) || {}, id = s.preset || lib.common; return id === 'auto' || !lib.preset(id) ? Director.direct(cur.open, { seed: s.seed || 0 }) : lib.preset(id); }
     const setId = () => { const s = cur ? lib.sett(cur.key) || {} : {}, id = s.preset || lib.common; return id !== 'auto' && !lib.preset(id) ? 'auto' : id; };
     // общие ползунки и палитра — на все треки; у трека могут быть свои
-    const common = () => Object.assign({ simple: null, palette: '', colors: null }, LS.get('music.commonTune', {}));
+    const common = () => Object.assign({ simple: null, palette: '', colors: null, pid: '' }, LS.get('music.commonTune', {}));
+    const palOf = (x) => { const s = x.pid ? colorSets.get(x.pid) : null; return { palette: x.palette, colors: s && !s.ready ? s.c : x.colors || null, pid: x.pid || '' }; }; // свой набор поменяли — поменялось везде, где он выбран
     const commonRun = () => Fx.normRun(LS.get('music.run', null)); // бегущие полосы — общие для всех режимов (С-105)
     function presetNow() {
       if (!cur) return null;
-      const b = JSON.parse(JSON.stringify(baseFor(cur.key))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) { b.palette = c.palette; b.colors = c.colors; }
-      const s = lib.sett(cur.key) || {}; b.run = s.run || commonRun(); if (s.rules) b.rules = s.rules; if (s.simple) b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) { b.palette = s.palette; b.colors = s.colors || null; }
+      const b = JSON.parse(JSON.stringify(baseFor(cur.key))), c = common(); if (b.pid) Object.assign(b, palOf(b)); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) Object.assign(b, palOf(c));
+      const s = lib.sett(cur.key) || {}; b.run = s.run || commonRun(); if (s.rules) b.rules = s.rules; if (s.simple) b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) Object.assign(b, palOf(s));
       return Fx.normPreset(b);
     }
     function refresh(what) { // набор или партитура изменились → картинка, экран
@@ -183,7 +185,7 @@
     decks.forEach((d, i) => { d.a.addEventListener('ended', () => { if (i !== dk || xf) return; renderPlay(); if (UI.auto && !calOn) step1(1, true); else awake(); }); ['play', 'pause'].forEach((e) => d.a.addEventListener(e, () => { if (i === dk) { renderPlay(); awake(); } })); });
 
     // ---------- звук компьютера (живой) ----------
-    const livePreset = () => { const id = lib.common === 'auto' || !lib.preset(lib.common) ? 'uni' : lib.common, b = JSON.parse(JSON.stringify(lib.preset(id))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) { b.palette = c.palette; b.colors = c.colors; } b.run = commonRun(); b.rules.forEach((r) => { r.src.cmin = Math.min(r.src.cmin, 40); }); return Fx.normPreset(b); };
+    const livePreset = () => { const id = lib.common === 'auto' || !lib.preset(lib.common) ? 'uni' : lib.common, b = JSON.parse(JSON.stringify(lib.preset(id))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) Object.assign(b, palOf(c)); b.run = commonRun(); b.rules.forEach((r) => { r.src.cmin = Math.min(r.src.cmin, 40); }); return Fx.normPreset(b); };
     async function startLive() {
       if (live) { stopLive(); return; }
       stopAudio(); audio();
@@ -315,7 +317,7 @@
     const forTrack = (fn) => { const s = lib.sett(cur.key) || {}; fn(s); lib.setSett(cur.key, s); };
     function setCommon(k, v) { LS.set('music.' + k, v); LS.set('music.commonAt', Date.now()); } // время — для пакета: новее главнее
     function setSimple(k, v) { if (only()) forTrack((s) => { s.simple = Object.assign({}, presetNow().simple, s.simple, { [k]: v }); }); else { const c = common(); c.simple = Object.assign({}, c.simple, { [k]: v }); setCommon('commonTune', c); } }
-    function setPal(id, colors) { if (only()) forTrack((s) => { s.palette = id; s.colors = colors; }); else { const c = common(); c.palette = id; c.colors = colors || null; setCommon('commonTune', c); } refresh(); }
+    function setPal(id, colors, pid, what) { const p = { palette: id, colors: colors || null, pid: pid || '' }; if (only()) forTrack((s) => { Object.assign(s, p); }); else setCommon('commonTune', Object.assign(common(), p)); refresh(what); }
     function setRun(x) { if (only()) forTrack((s) => { s.run = Object.assign({}, presetNow().run, x); }); else setCommon('run', Object.assign(commonRun(), x)); }
     function chooseSet(id) { if (only()) forTrack((s) => { s.preset = id; delete s.rules; }); else { lib.common = id; setCommon('commonTune', {}); if (cur && lib.sett(cur.key)) forTrack((s) => { delete s.preset; delete s.rules; }); } refresh(); }
     const SL = [['calm', 'спокойно', 'бурно', (v) => 100 - v], ['melody', 'ярче ритм', 'ярче мелодия', (v) => v], ['density', 'реже', 'плотнее', (v) => v], ['dyn', 'ровно', 'тихое — тише', (v) => v], ['bri', 'темнее', 'ярче', (v) => v]];
@@ -340,12 +342,13 @@
     }
     const modeName = () => { const id = live ? lib.common : setId(); return id === 'auto' ? (live ? 'Универсальный (режиссёру нужен разобранный трек)' : 'Режиссёр') : (lib.preset(id) || {}).name || ''; };
     function renderTune() { const P = curPreset(); $('modeNow').textContent = modeName(); if (P) SL.forEach(([k, , , f]) => { const i = $('s_' + k); if (document.activeElement !== i) i.value = f(P.simple[k]); }); renderRun(); }
+    // какой набор цветов сейчас: 'auto', готовый, свой или цвета без набора (настроены раньше)
+    function setNow() { const c = common(), P = curPreset() || (c.palette ? palOf(c) : null); if (!P) return { id: 'auto' }; if (P.palette !== 'custom') return { id: P.palette }; const s = (P.pid && colorSets.get(P.pid)) || colorSets.find(P.colors); return { id: s ? s.id : '', c: P.colors }; }
+    let palUi = null, palT = 0;
     function renderColors() {
-      const P = curPreset(), pb = $('pals'); pb.textContent = ''; const pid = P ? P.palette : 'auto', pal = (k, name, c) => { const b = el('button', pid === k ? 'on' : ''), i = el('i'); i.style.background = c ? 'linear-gradient(90deg,' + c.slice(1).join(',') + ')' : 'conic-gradient(#f55,#fd5,#5f8,#5cf,#a5f,#f55)'; b.append(i, el('small', '', name)); b.title = name; b.dataset.pal = k; b.onclick = () => setPal(k, k === 'custom' ? (P && P.colors) || ownColors() : null); pb.appendChild(b); };
-      pal('auto', 'Сама', null); Object.keys(Fx.PALETTES).forEach((k) => pal(k, Fx.PALETTES[k].name, Fx.PALETTES[k].c)); pal('custom', 'Своя', (P && P.colors) || ownColors());
-      const ob = $('own'); ob.style.display = pid === 'custom' ? '' : 'none'; ob.textContent = ''; if (pid === 'custom') P.colors.forEach((c, i) => { const n = el('input'); n.type = 'color'; n.value = c.toLowerCase(); n.title = ['Фон', 'Главный', 'Второй', 'Акцент', 'Самый яркий'][i]; n.onchange = () => { const q = P.colors.slice(); q[i] = n.value.toUpperCase(); LS.set('music.ownPal', q); setPal('custom', q); }; ob.appendChild(n); });
+      if (palUi) { palUi.draw(); return; }
+      palUi = ColorPick.panel($('pals'), { auto: true, tip, value: setNow, removed: (id, c) => setPal('custom', c, ''), pick: (id, c, live2) => { const f = () => (id === 'auto' || Colors.READY[id] ? setPal(id) : setPal('custom', c, id, live2 ? 'draw' : null)); clearTimeout(palT); if (live2) palT = setTimeout(f, 40); else f(); } });
     }
-    const ownColors = () => LS.get('music.ownPal', ['#100010', '#FF3C00', '#0050FF', '#FFC800', '#FFFFFF']);
     $('again').onclick = () => { if (!cur) return; const s = lib.sett(cur.key) || {}; s.seed = (s.seed || 0) + 1; delete s.rules; lib.setSett(cur.key, s); refresh(); tip('Вариант ' + (s.seed + 1) + ' — только для этого трека'); };
     $('reset').onclick = () => { lib.setSett(cur.key, null); $('onlyThis').checked = false; refresh(); tip('У этого трека снова общие настройки'); };
     $('onlyThis').onchange = () => renderOpts(); $('modeGo').onclick = () => go('play');
@@ -531,14 +534,14 @@
       fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); fleet.start();
       if (APP) { finder = Discover.createFinder({ fleet, native: Host, store, retryMs: 45000 }); if (!MOCK) finder.watch(); Host.ready.then(() => { $('ver').textContent = Host.version; }); }
       // список контроллеров поменяли на пульте
-      root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks' || e.key === 'signaly-light.music.lists') { lib.reload(); lists.sync(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
+      root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks' || e.key === 'signaly-light.music.lists') { lib.reload(); lists.sync(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key === 'signaly-light.colors.sets') { refresh(); return; } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
       if (!lib.tracks.length) sec = 'play'; whichOut(); lists.sync(); renderList(); renderInfo(); renderOpts(); renderLight(); requestAnimationFrame(frame);
       started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {});
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
-      root.__music = { lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
+      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
     })();
     function renderAi() { if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < root.MusicAi.EV) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip }); }
-    root.__back = () => { if ($('dlg').style.display === 'flex') { closeDlg(); return true; } if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
+    root.__back = () => { if (ColorPick.back()) return true; if ($('dlg').style.display === 'flex') { closeDlg(); return true; } if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
   }
   root.MusicUi = { start };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
