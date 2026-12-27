@@ -10,6 +10,7 @@
  * Точные модели (Свет-11) — отдельный файл «Модели музыки», папка fine; нет их — всё работает на прежних:
  *   scnet_a, b0–b3, c.onnx  SCNet XL IHF (starrytong, ZFTurbo): разделение чище; шесть файлов по порядку, вместе — одна сеть (tools/models.py)
  *   adtof.onnx              ADTOF (M. Zehren, CC BY-NC-SA 4.0): удары по дорожке барабанов
+ *   muq_a, muq_b, musicfm_a, musicfm_b, songformer.onnx   SongFormer (ASLP-lab, CC BY 4.0) поверх MuQ (Tencent, веса CC BY-NC 4.0) и MusicFM (ByteDance, MIT): границы и вид частей
  *
  * createAi({ort, dir, fine, threads, gpu}) → {analyze({L, R, sr, key, name}, {progress, cancelled, stems}) → партитура, info}
  *   gpu: {try: [номера видеокарт]} — считать разделение на видеокарте (DirectML): перед работой сверка с процессором; не вышло, медленнее, мало памяти — процессор
@@ -20,7 +21,7 @@ const path = require('path');
 let Analyze, Grid;
 try { Analyze = require('./analyze.js'); Grid = require('./grid.js'); } catch (e) { Analyze = require('../analyze.js'); Grid = require('../grid.js'); }
 const VERSION = 2, FINE_VERSION = 3; // партитура: ev = версия × 100 + версия analyze.js; с точными моделями — 3
-const NEED = ['spleeter4.onnx', 'basicpitch.onnx'], BEATS = ['beats0.onnx', 'beats1.onnx', 'beats2.onnx'], PARTS = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 'parts' + i + '.onnx'), OPT = BEATS.concat(PARTS), SEP = ['a', 'b0', 'b1', 'b2', 'b3', 'c'].map((k) => 'scnet_' + k + '.onnx'), HITS = 'adtof.onnx';
+const NEED = ['spleeter4.onnx', 'basicpitch.onnx'], BEATS = ['beats0.onnx', 'beats1.onnx', 'beats2.onnx'], PARTS = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 'parts' + i + '.onnx'), OPT = BEATS.concat(PARTS), SEP = ['a', 'b0', 'b1', 'b2', 'b3', 'c'].map((k) => 'scnet_' + k + '.onnx'), HITS = 'adtof.onnx', SF = ['muq_a', 'muq_b', 'musicfm_a', 'musicfm_b', 'songformer'].map((k) => k + '.onnx');
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 function plan(n) {
@@ -141,6 +142,46 @@ function createAi(o) {
     await free(HITS); return out;
   }
 
+  // ---------- части по смеси: SongFormer. Спектр — 24 кГц, окно 2048, шаг 240, 128 полос мел, дБ; каждая сеть слушает окна по 30 с и по 7 минут ----------
+  // 44,1 → 24 кГц без искажений верха: окно Кайзера, 80 фаз (24000 / 44100 = 80 / 147); грубое усреднение портит верхние полосы на 3 дБ
+  function to24(x) {
+    const U = 80, D = 147, W = 44, cut = 0.945 * U / D, bes = (v) => { let s = 1, t = 1; for (let k = 1; k < 25; k++) { t *= (v / (2 * k)) * (v / (2 * k)); s += t; } return s; }, b0 = bes(9), tab = Array.from({ length: U }, (_, p) => { const h = new Float64Array(2 * W); let sum = 0; for (let i = 0; i < 2 * W; i++) { const t = i - W + 1 - p / U, z = Math.PI * t * cut, q = t / W; h[i] = (t ? Math.sin(z) / z : 1) * (Math.abs(q) < 1 ? bes(9 * Math.sqrt(1 - q * q)) / b0 : 0); sum += h[i]; } return h.map((v) => v / sum); });
+    const n = Math.floor(x.length * U / D), o2 = new Float32Array(n); for (let j = 0; j < n; j++) { const i0 = Math.floor(j * D / U), h = tab[(j * D) % U]; let s = 0; for (let i = Math.max(0, W - 1 - i0), e = Math.min(2 * W, x.length - i0 + W - 1); i < e; i++) s += x[i0 - W + 1 + i] * h[i]; o2[j] = s; } return o2;
+  }
+  let bank128 = null;
+  function mel128() { if (bank128) return bank128; const m = (f) => 2595 * Math.log10(1 + f / 700), pt = Array.from({ length: 130 }, (_, i) => 700 * (Math.pow(10, (m(12000) * i) / 129 / 2595) - 1)); bank128 = Array.from({ length: 128 }, (_, b) => { const w = []; for (let k = 0; k <= 1024; k++) { const f = k * 12000 / 1024, v = Math.min((f - pt[b]) / (pt[b + 1] - pt[b]), (pt[b + 2] - f) / (pt[b + 2] - pt[b + 1])); if (v > 0) w.push([k, v]); } return w; }); return bank128; }
+  function melDb(x) { // → {T, d: [128 × T]}
+    const n = 2048, P = plan(n), B = mel128(), L = x.length, T = Math.floor(L / 240) & ~3, d = new Float32Array(128 * T), at2 = (i) => { if (i < 0) i = -i; if (i >= L) i = 2 * L - 2 - i; return x[i] || 0; }, a = new Float64Array(1025), b = new Float64Array(1025);
+    for (let f = 0; f < T; f += 2) { for (let i = 0; i < n; i++) { P.re[i] = at2(f * 240 - 1024 + i) * P.win[i]; P.im[i] = f + 1 < T ? at2((f + 1) * 240 - 1024 + i) * P.win[i] : 0; } fft(P); for (let k = 0; k <= 1024; k++) { const j = (n - k) & (n - 1), r1 = P.re[k] + P.re[j], i1 = P.im[k] - P.im[j], r2 = P.im[k] + P.im[j], i2 = P.re[j] - P.re[k]; a[k] = 0.25 * (r1 * r1 + i1 * i1); b[k] = 0.25 * (r2 * r2 + i2 * i2); }
+      for (let m = 0; m < 128; m++) { let u = 0, v = 0; for (const [k, w] of B[m]) { u += w * a[k]; v += w * b[k]; } d[m * T + f] = 10 * Math.log10(Math.max(1e-10, u)); if (f + 1 < T) d[m * T + f + 1] = 10 * Math.log10(Math.max(1e-10, v)); } }
+    return { T, d };
+  }
+  async function segments(mix44, tick) { // → {fps, section, fn, names}
+    const x = to24(mix44), R = 24000, WIN = 420 * R, SM = 30 * R, H = 1024, edge = [], kind = Array.from({ length: 8 }, () => []); let done = 0; const wins = []; for (let a = 0; a < x.length; a += WIN) if (x.length - a > 2 * R) wins.push(x.subarray(a, Math.min(x.length, a + WIN)));
+    const all = wins.length * 2, cat = wins.map((w) => new Float32Array((Math.floor(w.length / 240) >> 2) * 4 * H));
+    const nets = [['musicfm', 0], ['muq', 1]];
+    for (const [name, col] of nets) {
+      const A = await ses(name + '_a.onnx'), Bc = await ses(name + '_b.onnx');
+      const body = async (h, n, run) => (await run.run({ h: new ort.Tensor('float32', h, [1, n, H]) })).emb.data;
+      const front = async (w) => { const { T, d } = melDb(w), n = T >> 2, h = new Float32Array(n * H), C = 3000, M = 16; for (let a = 0; a < T; a += C) { const p = Math.max(0, a - M), z = Math.min(T, a + C + M), t = z - p, q = new Float32Array(128 * t); for (let m = 0; m < 128; m++) q.set(d.subarray(m * T + p, m * T + z), m * t); const r = (await A.run({ db: new ort.Tensor('float32', q, [1, 128, t]) })).h.data, s0 = (a - p) >> 2, c = (Math.min(T, a + C) - a) >> 2; h.set(r.subarray(s0 * H, (s0 + c) * H), (a >> 2) * H); } return { h, n }; };
+      let card = null;
+      for (let q = 0; q < wins.length; q++) {
+        const w = wins[q], e = cat[q], N = e.length / (4 * H), put = (r, n, to, k) => { for (let i = 0; i < n && to + i < N; i++) e.set(r.subarray(i * H, (i + 1) * H), ((to + i) * 4 + k) * H); };
+        const go = async (h, n) => { if (card) try { return await body(h, n, card); } catch (er) { gpu.why = 'части: ' + String(er.message || er).split('\n')[0].slice(0, 120); await drop([card]); card = null; } return body(h, n, Bc); };
+        for (let a = 0; a < w.length; a += SM) { // короткие окна; хвост короче двух секунд дополняется тишиной
+          let c = w.subarray(a, Math.min(w.length, a + SM)); if (c.length < 1024) break; const len = c.length; if (len < 2 * R) { const z = new Float32Array(2 * R); z.set(c); c = z; } const { h, n } = await front(c);
+          if (gpu.ok && gpu.id >= 0 && !a && !q && o.gpu) try { const y = await body(h, n, Bc), l = await ort.InferenceSession.create(at(name + '_b.onnx'), { executionProviders: [{ name: 'dml', deviceId: gpu.id }], graphOptimizationLevel: 'all', enableMemPattern: false, enableCpuMemArena: false, executionMode: 'sequential' }); if (off(await body(h, n, l), y) < 0.05) card = l; else await drop([l]); } catch (er) { /* на видеокарте не вышло — процессор */ }
+          put(await go(h, n), Math.min(n, Math.ceil(len / 960)), Math.round(a / 960), col); await tick((done + 0.35 * Math.min(1, (a + SM) / w.length)) / all * 0.97);
+        }
+        const { h, n } = await front(w); put(await go(h, n), n, 0, 2 + col); done++; await tick(done / all * 0.97);
+      }
+      if (card) await drop([card]); await free(name + '_a.onnx'); await free(name + '_b.onnx');
+    }
+    const s = await ses('songformer.onnx'); let fps = 25 / 3;
+    for (let q = 0; q < wins.length; q++) { const e = cat[q], r = await s.run({ emb: new ort.Tensor('float32', e, [1, e.length / (4 * H), 4 * H]) }), n = r.edge.data.length; for (let i = 0; i < n; i++) { edge.push(r.edge.data[i]); for (let k = 0; k < 8; k++) kind[k].push(r.kind.data[i * 8 + k]); } }
+    await free('songformer.onnx'); await tick(1); return { fps, section: Float32Array.from(edge), fn: kind.map((v) => Float32Array.from(v)), names: ['intro', 'verse', 'chorus', 'bridge', 'inst', 'outro', 'silence', 'intchorus'] };
+  }
+
   // ---------- доли и такты ----------
   const hz2mel = (f) => (f < 1000 ? f * 3 / 200 : 15 + Math.log(f / 1000) / (Math.log(6.4) / 27)), mel2hz = (m) => (m < 15 ? m * 200 / 3 : 1000 * Math.exp((m - 15) * Math.log(6.4) / 27));
   let bank = null;
@@ -240,7 +281,8 @@ function createAi(o) {
     note.low = low; note.fine = xl;
     const mix = new Float32Array(src.L.length); for (let i = 0; i < mix.length; i++) mix[i] = src.R ? 0.5 * (src.L[i] + src.R[i]) : src.L[i];
     let bt = null, pt = null; if (BEATS.some(have)) { stage(0.3, 0.52, 'Доли и такты'); await tick(0); bt = await beats(Analyze.resample(mix, 44100, 22050), tick); if (bt.beats.length < 8) bt = null; }
-    if (PARTS.some(have)) { stage(0.52, 0.8, 'Части песни'); await tick(0); pt = await parts(st, tick); }
+    let p2 = null; const two = xl && SF.every(have); if (PARTS.some(have)) { stage(0.52, two ? 0.6 : 0.8, 'Части песни'); await tick(0); pt = await parts(st, tick); }
+    if (two) { stage(0.6, 0.8, 'Части песни: вторая сеть'); await tick(0); try { p2 = await segments(mix, tick); } catch (e) { if (e.cancelled) throw e; note.low = 'части — одной сетью: ' + String(e.message || e).split('\n')[0].slice(0, 120); for (const f of SF) await free(f); } }
     const at = (k, x, y, w, opt) => { stage(x, y, w); return notes(Analyze.resample(st[k], 44100, 22050), opt, tick); };
     const nb = await at('bass', 0.8, 0.83, 'Ноты баса', { on: 0.45, fr: 0.25, minMs: 80, lo: 26, hi: 62 }), nv = await at('vocals', 0.83, 0.86, 'Ноты голоса', { on: 0.45, fr: 0.28, minMs: 100, lo: 40, hi: 88 }), no = await at('other', 0.86, 0.89, 'Ноты инструментов', { on: 0.5, fr: 0.3, minMs: 90, lo: 45, hi: 100 });
     // дорожка почти молчит — там только просочившееся чужое
@@ -248,10 +290,10 @@ function createAi(o) {
     let hit = null; if (dead('drums')) st.drums.fill(0); /* ударных нет: не искать их в просочившемся */ else if (xl && have(HITS)) { stage(0.89, 0.9, 'Удары'); hit = await hits(st.drums, tick); }
     const N = { bass: dead('bass') ? [] : mono(nb, lo.bass, { dir: -0.7, gate: 0.18 }), vocal: dead('vocals') ? [] : mono(nv, lo.vocals, { gate: 0.16 }), lead: dead('other') ? [] : mono(no, lo.other, { dir: 0.9, gate: 0.1, keep: 0.9 }) };
     if (o2.stems) o2.stems(st, { nb, nv, no }, { bt, pt, hit });
-    const s = await Analyze.analyze(Object.assign({}, a, { L: src.L, R: src.R }), { stems: st, beats: bt, parts: pt, notes: N, hits: hit && { fps: 100, act: hit }, engine: 'ai', ev: (xl ? FINE_VERSION : VERSION) * 100 + Analyze.VERSION, cancelled: o2.cancelled, progress: o2.progress ? (p, w) => o2.progress(fit(0.9) + (1 - fit(0.9)) * p, w) : null });
+    const s = await Analyze.analyze(Object.assign({}, a, { L: src.L, R: src.R }), { stems: st, beats: bt, parts: pt, parts2: p2, notes: N, hits: hit && { fps: 100, act: hit }, engine: 'ai', ev: (xl ? FINE_VERSION : VERSION) * 100 + Analyze.VERSION, cancelled: o2.cancelled, progress: o2.progress ? (p, w) => o2.progress(fit(0.9) + (1 - fit(0.9)) * p, w) : null });
     return s;
   }
   const missing = () => NEED.filter((f) => !have(f));
-  return { analyze, separate, separateXl, hits, beats, parts, spec81, notes, missing, gpu, note, info: () => ({ missing: missing(), beats: BEATS.filter(have).length, parts: PARTS.filter(have).length, fine: SEP.every(have) && have(HITS), gpu, note, version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
+  return { analyze, separate, separateXl, hits, segments, melDb, to24, beats, parts, spec81, notes, missing, gpu, note, info: () => ({ missing: missing(), beats: BEATS.filter(have).length, parts: PARTS.filter(have).length, fine: SEP.every(have) && have(HITS) && SF.every(have), gpu, note, version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
 }
-module.exports = { createAi, NEED, OPT, SEP, HITS, VERSION, FINE_VERSION };
+module.exports = { createAi, NEED, OPT, SEP, HITS, SF, VERSION, FINE_VERSION };

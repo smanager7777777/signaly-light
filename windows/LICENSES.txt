@@ -1,4 +1,6 @@
 Программа «Свет» для Windows содержит нейросетевые модели и библиотеки других авторов. Их лицензии:
+Файлы моделей «*.svetmodel» (их скачивают отдельно) содержат модели с условием «ТОЛЬКО ДЛЯ НЕКОММЕРЧЕСКОГО ИСПОЛЬЗОВАНИЯ» — они отмечены ниже.
+Веса всех моделей переведены в формат ONNX (числа половинной точности), сами сети не дообучались.
 
 ==== Spleeter 4 stems (модель; веса переведены в формат ONNX) — Deezer, MIT, https://github.com/deezer/spleeter ====
 MIT License
@@ -330,3 +332,64 @@ Copyright 2022 Spotify AB
 
 ==== Библиотеки Microsoft Visual C++ (msvcp140*.dll, vcruntime140*.dll) — Microsoft; распространяемые файлы Visual Studio, лежат рядом с ONNX Runtime ====
 (c) Microsoft Corporation. Условия: https://visualstudio.microsoft.com/license-terms/
+
+==== «МОДЕЛИ МУЗЫКИ» (отдельный файл Svet-modeli-muzyka) ====
+
+---- SCNet XL IHF (scnet_*.onnx): сеть — starrytong, https://github.com/starrytong/SCNet, MIT; обучение и веса — Roman Solovyev (ZFTurbo), https://github.com/ZFTurbo/Music-Source-Separation-Training, релиз v1.0.15; код — MIT, у весов отдельной строки о лицензии нет ----
+MIT License
+
+Copyright (c) 2024 starrytong
+Copyright (c) 2024 Roman Solovyev (ZFTurbo)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- ADTOF Frame-RNN (adtof.onnx): Mickaël Zehren и соавторы, https://github.com/MZehren/ADTOF; перенос на PyTorch — xavriley, https://github.com/xavriley/ADTOF-pytorch ----
+ТОЛЬКО ДЛЯ НЕКОММЕРЧЕСКОГО ИСПОЛЬЗОВАНИЯ. Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0): https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+Изменено: веса переведены в ONNX. Файл adtof.onnx распространяется на тех же условиях CC BY-NC-SA 4.0.
+
+---- MuQ-large-msd-iter (muq_*.onnx): Tencent AI Lab, https://github.com/tencent-ailab/MuQ, https://huggingface.co/OpenMuQ/MuQ-large-msd-iter; код — MIT ----
+Веса — ТОЛЬКО ДЛЯ НЕКОММЕРЧЕСКОГО ИСПОЛЬЗОВАНИЯ. Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0): https://creativecommons.org/licenses/by-nc/4.0/legalcode
+Изменено: веса переведены в ONNX, взяты первые десять слоёв из двенадцати.
+
+---- MusicFM (musicfm_*.onnx): ByteDance Inc., Minz Won и соавторы, https://github.com/minzwon/musicfm, https://huggingface.co/minzwon/MusicFM, MIT; взяты первые десять слоёв из двенадцати ----
+MIT License
+
+Copyright 2023 ByteDance Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- SongFormer (songformer.onnx): ASLP-lab, https://github.com/ASLP-lab/SongFormer, https://huggingface.co/ASLP-lab/SongFormer ----
+Creative Commons Attribution 4.0 International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/legalcode
+Изменено: веса переведены в ONNX, оставлены выходы «граница» и восемь видов частей.
