@@ -6,7 +6,11 @@
  *   list() → [{key, name, len, at, sum, bad}]; add(File) → {key, name}; audio(key) → Blob|null; score(key) / putScore(s); remove(key)
  *   presets() — готовые + свои; savePreset(p); removePreset(id); copyPreset(id, имя)
  *   sett(key) → {preset, simple, palette, colors, rules, run} — исключение для трека; setSett(key, x|null); presetFor(key) → набор с исключением
- *   packPart({keys, audio}) → часть пакета (pack.js, o.music); take(часть) → что добавлено
+ *   lists — плейлисты (С-102): [{id, name, keys[], updated}] поверх общей библиотеки: трек может быть в нескольких, удаление списка треки не трогает;
+ *     addList(имя, keys), renameList, removeList, listAdd(id, keys), listDrop(id, key), listMove(id, откуда, куда), keysOf(id) — '' = вся музыка
+ *   packPart({keys, list, audio}) → часть пакета (pack.js, o.music); take(часть) → что добавлено
+ * createQueue({random}) — что играть дальше (С-103): 'seq' по порядку, 'loop' по кругу, 'shuffle' — каждый трек по разу, потом новый круг.
+ *   set(keys, mode), at(key) — играет этот; next() — следующий (не меняется, пока не сыгран), prev()
  */
 (function (root) {
   'use strict';
@@ -28,6 +32,23 @@
     return Object.keys(o).length ? o : null;
   }
 
+  const normList = (x) => (isObj(x) && /^[\w-]{1,40}$/.test(String(x.id || '')) ? { id: String(x.id), name: String(x.name || 'Плейлист').trim().slice(0, 60) || 'Плейлист', keys: [...new Set((Array.isArray(x.keys) ? x.keys : []).filter((k) => typeof k === 'string' && k.length < 80))].slice(0, 5000), updated: isFinite(x.updated) ? +x.updated : 0 } : null);
+
+  function createQueue(o) {
+    const rnd = (o && o.random) || Math.random; let mode = 'seq', keys = [], cur = null, seen = new Set(), hist = [], up = null;
+    return {
+      set(k, m) { if (m !== mode) { mode = m; seen = new Set(cur == null ? [] : [cur]); hist = []; up = null; } if (keys.length && !k.some((x) => keys.includes(x))) { seen = new Set(); hist = []; up = null; } keys = k.slice(); if (up != null && (!keys.includes(up) || mode !== 'shuffle')) up = null; },
+      at(key) { if (key === cur) { up = null; return; } if (cur != null && keys.includes(cur)) { hist.push(cur); if (hist.length > 300) hist.shift(); } cur = key; seen.add(key); up = null; },
+      next() {
+        if (!keys.length) return null; const i = keys.indexOf(cur);
+        if (mode !== 'shuffle') return i < 0 ? keys[0] : i + 1 < keys.length ? keys[i + 1] : mode === 'loop' ? keys[0] : null;
+        if (up == null) { let rest = keys.filter((k) => !seen.has(k)); if (!rest.length) { seen = new Set(); rest = keys.length > 1 ? keys.filter((k) => k !== cur) : keys; } up = rest[Math.min(rest.length - 1, Math.floor(rnd() * rest.length))]; }
+        return up;
+      },
+      prev() { if (mode !== 'shuffle') { const i = keys.indexOf(cur); return i > 0 ? keys[i - 1] : i === 0 && mode === 'loop' ? keys[keys.length - 1] : null; } while (hist.length) { const k = hist.pop(); if (keys.includes(k)) { cur = k; up = null; return k; } } return null; },
+    };
+  }
+
   function createMusicLib(o) {
     const st = o.store, media = o.media, scores = o.scores, now = o.now || (() => Date.now());
     const subs = [], emit = (t, k) => subs.slice().forEach((f) => { try { f(t, k); } catch (e) { /* чужая ошибка */ } });
@@ -38,6 +59,8 @@
     const saveTracks = () => set('tracks', tracks), track = (key) => tracks.find((t) => t.key === key) || null;
     const own = () => { const l = get('presets', []); return Array.isArray(l) ? l.map(Fx.normPreset) : []; };
     const text = (s) => new Blob([s], { type: 'application/json' });
+    const lists = () => { const l = get('lists', []); return (Array.isArray(l) ? l : []).map(normList).filter(Boolean); };
+    const patchList = (id, fn) => { const l = lists(), x = l.find((q) => q.id === id); if (!x) return null; fn(x); x.keys = [...new Set(x.keys)]; x.updated = now(); set('lists', l); emit('lists', id); return x; };
     async function putScore(s, keepEdits) {
       const r = Score.validate(s); if (!r.ok) throw new Error(r.error);
       if (keepEdits) { const old = await api.score(r.score.key); if (old) Score.carry(r.score, old); }
@@ -54,8 +77,17 @@
         saveTracks(); emit('tracks', key); return t;
       },
       mark(key, patch) { const t = track(key); if (t) { Object.assign(t, patch); saveTracks(); emit('tracks', key); } },
+      // ---------- плейлисты ----------
+      get lists() { return lists(); }, list: (id) => lists().find((x) => x.id === id) || null,
+      keysOf(id) { const x = id ? api.list(id) : null; return x ? x.keys.filter((k) => track(k)) : tracks.map((t) => t.key); },
+      addList(name, keys) { const l = lists(); let nm = String(name || '').trim(); if (!nm) { let k = 1; while (l.some((x) => x.name === 'Плейлист ' + k)) k++; nm = 'Плейлист ' + k; } const x = normList({ id: 'pl-' + now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: nm, keys: keys || [], updated: now() }); l.push(x); set('lists', l); emit('lists', x.id); return x; },
+      renameList: (id, name) => (String(name || '').trim() ? patchList(id, (x) => { x.name = String(name).trim().slice(0, 60); }) : null),
+      removeList(id) { set('lists', lists().filter((x) => x.id !== id)); emit('lists', id); },
+      listAdd: (id, keys) => patchList(id, (x) => { x.keys = x.keys.concat(keys); }), listDrop: (id, key) => patchList(id, (x) => { x.keys = x.keys.filter((k) => k !== key); }),
+      // место в списке: '' — общая библиотека
+      listMove(id, from, to) { const mv = (a) => { if (from < 0 || from >= a.length || to < 0 || to >= a.length) return a; const x = a.splice(from, 1)[0]; a.splice(to, 0, x); return a; }; if (!id) { mv(tracks); saveTracks(); emit('tracks', ''); return true; } return patchList(id, (x) => { x.keys = mv(x.keys.filter((k) => track(k))); }); },
       move(key, d) { const i = tracks.findIndex((t) => t.key === key), j = i + d; if (i < 0 || j < 0 || j >= tracks.length) return; const x = tracks[i]; tracks[i] = tracks[j]; tracks[j] = x; saveTracks(); emit('tracks', key); },
-      async remove(key) { tracks = tracks.filter((t) => t.key !== key); saveTracks(); await media.remove(key); await scores.remove(key); const s = get('sett', {}); delete s[key]; set('sett', s); emit('tracks', key); },
+      async remove(key) { tracks = tracks.filter((t) => t.key !== key); saveTracks(); { const l = lists(); if (l.some((x) => x.keys.includes(key))) { l.forEach((x) => { x.keys = x.keys.filter((k) => k !== key); }); set('lists', l); } } await media.remove(key); await scores.remove(key); const s = get('sett', {}); delete s[key]; set('sett', s); emit('tracks', key); },
       async audio(key) { const m = await media.get(key).catch(() => null); return m ? m.blob : null; },
       async score(key) { const m = await scores.get(key).catch(() => null); if (!m) return null; const r = Score.parse(await m.blob.text()); return r.ok ? r.score : null; },
       putScore,
@@ -75,7 +107,7 @@
       },
       // ---------- пакет ----------
       async packPart(q) {
-        q = q || {}; const keys = q.keys || tracks.map((t) => t.key), out = { tracks: [], scores: {}, presets: own(), sett: {}, common: api.common, tune: get('commonTune', null), run: get('run', null), commonAt: get('commonAt', 0), media: [], missing: [] }, s = get('sett', {}) || {};
+        q = q || {}; const keys = q.keys || api.keysOf(q.list), mine = q.list ? lists().filter((x) => x.id === q.list) : q.keys ? [] : lists(), out = { tracks: [], scores: {}, presets: own(), sett: {}, common: api.common, tune: get('commonTune', null), run: get('run', null), commonAt: get('commonAt', 0), lists: mine, media: [], missing: [] }, s = get('sett', {}) || {};
         for (const k of keys) {
           const t = track(k); if (!t) continue;
           out.tracks.push({ key: k, name: t.name, len: t.len });
@@ -87,13 +119,14 @@
       },
       // новое добавляется, своё не удаляется; партитура заменяется более полной (нейросеть) или с правками
       async take(m) {
-        const r = { tracks: 0, scores: 0, presets: 0 }; reload();
+        const r = { tracks: 0, scores: 0, presets: 0, lists: 0 }; reload();
         for (const x of m.media || []) await media.put(new Blob([x.data], { type: x.type }), x.name, x.key);
         for (const t of m.tracks || []) if (!track(t.key)) { tracks.push({ key: t.key, name: t.name, len: t.len, at: now() }); r.tracks++; }
         saveTracks();
         for (const k of Object.keys(m.scores || {})) { const s = m.scores[k], old = await api.score(k); if (old && (old.engine === 'ai' && s.engine !== 'ai')) continue; if (old && !s.edits.length && old.edits.length) Score.carry(s, old); if (!old || Score.toText(old) !== Score.toText(s)) { s.key = k; await putScore(s); r.scores++; } }
         const l = own(); (m.presets || []).forEach((p) => { if (Presets.get(p.id)) return; const i = l.findIndex((x) => x.id === p.id); if (i < 0) { l.push(p); r.presets++; } else if ((p.updated || 0) > (l[i].updated || 0)) { l[i] = p; r.presets++; } }); set('presets', l);
         const s = get('sett', {}) || {}; Object.keys(m.sett || {}).forEach((k) => { const n = normSett(m.sett[k]); if (n && (!s[k] || (n.updated || 0) >= (s[k].updated || 0))) s[k] = n; }); set('sett', s);
+        { const ls = lists(); (m.lists || []).map(normList).filter(Boolean).forEach((x) => { const i = ls.findIndex((q) => q.id === x.id); if (i < 0) { ls.push(x); r.lists++; } else if (x.updated > ls[i].updated && JSON.stringify([x.name, x.keys]) !== JSON.stringify([ls[i].name, ls[i].keys])) { ls[i] = x; r.lists++; } }); set('lists', ls); }
         // общие настройки (режим, ползунки, палитра, полосы) — у кого меняли позже
         if (typeof m.common === 'string' && (st.get('music.common', null) == null || (m.commonAt || 0) > (get('commonAt', 0) || 0))) { set('common', m.common); set('commonAt', m.commonAt || 0); if (isObj(m.tune)) { const q = Fx.normPreset({ simple: Object.assign({}, Fx.DEF_SIMPLE, m.tune.simple), palette: m.tune.palette, colors: m.tune.colors }); set('commonTune', Object.assign(isObj(m.tune.simple) ? { simple: Object.keys(m.tune.simple).reduce((o2, k) => (k in q.simple ? Object.assign(o2, { [k]: q.simple[k] }) : o2), {}) } : {}, m.tune.palette ? { palette: q.palette, colors: q.colors } : {})); } if (isObj(m.run)) set('run', Fx.normRun(m.run)); }
         emit('tracks', ''); emit('presets', ''); return r;
@@ -107,7 +140,7 @@
 
   // место на лентах: одинаковая картинка на каждой или одна длинная на все подряд
   // strips: [{ip, n, a, b (доля 0…1 — рабочая часть), rev, loop}] ; mode: 'same' | 'chain'
-  const MusicLib = { createMusicLib, normSett };
+  const MusicLib = { createMusicLib, createQueue, normSett, normList };
   if (typeof module !== 'undefined' && module.exports) module.exports = MusicLib;
   else root.MusicLib = MusicLib;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -77,26 +77,22 @@
     // ---------- треки ----------
     let started = false; const jobs = []; let job = null; // очередь разбора: {key, p, what, stop}
     function renderList() {
-      const box = $('list'); box.textContent = '';
-      lib.tracks.forEach((t) => {
-        const r = el('div', 'tr' + (cur && cur.key === t.key && !live ? ' cur' : '')), b = el('button', 'n'), x = el('button', 'x', '✕'), i = el('i'), j = job && job.key === t.key ? job : jobs.find((q) => q.key === t.key);
-        b.appendChild(el('span', '', t.name.replace(/\.[a-z0-9]{2,5}$/i, '')));
-        const s = t.sum, sub = j ? (j === job ? j.what + '… ' + Math.round((j.p || 0) * 100) + ' %' : 'в очереди') : t.bad ? 'не разобран: ' + t.bad : s ? fmt(t.len) + ' · ' + s.bpm + ' уд/мин · частей ' + s.parts + (t.engine !== 'ai' ? ' · без нейросети' : t.ev < root.MusicAi.EV ? ' · нейросеть, прежний разбор' : ' · нейросеть') : 'не разобран';
-        const sp = el('span', 'dim' + (t.bad && !j ? ' bad' : ''), sub); b.appendChild(sp); b.title = t.name; b.onclick = () => open(t.key, true);
-        x.title = 'Убрать из списка'; x.onclick = async () => { if (x.dataset.sure !== '1') { x.dataset.sure = '1'; x.textContent = 'Убрать?'; setTimeout(() => { x.dataset.sure = ''; x.textContent = '✕'; }, 3000); return; } dropJob(t.key); if (cur && cur.key === t.key) { stopAudio(); cur = null; show.set({ score: null }); dirty = true; $('empty').style.display = ''; renderOpts(); } await lib.remove(t.key); renderList(); };
-        if (j === job && job) i.style.width = Math.round((job.p || 0) * 100) + '%'; if (j) { j.bar = i; j.txt = sp; }
-        r.append(b, x, i); box.appendChild(r);
-      });
-      const q = jobs.length + (job ? 1 : 0); $('qStop').style.display = q ? '' : 'none'; $('qmsg').textContent = q ? 'Осталось разобрать: ' + q : lib.tracks.length ? 'Всего треков: ' + lib.tracks.length : 'Список пуст'; $('navQ').textContent = q; $('navQ').classList.toggle('hide', !q);
+      lists.render(); const q = jobs.length + (job ? 1 : 0); $('qStop').style.display = q ? '' : 'none'; $('navQ').textContent = q; $('navQ').classList.toggle('hide', !q);
       $('empty').style.display = cur || live ? 'none' : ''; if (started) renderAi();
     }
+    async function removeTrack(key) { dropJob(key); if (cur && cur.key === key) { stopAudio(); cur = null; show.set({ score: null }); dirty = true; renderOpts(); renderInfo(); } await lib.remove(key); lists.sync(); renderList(); }
+    // окошко поверх экрана: заголовок, содержимое, «Готово»
+    function dialog(title, build) { const box = $('dlgBody'), again = () => { box.textContent = ''; build(box, again); }; $('dlgT').textContent = title; again(); $('dlg').style.display = 'flex'; const f = box.querySelector('input,button'); if (f && !PHONE) f.focus(); }
+    const closeDlg = () => { $('dlg').style.display = 'none'; $('dlgBody').textContent = ''; };
+    $('dlgX').onclick = closeDlg; $('dlg').onclick = (e) => { if (e.target === $('dlg')) closeDlg(); };
+    const lists = root.MusicLists.create({ $, el, lib, UI, saveUI, tip, fmt, dialog, open: (k, p) => open(k, p), cur: () => cur && cur.key, live: () => !!live, jobOf: (k) => { const j = job && job.key === k ? job : jobs.find((q) => q.key === k); if (j) j.now = j === job; return j; }, remove: removeTrack, left: () => jobs.length + (job ? 1 : 0) });
     function dropJob(key) { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].key === key) jobs.splice(i, 1); if (job && job.key === key) job.stop = true; }
     async function addFiles(files, auto) {
       const l = [...files].filter((f) => /^audio\//.test(f.type) || /\.(mp3|wav|ogg|m4a|flac|opus|aac|wma)$/i.test(f.name)).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, 'ru', { numeric: true }));
       if (!l.length) { tip('Здесь нет файлов музыки', true); return; }
       let first = null;
-      for (const f of l) { try { const t = await lib.add(f); first = first || t; if (!t.sum || t.bad) enqueue(t.key); } catch (e) { tip('«' + f.name + '»: ' + (e.message || e), true); } }
-      renderList(); if (first && (!cur || auto)) open(first.key, false);
+      for (const f of l) { try { const t = await lib.add(f); first = first || t; if (!t.sum || t.bad) enqueue(t.key); if (UI.view && sec === 'tracks') lib.listAdd(UI.view, [t.key]); } catch (e) { tip('«' + f.name + '»: ' + (e.message || e), true); } }
+      lists.sync(); renderList(); if (first && (!cur || auto)) open(first.key, false);
     }
     function enqueue(key, o) { o = o || {}; dropJob(key); const j = Object.assign({ key, p: 0, what: 'Жду' }, o); if (o.first) jobs.unshift(j); else jobs.push(j); renderList(); pump(); }
     async function decode(blob, sr) { // весь файл в 44,1 кГц стерео
@@ -145,7 +141,7 @@
       const t = lib.track(key); if (!t) return;
       if (live && !keep) stopLive();
       const same = cur && cur.key === key, sc = await lib.score(key);
-      cur = { key, t, score: sc, open: sc ? Score.open(sc) : null, preset: null }; solo = null; if (!same) { mute = {}; sel = null; undo.length = 0; $('onlyThis').checked = hasOwn(key); }
+      cur = { key, t, score: sc, open: sc ? Score.open(sc) : null, preset: null }; solo = null; if (!same) { mute = {}; sel = null; undo.length = 0; $('onlyThis').checked = hasOwn(key); } lists.queue.at(key);
       LS.set('music.last', key); $('empty').style.display = 'none';
       if (!keep || !aud().src) await load(key);
       if (cur.open) { if (!same) { view.a = 0; view.b = cur.open.len; } refresh(); } else { show.set({ score: null }); renderOpts(); if (!(job && job.key === key) && !jobs.some((q) => q.key === key)) enqueue(key, { first: true }); }
@@ -162,11 +158,15 @@
     const playing = () => !aud().paused && !aud().ended;
     function renderPlay() { $('play').textContent = $('miniPlay').textContent = playing() ? '⏸\uFE0E' : '▶\uFE0E'; }
     function awake() { if (APP) Host.awake(playing() || show.wanted, (playing() && show.wanted) || !!live); }
-    function step1(d, auto) { const l = lib.tracks, i = l.findIndex((t) => cur && t.key === cur.key); if (!l.length) return; if (d < 0 && !auto && aud().currentTime > 3) { aud().currentTime = 0; return; } const j = i + d; if (j < 0 || j >= l.length) { if (auto) { awake(); renderPlay(); } return; } open(l[j].key, true); }
+    function step1(d, auto) { // порядок — по плейлисту, из которого играем (musiclib.js, createQueue)
+      if (!lib.tracks.length) return; if (d < 0 && !auto && aud().currentTime > 3) { aud().currentTime = 0; return; }
+      const k = d > 0 ? lists.queue.next() : lists.queue.prev(); if (k == null) { if (auto) { awake(); renderPlay(); } else if (d < 0) seek(0); else tip('Это последний трек — включите «по кругу» или «случайно»'); return; }
+      if (cur && k === cur.key) { seek(0); resume(); } else open(k, true);
+    }
     // плавный переход: следующий трек вступает, пока этот затихает; свет на середине перехода меняет хозяина через тёмное место
     let xf = null; const XF = 5000;
     async function crossfade() {
-      const l = lib.tracks, i = l.findIndex((t) => cur && t.key === cur.key), n = l[i + 1]; if (!n || !n.sum || n.bad) return;
+      const k = lists.queue.next(), n = k && lib.track(k); if (!n || !n.sum || n.bad || (cur && k === cur.key)) return;
       const from = dk, to = 1 - dk; xf = { at: performance.now(), from, to, swapped: false };
       if (!await load(n.key, to)) { xf = null; return; }
       const g0 = decks[from].g.gain, g1 = decks[to].g.gain, v = UI.vol / 100, T = ctx.currentTime, D = XF / 1000; g1.cancelScheduledValues(T); g1.setValueAtTime(0.0001, T); g1.linearRampToValueAtTime(v, T + D); g0.cancelScheduledValues(T); g0.setValueAtTime(v, T); g0.linearRampToValueAtTime(0.0001, T + D);
@@ -471,11 +471,12 @@
     // ---------- пакеты ----------
     let storage = Host.storage; if (!storage) { try { storage = localStorage; storage.getItem('x'); } catch (e) { storage = Library.memoryStorage(); } }
     const scnLib = Library.createLibrary({ storage }), scnMedia = Media.createStore(), packs = Pack.createPacks({ lib: scnLib, media: scnMedia, fleet, music: lib, app: 'Свет' });
+    const packName = () => { const l = lib.list($('packWhat').value); return l ? 'Плейлист ' + l.name : 'Музыка ' + new Date().toISOString().slice(0, 10); };
     const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',') + ' МБ';
-    $('packSave').onclick = async () => { if (!lib.tracks.length) { tip('Сначала добавьте музыку', true); return; } $('packSave').disabled = true; try { const p = await packs.music(null, 'Музыка ' + new Date().toISOString().slice(0, 10)), w = await Host.savePack(p.name, p.bytes); if (w != null) tip('Сохранено: треков ' + p.tracks + ', ' + mb(p.bytes.length) + (p.missing.length ? ' · без файла: ' + p.missing.join(', ') : '')); } catch (e) { tip('Не сохранено: ' + e.message, true); } $('packSave').disabled = false; };
-    $('packOpen').onclick = () => $('packFile').click(); $('packFile').onchange = async () => { const f = $('packFile').files[0]; $('packFile').value = ''; if (!f) return; try { const r = await packs.open(new Uint8Array(await f.arrayBuffer()), f.name); tip(Pack.summary(r)); lib.tracks.forEach((t) => { if (!t.sum) lib.score(t.key).then((s) => { if (s) lib.putScore(s); }); }); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key); refresh(); } catch (e) { tip(e.message, true); } };
+    $('packSave').onclick = async () => { if (!lib.tracks.length) { tip('Сначала добавьте музыку', true); return; } $('packSave').disabled = true; try { const p = await packs.music({ list: $('packWhat').value }, packName()), w = await Host.savePack(p.name, p.bytes); if (w != null) tip('Сохранено: треков ' + p.tracks + ', ' + mb(p.bytes.length) + (p.missing.length ? ' · без файла: ' + p.missing.join(', ') : '')); } catch (e) { tip('Не сохранено: ' + e.message, true); } $('packSave').disabled = false; };
+    $('packOpen').onclick = () => $('packFile').click(); $('packFile').onchange = async () => { const f = $('packFile').files[0]; $('packFile').value = ''; if (!f) return; try { const r = await packs.open(new Uint8Array(await f.arrayBuffer()), f.name); tip(Pack.summary(r)); lib.tracks.forEach((t) => { if (!t.sum) lib.score(t.key).then((s) => { if (s) lib.putScore(s); }); }); lists.sync(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key); refresh(); } catch (e) { tip(e.message, true); } };
     if (Host.canSend) {
-      $('packSend').style.display = ''; $('packSend').onclick = async () => { $('packSend').disabled = true; $('sendList').textContent = 'Ищу телефон… На телефоне: «Свет» → «Получить с компьютера».'; const l = await Host.sendFind().catch(() => []); $('packSend').disabled = false; $('sendList').textContent = l.length ? '' : 'Телефон не найден. На телефоне откройте «Свет» → «Получить с компьютера» и нажмите здесь ещё раз.'; l.forEach((to) => { const b = el('button', '', 'Отправить на «' + to.name + '»'); b.onclick = async () => { b.disabled = true; try { const p = await packs.music(null, 'Музыка'); b.textContent = 'Отправляю ' + mb(p.bytes.length) + '…'; await Host.sendTo(to, p.bytes, p.name); b.textContent = 'Отправлено на «' + to.name + '»'; } catch (e) { b.textContent = 'Не отправлено: ' + e.message; b.disabled = false; } }; $('sendList').appendChild(b); }); };
+      $('packSend').style.display = ''; $('packSend').onclick = async () => { $('packSend').disabled = true; $('sendList').textContent = 'Ищу телефон… На телефоне: «Свет» → «Получить с компьютера».'; const l = await Host.sendFind().catch(() => []); $('packSend').disabled = false; $('sendList').textContent = l.length ? '' : 'Телефон не найден. На телефоне откройте «Свет» → «Получить с компьютера» и нажмите здесь ещё раз.'; l.forEach((to) => { const b = el('button', '', 'Отправить на «' + to.name + '»'); b.onclick = async () => { b.disabled = true; try { const p = await packs.music({ list: $('packWhat').value }, packName()); b.textContent = 'Отправляю ' + mb(p.bytes.length) + '…'; await Host.sendTo(to, p.bytes, p.name); b.textContent = 'Отправлено на «' + to.name + '»'; } catch (e) { b.textContent = 'Не отправлено: ' + e.message; b.disabled = false; } }; $('sendList').appendChild(b); }); };
       Host.onSendProgress((p) => { const b = $('sendList').querySelector('button:disabled'); if (b && p < 1) b.textContent = 'Отправляю… ' + Math.round(p * 100) + ' %'; });
     }
     // свет трека → сценарий для редактора
@@ -493,12 +494,12 @@
     $('add').onclick = $('emptyAdd').onclick = () => $('file').click(); $('miniPlay').onclick = () => $('play').click(); $('file').onchange = () => { const f = [...$('file').files]; $('file').value = ''; addFiles(f); }; $('addDir').onclick = () => $('dir').click(); $('dir').onchange = () => { const f = [...$('dir').files]; $('dir').value = ''; addFiles(f); };
     document.addEventListener('dragover', (e) => { e.preventDefault(); }); document.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files, true); });
     $('qStop').onclick = () => { jobs.length = 0; if (job) job.stop = true; renderList(); };
-    $('play').onclick = () => { if (live) { stopLive(); return; } if (!cur) { if (lib.tracks[0]) open(lib.tracks[0].key, true); else $('file').click(); return; } if (playing()) { aud().pause(); if (xf) decks[1 - dk].a.pause(); } else resume(); };
+    $('play').onclick = () => { if (live) { stopLive(); return; } if (!cur) { if (lib.tracks[0]) lists.play(); else $('file').click(); return; } if (playing()) { aud().pause(); if (xf) decks[1 - dk].a.pause(); } else resume(); };
     $('prev').onclick = () => step1(-1); $('next').onclick = () => step1(1); $('live').onclick = startLive; if (!Host.canCapture) $('live').style.display = 'none';
     $('vol').value = UI.vol; $('vol').oninput = () => { UI.vol = +$('vol').value; saveUI(); if (ctx && !xf) decks.forEach((d) => { d.g.gain.value = UI.vol / 100; }); };
-    $('auto').checked = UI.auto; $('auto').onchange = () => { UI.auto = $('auto').checked; saveUI(); }; $('xfade').checked = UI.xfade; $('xfade').onchange = () => { UI.xfade = $('xfade').checked; saveUI(); };
+    $('auto').checked = UI.auto; $('auto').onchange = () => { UI.auto = $('auto').checked; saveUI(); lists.next(); }; $('xfade').checked = UI.xfade; $('xfade').onchange = () => { UI.xfade = $('xfade').checked; saveUI(); };
     $('pos').addEventListener('pointerdown', () => { seekHold = true; }); $('pos').addEventListener('change', () => { seekHold = false; }); $('pos').oninput = () => { if (cur) seek((+$('pos').value / 10000) * (aud().duration * 1000 || 0)); };
-    document.addEventListener('keydown', (e) => { if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return; if (e.code === 'Space') { e.preventDefault(); $('play').click(); } if (/^[123]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) { go(['play', 'light', 'tracks'][e.key - 1]); return; } if (!inEvents() || !cur) return; if (e.key === 'Delete' && evOf()) edit({ op: 'del', tr: sel.tr, t: sel.t, p0: sel.p }); if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); $('undo').click(); } if (/^Arrow(Left|Right)$/.test(e.key) && evOf()) { e.preventDefault(); const d = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 50 : 10); edit({ op: 'set', tr: sel.tr, t: sel.t, p0: sel.p, t1: sel.t + d }, { t: sel.t + d }); } });
+    document.addEventListener('keydown', (e) => { if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return; if (e.key === 'Escape' && $('dlg').style.display === 'flex') { closeDlg(); return; } if (e.code === 'Space') { e.preventDefault(); $('play').click(); } if (/^[123]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) { go(['play', 'light', 'tracks'][e.key - 1]); return; } if (!inEvents() || !cur) return; if (e.key === 'Delete' && evOf()) edit({ op: 'del', tr: sel.tr, t: sel.t, p0: sel.p }); if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); $('undo').click(); } if (/^Arrow(Left|Right)$/.test(e.key) && evOf()) { e.preventDefault(); const d = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 50 : 10); edit({ op: 'set', tr: sel.tr, t: sel.t, p0: sel.p, t1: sel.t + d }, { t: sel.t + d }); } });
     root.addEventListener('resize', () => { heatReset(); dirty = true; }); new ResizeObserver(() => { if ($('stage').clientWidth && Math.abs($('stage').clientWidth - W) > 1) dirty = true; }).observe($('stage'));
     if (root.parent !== root && root.parent.__closeMusic) { $('back').style.display = ''; $('back').onclick = () => root.parent.__closeMusic(); } else if (!APP) { $('back').style.display = ''; $('back').onclick = () => { location.href = 'light.htm' + location.search; }; }
 
@@ -530,14 +531,14 @@
       fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); fleet.start();
       if (APP) { finder = Discover.createFinder({ fleet, native: Host, store, retryMs: 45000 }); if (!MOCK) finder.watch(); Host.ready.then(() => { $('ver').textContent = Host.version; }); }
       // список контроллеров поменяли на пульте
-      root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks') { lib.reload(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
-      if (!lib.tracks.length) sec = 'play'; whichOut(); renderList(); renderInfo(); renderOpts(); renderLight(); requestAnimationFrame(frame);
+      root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks' || e.key === 'signaly-light.music.lists') { lib.reload(); lists.sync(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
+      if (!lib.tracks.length) sec = 'play'; whichOut(); lists.sync(); renderList(); renderInfo(); renderOpts(); renderLight(); requestAnimationFrame(frame);
       started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {});
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
-      root.__music = { go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
+      root.__music = { lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
     })();
     function renderAi() { if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < root.MusicAi.EV) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip }); }
-    root.__back = () => { if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
+    root.__back = () => { if ($('dlg').style.display === 'flex') { closeDlg(); return true; } if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
   }
   root.MusicUi = { start };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
