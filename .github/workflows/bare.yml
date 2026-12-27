@@ -1,0 +1,21 @@
+name: bare
+on:
+  push:
+    branches: ['bare-*']
+permissions:
+  contents: read
+jobs:
+  time:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Время разбора
+        env: { GH_TOKEN: '${{ github.token }}', ONNXRUNTIME_NODE_INSTALL: skip }
+        run: |
+          gh release download v0.5.21 -p '*.exe' --repo "$GITHUB_REPOSITORY"
+          powershell -Command "Start-Process -Wait -FilePath Svet-setup-0.5.21.exe -ArgumentList '/S'"
+          M=$(dirname "$(find "$LOCALAPPDATA/Programs" -name parts0.onnx | head -1)"); ls "$M"; (cd windows && npm ci --ignore-scripts > /dev/null)
+          for a in "2 0" "2 1" "4 1" "4 0"; do node tests/ai-time.js "$M" 240 $a; done

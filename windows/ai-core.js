@@ -34,8 +34,9 @@ function fft({ n, rev, cos, sin, re, im }) {
 function createAi(o) {
   const ort = o.ort, dir = o.dir, sess = {};
   const have = (f) => fs.existsSync(path.join(dir, f));
+  const arena = o.arena != null ? !!o.arena : process.platform === 'win32';
   const free = async (f) => { const s = sess[f]; delete sess[f]; if (s) try { await s.release(); } catch (e) { /* уже закрыта */ } }; // модели — по очереди: вместе не нужны, а память занимают
-  const ses = async (f) => sess[f] || (sess[f] = await ort.InferenceSession.create(path.join(dir, f), { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 0, graphOptimizationLevel: 'all', enableCpuMemArena: false, enableMemPattern: false })); // без общего запаса памяти: он растёт вдвое кусками до 2 ГБ, и процесс Electron на этом падает (Свет-10)
+  const ses = async (f) => sess[f] || (sess[f] = await ort.InferenceSession.create(path.join(dir, f), { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 0, graphOptimizationLevel: 'all', enableCpuMemArena: arena, enableMemPattern: arena })); // общий запас памяти быстрее, но растёт вдвое кусками до 2 ГБ: в Electron для Linux процесс на этом падает (Свет-10)
 
   // ---------- разделение: маски Spleeter на спектр смеси ----------
   async function separate(a, tick) {
