@@ -187,7 +187,7 @@ function createAi(o) {
     if (a.sr !== 44100) { const q = Analyze.resample(a.L, a.sr, 44100); a = Object.assign({}, a, { R: a.R ? Analyze.resample(a.R, a.sr, 44100) : null, L: q, sr: 44100 }); }
     // тихая запись — поднять до обычного уровня: сети учили на обычной громкости
     let pk = 0; for (let i = 0; i < a.L.length; i += 3) pk = Math.max(pk, Math.abs(a.L[i]), a.R ? Math.abs(a.R[i]) : 0); if (pk < 1e-4) return Analyze.analyze(a, o2);
-    const sc = have('scnet.onnx') && !o2.spleeter; stage(0, 0.3, 'Разделяю инструменты'); await tick(0); const g = 0.9 / pk, src = { L: a.L.map((v) => v * g), R: a.R ? a.R.map((v) => v * g) : null }, st = await (sc ? separateSc : separate)(src, tick); await free(sc ? 'scnet.onnx' : 'spleeter4.onnx');
+    const sc = have('scnet.onnx') && !o2.spleeter; stage(0, 0.3, 'Разделяю инструменты'); await tick(0); const g = 0.9 / pk, src = { L: a.L.map((v) => v * g), R: a.R ? a.R.map((v) => v * g) : null }, st = o2.given || await (sc ? separateSc : separate)(src, tick); await free(sc ? 'scnet.onnx' : 'spleeter4.onnx');
     const mix = new Float32Array(src.L.length); for (let i = 0; i < mix.length; i++) mix[i] = src.R ? 0.5 * (src.L[i] + src.R[i]) : src.L[i];
     let bt = null, pt = null; if (BEATS.some(have)) { stage(0.3, 0.52, 'Доли и такты'); await tick(0); bt = await beats(Analyze.resample(mix, 44100, 22050), tick); if (bt.beats.length < 8) bt = null; }
     if (PARTS.some(have)) { stage(0.52, 0.8, 'Части песни'); await tick(0); pt = await parts(st, tick); }
