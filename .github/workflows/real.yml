@@ -12,11 +12,11 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    outputs: { k: '${{ steps.p.outputs.k }}', n: '${{ steps.p.outputs.n }}' }
+    outputs: { k: '${{ steps.p.outputs.k }}', n: '${{ steps.p.outputs.n }}', o: '${{ steps.p.outputs.o }}' }
     steps:
       - uses: actions/checkout@v4
       - id: p
-        run: node -e 'const p=require("./tests/real-plan.json"); console.log("k="+JSON.stringify(p.k)+"\nn="+p.n)' >> "$GITHUB_OUTPUT"
+        run: node -e 'const p=require("./tests/real-plan.json"); console.log("k="+JSON.stringify(p.k)+"\nn="+p.n+"\no="+JSON.stringify(p.only||"sep,md,sf,adt,f0"))' >> "$GITHUB_OUTPUT"
   weights:
     runs-on: ubuntu-latest
     steps:
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 17
+      max-parallel: 8 # хранилище записей отвечает отказом, если просить всем сразу
       matrix: { k: '${{ fromJSON(needs.plan.outputs.k) }}' }
     steps:
       - uses: actions/checkout@v4
@@ -54,13 +54,13 @@ jobs:
       - name: Подготовка
         run: |
           which ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg) > /dev/null
-          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q torch torchaudio torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -q numpy soxr soundfile librosa einops pyyaml omegaconf safetensors transformers==4.51.1 x-transformers nnAudio muq remotezip https://github.com/CPJKU/beat_this/archive/main.zip https://github.com/fosfrancesco/md_beat_this/archive/main.zip
           mkdir -p /tmp/src && cd /tmp/src; c() { git clone -q --depth 1 https://github.com/$1 $2; }; c ZFTurbo/Music-Source-Separation-Training msst; c xavriley/ADTOF-pytorch ADTOF-pytorch; c yxlllc/RMVPE RMVPE; c minzwon/musicfm musicfm; c ASLP-lab/SongFormer SongFormer; c rwc-music/rwc-annotations rwc; c CPJKU/beat_this_annotations bt; c fosfrancesco/md_beat_this md
           cd "$GITHUB_WORKSPACE/windows" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null
       - name: Разобрать настоящие записи
         run: |
-          export IDS=tests/real-ids.txt RWC_ANN=/tmp/src/rwc BT_ANN=/tmp/src/bt MD_FOLDS=/tmp/src/md/results/cv_folds.tsv
+          export ONLY=${{ fromJSON(needs.plan.outputs.o) }} IDS=tests/real-ids.txt RWC_ANN=/tmp/src/rwc BT_ANN=/tmp/src/bt MD_FOLDS=/tmp/src/md/results/cv_folds.tsv
           python3 tests/real.py ${{ matrix.k }} ${{ needs.plan.outputs.n }} /tmp/s
           python3 -W ignore tests/real-new.py /tmp/s /tmp/w /tmp/src
           node tests/real-xl.js /tmp/s windows/models
