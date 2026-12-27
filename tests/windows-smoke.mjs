@@ -65,7 +65,10 @@ try {
     fs.writeFileSync(wv, T.wav(T.render(Object.assign({}, c, { len: 40000, notes: c.notes.map((x) => Object.assign({}, x, { t: x.t - 15000 })).filter((x) => x.t > 0 && x.t < 39000) }), 44100)));
     const [mu] = await Promise.all([app.waitForEvent('window'), page.evaluate(() => Host.openPage('music'))]); mu.on('pageerror', (e) => errs.push('музыка: ' + e));
     await mu.waitForFunction(() => window.__music, null, { timeout: 15000 }); await mu.setInputFiles('#file', wv);
+    // время по шагам — видно, что в программе идёт дольше, чем отдельно (tests/ai-time.js)
+    await mu.evaluate(() => { const st = window.__steps = {}; let w = '', t = Date.now(); setInterval(() => { const j = window.__music.job, x = j ? j.what : ''; if (x !== w) { if (w) st[w] = (st[w] || 0) + Math.round((Date.now() - t) / 100) / 10; w = x; t = Date.now(); } }, 50); });
     const t0 = Date.now(); await mu.waitForFunction(() => window.__music.cur && window.__music.cur.open && !window.__music.job, null, { timeout: 420000 });
+    console.log('windows: шаги, с — ' + await mu.evaluate(() => JSON.stringify(window.__steps)));
     console.log('windows: разбор 40 с музыки — ' + Math.round((Date.now() - t0) / 1000) + ' с, ' + await mu.evaluate(() => __music.cur.score.engine + ', ' + Math.round(__music.cur.score.bpm) + ' уд/мин, ' + JSON.stringify(Score.summary(__music.cur.score).events)));
     if ((!dir.length || fs.existsSync(path.join(dir[0], 'models', 'spleeter4.onnx'))) && await mu.evaluate(() => __music.cur.score.engine) !== 'ai') fail('нейросеть не сработала: ' + await mu.evaluate(() => document.getElementById('aiBox').textContent + ' / ' + document.getElementById('tip').textContent));
     { const i = await mu.evaluate(() => Host.ai.info()).catch((e) => ({ engine: String(e) })), want = process.env.SVET_AI === 'wasm' ? 'wasm' : 'native'; console.log('windows: движок нейросети — ' + JSON.stringify(i)); if (await mu.evaluate(() => __music.cur.score.engine) === 'ai' && i.engine !== want) fail('движок ' + i.engine + ' вместо ' + want + ': ' + i.why); }
