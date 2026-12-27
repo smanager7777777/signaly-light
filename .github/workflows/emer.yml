@@ -6,15 +6,24 @@ on:
 permissions:
   contents: read
 jobs:
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: windows/models, key: "models-${{ hashFiles('tools/models.py') }}", fail-on-cache-miss: true }
+      - uses: actions/upload-artifact@v4
+        with: { name: models, path: windows/models, retention-days: 1 }
   windows:
+    needs: models
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: actions/cache/restore@v4
-        with: { path: windows/models, key: "models-${{ hashFiles('tools/models.py') }}", fail-on-cache-miss: true }
+      - uses: actions/download-artifact@v4
+        with: { name: models, path: windows/models }
       - run: |
           node tools/build.mjs 0.5.0 && node tools/voice.mjs win; npm i --no-save playwright@1; cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci && node node_modules/electron/install.js; cd ..
           head -c 1000000 /dev/urandom > scnet_a.onnx; python tools/packs.py p muzyka 'Проба' 1 proba scnet_a.onnx
