@@ -19,9 +19,9 @@
     const cfg = Object.assign({ always: false, wake: WAKE }, o.store.get('voice', {})), keep = () => o.store.set('voice', cfg);
     const st = { mode: 'idle', heard: '', did: '', who: '', bad: false, last: null, info: null, armed: 0, level: 0, undo: [], tried: [], text: '', cfg: false, ms: 0 }; let ui = null, seq = 0, armT = 0;
     // ---------- кто думает ----------
-    async function think(text, ctx, prev) {
+    async function think(text, ctx, prev, none) { // none — словарь не понял ничего: только тогда спрашиваем малую модель телефона (weak), она проще словаря там, где он тему узнал
       let l = []; try { l = V && V.brains ? await V.brains() : []; } catch (e) { l = []; }
-      for (const b of l) { try { st.mode = 'think'; draw(); const r = await b.ask({ text, ctx, prev: prev || [] }), ord = r && r.order && root.Talk.norm(r.order); if (ord) { if (r.order.pic) ord.pic = String(r.order.pic).slice(0, 60); return { order: ord, who: b.name + (r.card ? ' (видеокарта)' : ''), ms: r.ms }; } } catch (e) { st.err = b.name + ': ' + (e.message || e); } }
+      for (const b of l) { if (b.weak && !none) continue; try { st.mode = 'think'; draw(); const r = await b.ask({ text, ctx, prev: prev || [] }), ord = r && r.order && root.Talk.norm(r.order); if (ord) { if (r.order.pic) ord.pic = String(r.order.pic).slice(0, 60); return { order: ord, who: b.name + (r.card ? ' (видеокарта)' : ''), ms: r.ms }; } } catch (e) { st.err = b.name + ': ' + (e.message || e); } }
       return null;
     }
     const say2 = (ord) => { const t = root.Talk.tell(ord); return ord.pic ? ord.pic.charAt(0).toUpperCase() + ord.pic.slice(1) + ': ' + t.charAt(0).toLowerCase() + t.slice(1) : t; };
@@ -29,7 +29,7 @@
     async function say(text, opt) {
       opt = opt || {}; text = String(text || '').trim(); if (!text) return null; const my = ++seq, t0 = Date.now(), ctx = api.ctx(), d = root.Talk.parse(text, ctx); let ord = d.order, who = 'словарь правил'; st.heard = text; st.did = ''; st.who = ''; st.bad = false; st.err = '';
       if (ord.do === 'other') return other(text); if (ord.do === 'undo') { back(); return ord; } if (ord.do === 'save') { if (ord.name) saveAs(ord.name); else { st.mode = 'idle'; st.did = 'Как назвать? Напишите имя ниже или скажите: «Сохрани как …»'; askName(); } return ord; }
-      if (!d.sure) { const m = await think(text, ctx); if (my !== seq) return null; if (m) { if (m.order.do === 'other') return other(text); if (m.order.do === 'undo') { back(); return m.order; } const j = root.TalkAi.join(ord, m.order); if (j) { if (j !== ord) who = m.who; ord = j; } } }
+      if (!d.sure) { const m = await think(text, ctx, null, ord.do === 'none'); if (my !== seq) return null; if (m) { if (m.order.do === 'other') return other(text); if (m.order.do === 'undo') { back(); return m.order; } const j = root.TalkAi.join(ord, m.order); if (j) { if (j !== ord) who = m.who; ord = j; } } }
       await act(ord, text, who, Date.now() - t0); return ord;
     }
     async function act(ord, text, who, ms) {
@@ -42,7 +42,7 @@
       if (!st.last) { st.mode = 'idle'; st.bad = true; st.did = 'Сначала скажите, какой свет сделать, — потом предложу другой вариант.'; draw(); return null; }
       const my = ++seq, t0 = Date.now(), ctx = api.ctx(), l = st.last; let ord = null, who = 'словарь правил'; ctx.look = Object.assign({}, ctx.look); if (text) st.heard = text;
       const plain = !l.theme && !l.pic && !l.colors; // «ярче» и подобное — вариантов у модели не спрашиваем
-      if (!plain) { const m = await think(st.text, ctx, st.tried.slice(-3)); if (my !== seq) return null; if (m && m.order.do === 'look' && st.tried.every((p) => root.Talk.differs(p, m.order) >= 0.3)) { ord = root.TalkAi.join(root.Talk.parse(st.text, ctx).order, m.order); if (ord && st.tried.some((p) => root.Talk.differs(p, ord) < 0.2)) ord = m.order; who = m.who; } }
+      if (!plain) { const m = await think(st.text, ctx, st.tried.slice(-3), !l.theme); if (my !== seq) return null; if (m && m.order.do === 'look' && st.tried.every((p) => root.Talk.differs(p, m.order) >= 0.3)) { ord = root.TalkAi.join(root.Talk.parse(st.text, ctx).order, m.order); if (ord && st.tried.some((p) => root.Talk.differs(p, ord) < 0.2)) ord = m.order; who = m.who; } }
       if (!ord) ord = root.Talk.other(l, st.tried, ctx); const t = st.text; await act(ord, t, who, Date.now() - t0); return ord;
     }
     function back() { seq++; const s = st.undo.pop(); st.mode = 'idle'; st.who = ''; if (!s) { st.bad = true; st.did = 'Отменять нечего.'; } else { api.back(s); st.bad = false; st.did = 'Вернула, как было.'; st.tried.pop(); st.last = st.tried[st.tried.length - 1] || null; } draw(); }

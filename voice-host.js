@@ -35,7 +35,7 @@
       // сначала ноутбук (он точнее и быстрее), потом модель телефона
       async brains() {
         const i = await call('info'), l = []; if (i.link && i.link.on) l.push({ id: 'pc', name: 'умная модель ноутбука', ask: (q) => over(call('link', { q: JSON.stringify(q) }).then((r) => JSON.parse(r.a)), 14000, 'ноутбук не ответил') });
-        if (i.llm) l.push({ id: 'phone', name: 'умная модель телефона', ask: async (q) => { const t = Date.now(), r = await over(call('llm', { warm: warm(), body: JSON.stringify(root.TalkAi.body(q.text, q.ctx, { prev: q.prev })) }), 25000, 'модель телефона не ответила'); return { order: root.TalkAi.read(JSON.parse(r.a), q.ctx), ms: Date.now() - t }; } }); return l;
+        if (i.llm) l.push({ id: 'phone', name: 'умная модель телефона', weak: true, ask: async (q) => { const t = Date.now(), r = await over(call('llm', { warm: warm(), body: JSON.stringify(root.TalkAi.body(q.text, q.ctx, { prev: q.prev })) }), 25000, 'модель телефона не ответила'); return { order: root.TalkAi.read(JSON.parse(r.a), q.ctx), ms: Date.now() - t }; } }); return l;
       },
     };
   }
