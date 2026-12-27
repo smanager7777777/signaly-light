@@ -10,6 +10,7 @@
  *   bpm, meter,                           // средний темп, долей в такте
  *   beats: [мс…], bars: [номер доли…],    // доли и сильные доли (номера в beats)
  *   tonic: 0–11|-1, mode: 'major'|'minor'|'',
+ *   phrases: [номер такта…],              // с каких тактов начинаются фразы (номера в bars); пусто — разобрано до Свет-10
  *   parts: [{t, end, kind, label, energy 0–100, rep}],   // label — одинаковая музыка = одна буква; rep — который раз она звучит
  *   moments: [{t, dur, kind: 'drop'|'build'|'stop'|'crash'|'fill', v 0–100, conf 0–100}],
  *   tracks: {kick: [[t, dur, сила 0–100, высота MIDI или −1, уверенность 0–100], …], …},
@@ -35,7 +36,7 @@
     loud: 'Громкость', bright: 'Яркость тембра', energy: 'Энергия', tension: 'Напряжение',
     low: 'Низ', mid: 'Середина', high: 'Верх', vocal: 'Голос', wide: 'Ширина стерео',
   };
-  const PARTS = { intro: 'Вступление', verse: 'Куплет', build: 'Нарастание', drop: 'Сброс', chorus: 'Припев', break: 'Затишье', bridge: 'Связка', outro: 'Концовка' };
+  const PARTS = { intro: 'Вступление', verse: 'Куплет', build: 'Нарастание', drop: 'Сброс', chorus: 'Припев', break: 'Затишье', bridge: 'Бридж', solo: 'Проигрыш', outro: 'Финал' };
   const MOMENTS = { drop: 'Сброс', build: 'Нарастание', stop: 'Пауза', crash: 'Крэш', fill: 'Сбивка' };
   const LIMITS = { len: 4 * 3600 * 1000, events: 40000, beats: 60000, parts: 400, moments: 4000, edits: 20000 };
 
@@ -52,7 +53,7 @@
   }
 
   function create(o) {
-    return Object.assign({ format: FORMAT, v: VERSION, key: '', name: '', len: 0, engine: 'dsp', ev: 0, bpm: 0, meter: 4, beats: [], bars: [],
+    return Object.assign({ format: FORMAT, v: VERSION, key: '', name: '', len: 0, engine: 'dsp', ev: 0, bpm: 0, meter: 4, beats: [], bars: [], phrases: [],
       tonic: -1, mode: '', parts: [], moments: [], tracks: {}, rate: RATE, curves: {}, edits: [] }, o || {});
   }
   const int = (x, a, b, d) => { const v = Math.round(+x); return isFinite(v) && x !== null && x !== '' ? clamp(v, a, b) : d; };
@@ -74,6 +75,7 @@
     const nums = (a, n) => (Array.isArray(a) ? a.filter((v) => isFinite(v)).slice(0, n).map((v) => Math.round(v)) : []);
     s.beats = nums(x.beats, LIMITS.beats).filter((t) => t >= 0 && (!len || t <= len)).sort((a, b) => a - b).filter((t, i, a) => !i || t > a[i - 1]);
     s.bars = nums(x.bars, LIMITS.beats).filter((i) => i >= 0 && i < s.beats.length).sort((a, b) => a - b);
+    s.phrases = nums(x.phrases, LIMITS.beats).filter((i) => i >= 0 && i < s.bars.length).sort((a, b) => a - b);
     s.parts = (Array.isArray(x.parts) ? x.parts : []).filter(isObj).slice(0, LIMITS.parts).map((p) => ({ t: int(p.t, 0, len, 0), end: int(p.end, 0, len, len), kind: PARTS[p.kind] ? p.kind : 'verse',
       label: String(p.label || '').slice(0, 8), energy: int(p.energy, 0, 100, 50), rep: int(p.rep, 0, 1000, 0) })).filter((p) => p.end > p.t).sort((a, b) => a.t - b.t);
     s.moments = (Array.isArray(x.moments) ? x.moments : []).filter((m) => isObj(m) && MOMENTS[m.kind]).slice(0, LIMITS.moments).map((m) => ({ t: int(m.t, 0, len, 0), dur: int(m.dur, 0, 600000, 0), kind: m.kind,
@@ -145,7 +147,7 @@
       barOf[i] = b; inBar[i] = b < 0 ? ((i - (s.bars[0] || 0)) % s.meter + s.meter) % s.meter : i - st;
     }
     return {
-      src, score: s, len: s.len, tracks: s.tracks, parts: s.parts, moments: s.moments, beats: s.beats, bars: s.bars, barOf, inBar, curves: cur, rate: s.rate,
+      src, score: s, len: s.len, tracks: s.tracks, parts: s.parts, moments: s.moments, beats: s.beats, bars: s.bars, phrases: s.phrases && s.phrases.length ? s.phrases : s.bars.map((_, i) => i).filter((i) => i % 4 === 0), barOf, inBar, curves: cur, rate: s.rate,
       curve(name, t) { // 0…1 с плавной подстановкой между точками
         const c = cur[name];
         if (!c || !c.length) return 0;

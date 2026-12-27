@@ -91,7 +91,7 @@ def beat_model(name, to, sha):
     d = max(float(np.abs(p.numpy() - q).max()) for p, q in zip(a, runs(f, {'spect': x.numpy()}))); quant8(f); d2 = max(float(np.abs(p.numpy() - q).mean()) for p, q in zip(a, runs(f, {'spect': x.numpy()})))
     print(to, ': разница с PyTorch', d, ', после сжатия в среднем', d2, flush=True)
     if d > 0.05 or d2 > 0.25: raise SystemExit(to + ': перевод в ONNX неточен')
-BEATS_SHA = [None, None, None]
+BEATS_SHA = ['8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331', '365b553f43750717c907f32fbc42910f3b264d616654583df6e44472c93ead80', '8f810c0a44d3a979b0372b00fa61b4e3f83a8f2a6d963c7791b9d4852cdd1abc']
 SMALL0_SHA = '6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b' # малая сеть v0.5.18 — только для меры (real.yml)
 def beats():
     for i in range(3): beat_model('final%d' % i, 'beats%d.onnx' % i, BEATS_SHA[i])
@@ -129,7 +129,7 @@ def parts():
         w.eval(); x = mk(13013); a = w(x)
     e = max(float(np.abs(p.numpy() - q).max()) for p, q in zip(a, runs(f, {'spec': x.numpy()}))); print('parts: разница с PyTorch', e, flush=True)
     if e > 0.02: raise SystemExit('parts: перевод в ONNX неточен')
-PARTS_SHA = {'harmonix-fold0-0vra4ys2.pth': None, 'harmonix-fold1-3ozjhtsj.pth': None, 'harmonix-fold2-gmgo0nsy.pth': None, 'harmonix-fold3-i92b7m8p.pth': None, 'harmonix-fold4-1bql5qo0.pth': None, 'harmonix-fold5-x4z5zeef.pth': None, 'harmonix-fold6-x7t226rq.pth': None, 'harmonix-fold7-qwwskhg6.pth': None}
+PARTS_SHA = {'harmonix-fold0-0vra4ys2.pth': '0db596dfb0995f41d62f6267d76a9d54c046f1649bd35e1dbeca0c5f9a7b8acd', 'harmonix-fold1-3ozjhtsj.pth': '607b4864eaabccd4f6951410d5ea6676666ad1cfa6ce2e18bc99f3824b77c3b7', 'harmonix-fold2-gmgo0nsy.pth': '67c28ec7ca612d365e5fcb152f6530eb53e34c4303940afb30fd17a295c958a4', 'harmonix-fold3-i92b7m8p.pth': '446d05672b2669cdb7d9b8bbbc228a4f3592484335a7995cca89a744e3950ddc', 'harmonix-fold4-1bql5qo0.pth': '96327222ab9b33c005388b788ba602f529aa03cc4dde1c859c011f1004490493', 'harmonix-fold5-x4z5zeef.pth': 'c87f162a1090290bcbb863688746784919cf912c56744fb3d81a1a7dba3b114e', 'harmonix-fold6-x7t226rq.pth': '13e7e639bf30fcd3fa049ad863088773a4e57b06d7c68581385b3ef625c60688', 'harmonix-fold7-qwwskhg6.pth': 'b888b7fba95efa3d5a37ca013fe7efe2741621ea9ca335e6b2723e4fd0fade57'}
 
 # ---------- SCNet small (starrytong, код — MIT; обучена на MUSDB18, отдельной строки о весах нет): разделение чище Spleeter ----------
 # В программу не входит: ждёт решения автора (16, раздел 7). Собрать для меры: SVET_ONLY=scnet, папка MSST — git clone ZFTurbo/Music-Source-Separation-Training
@@ -137,7 +137,7 @@ def scnet():
     import torch, math, yaml
     sys.path[0] = os.environ['MSST']; from models.scnet.scnet import SCNet
     u = 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v.1.0.6/'; L = type('L', (yaml.SafeLoader,), {}); L.add_constructor('tag:yaml.org,2002:python/tuple', lambda l, n: tuple(l.construct_sequence(n)))
-    m = SCNet(**yaml.load(open(get(u + 'config_musdb18_scnet.yaml', 'scnet.yaml', None)), L)['model']); c = torch.load(get(u + 'scnet_checkpoint_musdb18.ckpt', 'scnet.ckpt', None), map_location='cpu', weights_only=True); c = c.get('state_dict', c.get('state', c)); m.load_state_dict(c); m.eval()
+    m = SCNet(**yaml.load(open(get(u + 'config_musdb18_scnet.yaml', 'scnet.yaml', '19103def86d549701f824804fc5f3d244e8e8ccd4032da6ee9d5b4f2a5f2da16')), L)['model']); c = torch.load(get(u + 'scnet_checkpoint_musdb18.ckpt', 'scnet.ckpt', '1bc0d1abb20bfdf966dcd07637bafd03e4bc13653d09ef18bc9b3e342eafe2aa'), map_location='cpu', weights_only=True); c = c.get('state_dict', c.get('state', c)); m.load_state_dict(c); m.eval()
     N = 476; n = np.arange(N); a = 2 * np.pi * np.arange(N // 2 + 1)[:, None] * n / N; q = 1 / math.sqrt(N); v = np.full(N // 2 + 1, 2.0); v[0] = v[-1] = 1; f4 = [torch.tensor(z, dtype=torch.float32) for z in ((np.cos(a) * q).T, (-np.sin(a) * q).T, np.cos(a) * q * v[:, None], -np.sin(a) * q * v[:, None])]
     class FC(torch.nn.Module): # преобразование Фурье по времени — умножением на готовую матрицу
         def __init__(s, ch, inv): super().__init__(); s.ch, s.inv = ch, inv; [s.register_buffer('ft_' + k, z) for k, z in zip('abcd', f4)]

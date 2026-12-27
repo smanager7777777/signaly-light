@@ -76,7 +76,7 @@
       lib.tracks.forEach((t) => {
         const r = el('div', 'tr' + (cur && cur.key === t.key && !live ? ' cur' : '')), b = el('button', 'n'), x = el('button', 'x', '✕'), i = el('i'), j = job && job.key === t.key ? job : jobs.find((q) => q.key === t.key);
         b.appendChild(el('span', '', t.name.replace(/\.[a-z0-9]{2,5}$/i, '')));
-        const s = t.sum, sub = j ? (j === job ? j.what + '… ' + Math.round((j.p || 0) * 100) + ' %' : 'в очереди') : t.bad ? 'не разобран: ' + t.bad : s ? fmt(t.len) + ' · ' + s.bpm + ' уд/мин · частей ' + s.parts + (t.engine === 'ai' ? ' · нейросеть' : '') : 'не разобран';
+        const s = t.sum, sub = j ? (j === job ? j.what + '… ' + Math.round((j.p || 0) * 100) + ' %' : 'в очереди') : t.bad ? 'не разобран: ' + t.bad : s ? fmt(t.len) + ' · ' + s.bpm + ' уд/мин · частей ' + s.parts + (t.engine !== 'ai' ? ' · без нейросети' : t.ev < root.MusicAi.EV ? ' · нейросеть, прежний разбор' : ' · нейросеть') : 'не разобран';
         const sp = el('span', 'dim' + (t.bad && !j ? ' bad' : ''), sub); b.appendChild(sp); b.title = t.name; b.onclick = () => open(t.key, true);
         x.title = 'Убрать из списка'; x.onclick = async () => { if (x.dataset.sure !== '1') { x.dataset.sure = '1'; x.textContent = 'Убрать?'; setTimeout(() => { x.dataset.sure = ''; x.textContent = '✕'; }, 3000); return; } dropJob(t.key); if (cur && cur.key === t.key) { stopAudio(); cur = null; show.set({ score: null }); dirty = true; $('empty').style.display = ''; renderOpts(); } await lib.remove(t.key); renderList(); };
         if (j === job && job) i.style.width = Math.round((job.p || 0) * 100) + '%'; if (j) { j.bar = i; j.txt = sp; }
@@ -102,7 +102,7 @@
     const lengthOf = (blob) => new Promise((res) => { const a = new Audio(), u = URL.createObjectURL(blob), end = (v) => { URL.revokeObjectURL(u); res(v); }; a.preload = 'metadata'; a.onloadedmetadata = () => end(isFinite(a.duration) ? a.duration * 1000 : 0); a.onerror = () => end(0); setTimeout(() => end(0), 8000); a.src = u; });
     // отдельный поток: экран и показ не замирают. Код — из этой же страницы
     function worker() {
-      const code = ['score.js', 'analyze.js'].map((n) => { const s = [...document.scripts].find((x) => x.textContent.startsWith('/* ' + n + ' */')); return s ? s.textContent : null; });
+      const code = ['score.js', 'grid.js', 'analyze.js'].map((n) => { const s = [...document.scripts].find((x) => x.textContent.startsWith('/* ' + n + ' */')); return s ? s.textContent : null; });
       if (code.some((c) => !c)) return null;
       const w = new Worker(URL.createObjectURL(new Blob([code.join('\n') + '\nlet stop=false;onmessage=(e)=>{if(e.data==="stop"){stop=true;return;}Analyze.analyze(e.data,{cancelled:()=>stop,progress:(p,w)=>postMessage({p,w})}).then((s)=>postMessage({s}),(x)=>postMessage({err:x.message,c:!!x.cancelled}));};'], { type: 'text/javascript' })));
       return w;
@@ -127,7 +127,7 @@
         const dur = await lengthOf(blob), long = dur > 15 * 60000; if (dur > 75 * 60000) throw new Error('длиннее 75 минут — разрежьте на части');
         const a = await decode(blob, long ? 22050 : 44100).catch(() => { throw new Error('этот формат не читается'); }); a.key = j.key; a.name = t.name;
         let s = null;
-        if (ai && !long) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); } }
+        if (ai && !long) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); renderAi(); } }
         if (!s) s = await dsp(a, j);
         await lib.putScore(s, true);
         if (cur && cur.key === j.key) await open(j.key, false, true);
@@ -197,7 +197,7 @@
     // ---------- сцена: лента, части, дорожки ----------
     const led = $('led'), tl = $('tl'), lx = led.getContext('2d'), tx = tl.getContext('2d');
     const view = { a: 0, b: 60000 }; let dirty = true, W = 0, laneOf = [], sel = null;
-    const PARTC = { intro: '#4a5568', verse: '#3b6ea5', build: '#b7791f', drop: '#c0392b', chorus: '#9b3fb5', break: '#2f7d6b', bridge: '#5a6b2f', outro: '#4a5568' };
+    const PARTC = { intro: '#4a5568', verse: '#3b6ea5', build: '#b7791f', drop: '#c0392b', chorus: '#9b3fb5', break: '#2f7d6b', bridge: '#5a6b2f', solo: '#a0762c', outro: '#4a5568' };
     const back = document.createElement('canvas'), bx = back.getContext('2d'), heat = document.createElement('canvas'), hx = heat.getContext('2d');
     let heatBusy = true, heatX = 0, heatN = 48, heatS = null, heatBuf = null, heatImg = null;
     let heatOld = false; function heatReset(keep) { heatX = 0; heatS = null; heatOld = !!keep; heatBusy = true; } // keep — прежняя развёртка видна, пока считается новая
@@ -498,7 +498,7 @@
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
       root.__music = { lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
     })();
-    function renderAi() { if (!ai) return; ai.render($('aiBox'), { again: () => { const l = lib.tracks.filter((t) => t.engine !== 'ai'); l.forEach((t) => enqueue(t.key)); }, plain: () => lib.tracks.filter((t) => t.sum && t.engine !== 'ai').length }); }
+    function renderAi() { if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < root.MusicAi.EV) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip }); }
     root.__back = () => { if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
   }
   root.MusicUi = { start };

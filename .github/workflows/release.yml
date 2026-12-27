@@ -84,7 +84,11 @@ jobs:
         env: { ONNXRUNTIME_NODE_INSTALL: skip }
         run: |
           node tools/build.mjs "$SVET_VERSION"
-          cd windows && npm ci && npm version --no-git-tag-version --allow-same-version "$SVET_VERSION" && npm run dist
+          cd windows && npm ci
+          # библиотеки Visual C++ — рядом с движком нейросети: на чистом компьютере их нет, и разбор молча шёл «без нейросети» (Свет-10)
+          CRT=$(ls -d "/c/Program Files/Microsoft Visual Studio"/*/*/VC/Redist/MSVC/14.*/x64/Microsoft.VC14*.CRT | grep -v -i debug | sort -V | tail -1); echo "$CRT"
+          for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do cp "$CRT/$f.dll" node_modules/onnxruntime-node/bin/napi-v6/win32/x64/; done
+          npm version --no-git-tag-version --allow-same-version "$SVET_VERSION" && npm run dist
           ls -la out
       - name: Установить и проверить программу
         run: |
@@ -94,6 +98,12 @@ jobs:
           EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); echo "$EXE"; test -n "$EXE"
           powershell -Command "(Get-ItemProperty 'HKCU:\Software\Classes\.svetpack').'(default)'"
           SHOT="$RUNNER_TEMP/windows" node tests/windows-smoke.mjs "$EXE"
+          echo "Чистый Windows: без библиотек Visual C++ в системе"
+          for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do cmd //c "takeown /f C:\\Windows\\System32\\$f.dll > nul && icacls C:\\Windows\\System32\\$f.dll /grant *S-1-5-32-544:F > nul && ren C:\\Windows\\System32\\$f.dll $f.dll.off"; done
+          ls /c/Windows/System32/msvcp140*.dll || true; N="$(which node)"
+          PATH="/c/Windows/System32:/c/Windows" "$N" tests/windows-smoke.mjs "$EXE"
+          echo "Запасной движок"
+          PATH="/c/Windows/System32:/c/Windows" SVET_AI=wasm "$N" tests/windows-smoke.mjs "$EXE"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows, path: 'windows/out/*.exe', if-no-files-found: ignore }
