@@ -1,0 +1,39 @@
+/*
+ * voice-host.js — Host.voice: кто слушает и распознаёт. Windows — микрофон открывает страница, распознаёт процесс программы (windows/voice-proc.js);
+ * Android — и микрофон, и распознавание у приложения (Voice.java). В браузере Host.voice нет.
+ * Host.voice: {info(), begin(постоянно), end(), stop(), warm(), on(fn), brains() → [{id, name, ask({text, ctx, prev}) → {order, ms, card}}]}
+ */
+(function (root) {
+  'use strict';
+  const Host = root.Host; if (!Host || Host.voice) return;
+  const el = root.SvetNative, cap = root.Capacitor && root.Capacitor.isNativePlatform && root.Capacitor.isNativePlatform() ? root.Capacitor : null, subs = [], emit = (x) => subs.slice().forEach((f) => f(x));
+  const over = (p, ms, t) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(t)), ms))]);
+  if (el && el.voice) {
+    // микрофон: 16 кГц моно кусками по 0,1 с; Chromium сам убирает из него звук колонок этого компьютера
+    let mic = null;
+    const CODE = "registerProcessor('svet-mic', class extends AudioWorkletProcessor { constructor() { super(); this.b = new Float32Array(1600); this.n = 0; } process(i) { const x = i[0][0]; if (x) for (let k = 0; k < x.length; k++) { this.b[this.n++] = x[k]; if (this.n === 1600) { this.port.postMessage(this.b.slice()); this.n = 0; } } return true; } });";
+    async function open() {
+      if (mic) return; const m = mic = {}; try {
+        m.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); m.ctx = new AudioContext({ sampleRate: 16000 }); const u = URL.createObjectURL(new Blob([CODE], { type: 'text/javascript' })); await m.ctx.audioWorklet.addModule(u); URL.revokeObjectURL(u);
+        m.node = new AudioWorkletNode(m.ctx, 'svet-mic'); m.node.port.onmessage = (e) => { if (mic === m) el.voiceAudio(e.data); }; m.src = m.ctx.createMediaStreamSource(m.stream); m.src.connect(m.node); m.stream.getAudioTracks()[0].onended = () => { if (mic === m) { close(); emit({ ev: 'error', why: 'микрофон отключили' }); } };
+      } catch (e) { close(); throw e; }
+    }
+    function close() { const m = mic; mic = null; if (!m) return; if (m.stream) m.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); if (m.ctx) m.ctx.close().catch(() => {}); }
+    let always = false; el.onVoice((x) => { if (!always && (x.ev === 'text' || x.ev === 'silence' || x.ev === 'error')) close(); emit(x); });
+    Host.voice = {
+      info: () => el.voice('info'), on: (f) => { subs.push(f); }, warm: () => { el.voice('warm').catch(() => {}); },
+      async begin(a) { always = !!a; await Promise.all([open(), el.voice('init')]); await el.voice('begin', always); }, end: () => el.voice('end'), stop() { always = false; close(); return el.voice('stop'); },
+      async brains() { const i = await el.voice('info'); return i.llm ? [{ id: 'pc', name: 'умная модель', ask: (q) => over(el.voice('think', q), 30000, 'не ответила') }] : []; },
+    };
+  } else if (cap) {
+    const P = cap.registerPlugin ? cap.registerPlugin('Svet') : cap.Plugins.Svet; P.addListener('voice', emit); const call = (cmd, a) => P.voice(Object.assign({ cmd }, a || {}));
+    Host.voice = {
+      info: () => call('info'), on: (f) => { subs.push(f); }, warm: () => { call('warm').catch(() => {}); }, begin: (a) => call('begin', { always: !!a }), end: () => call('end'), stop: () => call('stop'),
+      // сначала ноутбук (он точнее и быстрее), потом модель телефона
+      async brains() {
+        const i = await call('info'), l = []; if (i.link && i.link.on) l.push({ id: 'pc', name: 'умная модель ноутбука', ask: (q) => over(call('link', { q: JSON.stringify(q) }).then((r) => JSON.parse(r.a)), 14000, 'ноутбук не ответил') });
+        if (i.llm) l.push({ id: 'phone', name: 'умная модель телефона', ask: async (q) => { const t = Date.now(), r = await over(call('llm', { body: JSON.stringify(root.TalkAi.body(q.text, q.ctx, { prev: q.prev })) }), 25000, 'модель телефона не ответила'); return { order: root.TalkAi.read(JSON.parse(r.a), q.ctx), ms: Date.now() - t }; } }); return l;
+      },
+    };
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

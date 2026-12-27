@@ -233,7 +233,7 @@
 
 <section class="card" id="musCard">
   <h2>Музыка</h2>
-  <button id="musBtn" class="main" style="width:100%;min-height:56px">♫ Музыка света</button>
+  <div class="row" style="align-items:stretch"><button id="musBtn" class="main" style="flex:1;min-width:0;min-height:56px">♫ Музыка света</button><button id="voiceBtn" class="main" style="flex:none;min-width:64px" aria-label="Голос: сказать, какой сделать свет" title="Сказать, какой сделать свет"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="display:block;margin:auto"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
   <div class="hint" id="musMsg">Программа сама разбирает трек на инструменты и ноты, и каждый светодиод живёт под них.</div>
 </section>
 
@@ -1709,11 +1709,12 @@
     if (Host.kind === 'windows') { Host.openPage('music'); return; }
     if (!APP) { location.href = 'music.htm' + location.search; return; }
     let f = $('musFrame'); if (f) { f.style.display = ''; return; }
-    f = el('iframe'); f.id = 'musFrame'; f.allow = 'autoplay'; f.src = 'music.htm' + location.search; document.body.appendChild(f);
+    f = el('iframe'); f.id = 'musFrame'; f.allow = 'autoplay; microphone'; f.src = 'music.htm' + location.search; document.body.appendChild(f);
   }
   const musicPlays = () => { const f = $('musFrame'), m = f && f.contentWindow && f.contentWindow.__music; return !!(m && (!m.aud().paused || m.show.wanted)); };
   window.__closeMusic = () => { const f = $('musFrame'); if (!f) return; if (musicPlays()) f.style.display = 'none'; else f.remove(); };
   $('musBtn').onclick = openMusic;
+  $('voiceBtn').onclick = () => { try { localStorage.setItem('signaly-light.voice.ask', String(Date.now())); } catch (e) { /* откроется без микрофона */ } openMusic(); if (Host.bus) Host.bus({ type: 'voice' }, 'pult'); }; // микрофон — на экране «Музыка» (voice.js)
   setInterval(() => { const l = fleet.selOnline().some((d) => d.client && d.client.info && d.client.info.live); $('musBtn').textContent = '♫ Музыка света' + (musicPlays() ? ' — играет' : ''); $('musMsg').textContent = l ? 'Сейчас лентой управляет музыка: цвет и эффекты пульта будут видны, когда она закончится. Аварийные кнопки действуют сразу.' : 'Программа сама разбирает трек на инструменты и ноты, и каждый светодиод живёт под них.'; }, 1000);
   // начался другой показ: последняя команда выигрывает
   Host.onBus((m) => { if (m && m.type === 'take') { if (player.state === 'play') { player.pause(); scnMsg('Лентой управляет «Музыка» — сценарий на паузе'); } if (sndOn) setSound(false); } }, 'pult');

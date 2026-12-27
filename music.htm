@@ -54,7 +54,7 @@
     :root { --nav: 122px; } html, body { height: auto; } body { display: block; overflow: visible; padding-bottom: calc(136px + env(safe-area-inset-bottom)); } button { min-height: 44px; }
     #top { position: sticky; top: 0; padding: 6px 8px; gap: 6px; } #top .devs { flex: 1 1 0; min-width: 0; } #devs { display: none; } #em { flex: 1 1 auto; justify-content: flex-end; } #emOn, #emOff { padding: 8px 10px; font-size: 14px; min-height: 46px; white-space: nowrap; }
     #main { display: flex; flex-direction: column; gap: 10px; padding: 0 8px; } #mid, #side { display: contents; } #stage { order: 1; } #bar { order: 2; margin: 0; } #scope { order: 3; margin: 0 4px; } #side section { order: 4; } #opts { order: 5; }
-    #bar, #opts { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; } #lightOn { flex: 1 1 110px; padding: 4px 6px; line-height: 1.2; } #bar .row.wrap { flex-wrap: nowrap; } #play { min-width: 60px; }
+    #bar, #opts { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; } #lightOn { flex: 1 1 110px; padding: 4px 6px; line-height: 1.2; } #bar .row.wrap { flex-wrap: wrap; } #play { min-width: 60px; } #amb { flex: 1 1 100%; min-height: 40px; }
     #nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; border-radius: 0; border-width: 1px 0 0; padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); gap: 6px; background: #17191d; } #nav button { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 1px; font-size: 13px; padding: 4px; min-height: 54px; }
     #mini { position: fixed; left: 0; right: 0; bottom: calc(63px + env(safe-area-inset-bottom)); z-index: 9; display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: #1f2227; border-top: 1px solid var(--line); } #mini button { flex: none; min-width: 52px; } #miniT { overflow: hidden; line-height: 1.25; } #miniT span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     body:has(#main[data-sec=play]) { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } body:has(#main[data-sec=play]) #mini { display: none; }
@@ -63,6 +63,14 @@
   }
   @media (max-width: 860px) and (max-height: 480px) { :root { --nav: 90px; } #nav button { flex-direction: row; min-height: 40px; gap: 7px; } #mini { bottom: calc(49px + env(safe-area-inset-bottom)); padding: 2px 8px; } #mini button { min-height: 38px; } #emOn, #emOff, #back { min-height: 38px !important; padding: 5px 10px !important; } #main[data-sec=light] #stage { position: static; } }
   @media (max-width: 430px) { #top .devs { flex: none; } #em { flex: 1 1 0; min-width: 0; } #emOn, #emOff { flex: 1 1 auto; min-width: 0; padding: 4px 6px; font-size: 13px; line-height: 1.15; white-space: normal; } }
+  #main[data-src=amb] #qBox, #main[data-src=amb] #tabs [data-tab=rules], #main[data-src=amb] #tabs [data-tab=events] { display: none; }
+  #voice { min-width: 44px; padding: 4px 10px; } #voice svg { display: block; margin: auto; } #voice.rec { background: #c0392b; color: #fff; border-color: #c0392b; animation: vo 1.2s infinite; } #voice.on { color: var(--acc); border-color: var(--acc); }
+  @keyframes vo { 50% { box-shadow: 0 0 0 7px rgba(192, 57, 43, .28); } }
+  #vo { position: fixed; right: 14px; bottom: 14px; z-index: 15; width: min(400px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto; display: none; gap: 8px; box-shadow: 0 10px 40px #000a; } #vo.open { display: grid; }
+  #vo .voMicBox { position: relative; display: grid; place-items: center; height: 92px; } #vo .voMicBox i { position: absolute; width: 64px; height: 64px; border-radius: 50%; background: rgba(255, 179, 71, .22); transition: transform .09s; } #vo[data-mode=listen] .voMicBox i { background: rgba(231, 76, 60, .35); }
+  #voMic { width: 64px; height: 64px; border-radius: 50%; position: relative; padding: 0; display: grid; place-items: center; } #voMic.on { background: #c0392b; color: #fff; border-color: #c0392b; } #voSt, #voHeard { text-align: center; } #voHeard { font-size: 17px; overflow-wrap: anywhere; } #voHeard:empty, #voDid:empty, #voWho:empty { display: none; } #voDid { overflow-wrap: anywhere; font-weight: 600; } #voDid.bad { color: var(--bad); font-weight: 500; }
+  #voHelp { display: flex; flex-wrap: wrap; gap: 6px; } #voHelp button { min-height: 34px; padding: 4px 10px; font-size: 13px; } #voCfg { display: grid; gap: 8px; } #voForm input, #voNameBox input { min-width: 0; } #voBtns button { flex: 1 1 auto; padding: 4px 8px; font-size: 14px; }
+  @media (max-width: 860px) { #voice { position: fixed; right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 10; width: 56px; height: 56px; min-height: 56px; border-radius: 50%; padding: 0; background: var(--acc); color: #1b1205; border-color: var(--acc); box-shadow: 0 4px 16px #0008; } body:has(#main:not([data-sec=play])) #voice { bottom: calc(134px + env(safe-area-inset-bottom)); } #voice.on { color: #1b1205; box-shadow: 0 0 0 4px rgba(255, 179, 71, .35); } #vo { left: 0; right: 0; bottom: 0; width: auto; border-radius: 16px 16px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); max-height: 92vh; } .vo-open #voice { display: none; } #tip { right: 76px; } .vo-open #tip { right: 14px; bottom: auto; top: 10px; } }
 </style>
 </head>
 <body>
@@ -74,6 +82,7 @@
     <button data-sec="tracks" title="Музыка, разбор, пакеты (клавиша 3)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11v2H3zM3 10h11v2H3zM3 15h7v2H3zM17 5h4v3h-2.2v9.2A3 3 0 1 1 17 14.4z"/></svg><span>Треки</span><em id="navQ" class="hide"></em></button>
   </nav>
   <span class="row devs grow" title="Контроллеры на связи"><span class="dot none" id="dot"></span><span class="dim" id="devs">Ищу контроллер…</span></span>
+  <button id="voice" aria-label="Голос" title="Сказать, какой сделать свет"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
   <span class="row" id="em"><button id="emOn" title="Остановить музыку света и включить ровный свет на всех контроллерах">Аварийный свет</button><button id="emOff" title="Остановить музыку света и погасить все контроллеры">Погасить всё</button></span>
 </div>
 
@@ -91,6 +100,7 @@
         <button id="prev" aria-label="Предыдущий трек">⏮&#xFE0E;</button><button id="play" aria-label="Играть или пауза">▶&#xFE0E;</button><button id="next" aria-label="Следующий трек">⏭&#xFE0E;</button>
         <button id="lightOn">Свет на ленту: выключен</button>
         <button id="live" class="pc" title="Свет под музыку из любой программы — без файла">Звук компьютера</button>
+        <button id="amb" title="Переливы, волны, огонь, звёзды — свет сам по себе, без песни">Без музыки</button>
       </div>
       <div id="msg" class="dim"></div>
     </div>
@@ -104,7 +114,7 @@
   <div id="side">
     <label class="row dim" id="scope"><input type="checkbox" id="onlyThis"> <span>настройки только для этого трека</span></label>
     <section id="sec-play" class="card">
-      <h2>Режим</h2>
+      <h2 id="modesT">Режим</h2>
       <div id="sets"></div>
       <button id="again" style="width:100%;margin-top:6px" title="Режиссёр соберёт свет по-другому">Другой вариант</button>
       <div id="qBox"><h2 style="margin-top:16px">Что играет</h2>
@@ -198,6 +208,11 @@
 <script src="fx.js"></script>
 <script src="presets.js"></script>
 <script src="director.js"></script>
+<script src="ambient.js"></script>
+<script src="talk.js"></script>
+<script src="talk-ai.js"></script>
+<script src="voice-host.js"></script>
+<script src="voice.js"></script>
 <script src="grid.js"></script>
 <script src="analyze.js"></script>
 <script src="stream.js"></script>

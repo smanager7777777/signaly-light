@@ -10,3 +10,7 @@ windows/analyze.js
 windows/score.js
 windows/grid.js
 __pycache__/
+windows/voice/
+windows/llama/
+windows/talk.js
+windows/talk-ai.js

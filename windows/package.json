@@ -31,12 +31,19 @@
       "ai-proc.js",
       "ai-core.js",
       "modelpack.js",
+      "voice-proc.js",
+      "llm.js",
+      "link.js",
+      "talk.js",
+      "talk-ai.js",
       "analyze.js",
       "score.js",
       "grid.js",
       "icon.png",
       "www/**",
       "models/**",
+      "voice/**",
+      "llama/**",
       "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**",
       "!node_modules/onnxruntime-node/bin/**/{dxcompiler,dxil}.dll",
@@ -90,6 +97,9 @@
     ],
     "asarUnpack": [
       "models/**",
+      "voice/**",
+      "llama/**",
+      "node_modules/sherpa-onnx-*/**",
       "node_modules/onnxruntime-node/**",
       "node_modules/onnxruntime-web/**",
       "node_modules/onnxruntime-common/**"
@@ -98,6 +108,7 @@
   },
   "dependencies": {
     "onnxruntime-node": "1.31.1",
-    "onnxruntime-web": "1.31.1"
+    "onnxruntime-web": "1.31.1",
+    "sherpa-onnx-node": "2.0.4"
   }
 }
