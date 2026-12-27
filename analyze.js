@@ -435,7 +435,7 @@
   // ---------- 6. части ----------
   // ответы сети All-In-One (windows/ai-core.js, parts) по тактам: насколько здесь граница и что это за часть
   // SongFormer (точные модели) — вторая сеть: её ответы складываются с первой (sfk — доля в виде части, sfs — вес границы, sfb — сдвиг)
-  const NN = { wa: 1, wl: 0.08, bp: 1, wb: 0.8, c0: 4, min: 0.5, hi: 2, vote: 0.2, sfk: 0.6, sfs: 0.6, sfb: 0 }; // веса подобраны на настоящей музыке (tests/real-tune.js)
+  const NN = { wa: 1, wl: 0.08, bp: 1, wb: 0.8, c0: 4, min: 0.5, hi: 2, vote: 0.2, sfk: 0.7, sfs: 0.7, sfb: 0 }; // веса подобраны на настоящей музыке (tests/real-tune.js)
   function partNet(nn, starts, bEnd, sf, W) {
     const B = starts.length, K = nn.fn.length, fq = nn.fnFps || nn.fps, sec = new Float32Array(B), lp = Array.from({ length: K }, () => new Float32Array(B));
     for (let i = 0; i < B; i++) {
