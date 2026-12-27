@@ -18,7 +18,7 @@ const all = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.
 async function small(to) { clean(to); const l = all(tar(await get('asr'), path.join(tmp, 'asr'))); for (const n in SMALL) fs.copyFileSync(check(l.find((p) => path.basename(p) === n), SMALL[n]), path.join(to, n)); fs.copyFileSync(await get('vad'), path.join(to, 'silero_vad.onnx')); }
 if (what === 'win' || what === 'linux') {
   await small(path.join(root, 'windows', 'voice')); const to = clean(path.join(root, 'windows', 'llama'));
-  if (what === 'win') for (const p of all(tar(await get('win'), path.join(tmp, 'llama')))) { const n = path.basename(p); if (/^(llama-server\.exe|llama-server-impl\.dll|llama\.dll|mtmd\.dll|ggml(-base|-vulkan|-cpu-[\w]+)?\.dll|libomp\.dll|LICENSE.*)$/.test(n)) fs.copyFileSync(p, path.join(to, n)); }
+  if (what === 'win') for (const p of all(tar(await get('win'), path.join(tmp, 'llama')))) { const n = path.basename(p); if (/^(llama-server\.exe|llama-server-impl\.dll|llama-common\.dll|llama\.dll|mtmd\.dll|ggml(-base|-vulkan|-cpu-[\w]+)?\.dll|libomp\.dll|LICENSE.*)$/.test(n)) fs.copyFileSync(p, path.join(to, n)); }
 } else if (what === 'android') {
   const app = path.join(root, 'android', 'native', 'app'); await small(path.join(app, 'src', 'main', 'assets', 'voice')); fs.mkdirSync(path.join(app, 'libs'), { recursive: true }); fs.copyFileSync(await get('aar'), path.join(app, 'libs', 'sherpa-onnx.aar'));
   const to = clean(path.join(app, 'src', 'main', 'jniLibs', 'arm64-v8a')), ndk = process.env.ANDROID_NDK_LATEST_HOME || process.env.ANDROID_NDK_HOME || '', strip = [path.join(ndk, 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'), '/usr/bin/llvm-strip'].find((p) => fs.existsSync(p));
