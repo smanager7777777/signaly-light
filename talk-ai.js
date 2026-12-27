@@ -1,56 +1,79 @@
 /*
- * talk-ai.js — свободная фраза → приказ свету через языковую модель (llama.cpp, llama-server): подсказка, схема ответа, проверка. Без DOM.
+ * talk-ai.js — свободная фраза → приказ свету через языковую модель (llama.cpp, llama-server): подсказка, грамматика ответа, проверка. Без DOM.
  * Подключение: после talk.js; window.TalkAi / require('./talk-ai.js').
  *
- * body(фраза, {music, look, lists}, {prev}) → тело запроса /v1/chat/completions; read(ответ, ctx) → приказ (Talk.fromModel) или null.
- * Подсказка одинакова для всех фраз — модель считает её один раз и держит в памяти, на фразу уходит только её длина.
+ * Модель отвечает одной строкой: «свет | картина словами | цвета | вид | яркость | скорость» или одним словом-командой. Короткая строка вместо JSON —
+ * ответ вдвое быстрее, а слова вместо чисел малым моделям понятнее. Грамматика не даёт написать ничего, кроме перечисленного.
+ * body(фраза, {music}, {prev}) → тело запроса /v1/chat/completions; read(ответ, ctx) → приказ (через Talk.norm) или null.
+ * join(приказ словаря, приказ модели) → приказ: названное в самой фразе (цвета, яркость, скорость) главнее придуманного моделью.
+ * Начало подсказки одинаково для всех фраз: модель считает его один раз и держит в памяти.
  */
 (function (root) {
   'use strict';
   const Talk = root.Talk || (typeof require === 'function' ? require('./talk.js') : null);
-  const S = (id) => Talk.SCENES[id][0], NAMES = Object.keys(Talk.COLORS), AMB = Object.keys(Talk.SCENES).filter((k) => !Talk.isMusic(k)), MUS = ['uni', 'club', 'melody', 'calm', 'rock', 'beat'];
-  const SYSTEM = `Ты управляешь цветным светом в комнате: на стене светодиодная лента. Хозяйка говорит обычной фразой, ты отвечаешь одним JSON — что сделать.
+  const NAMES = Object.keys(Talk.COLORS);
+  const AMB = { 'перелив': 'a-glow', 'волны': 'a-waves', 'дыхание': 'a-breathe', 'звёзды': 'a-stars', 'огонь': 'a-fire', 'полосы': 'a-lines', 'гроза': 'a-storm', 'ровный': 'a-still' };
+  const MUS = { 'всё вместе': 'uni', 'танцы': 'club', 'мелодия': 'melody', 'плавно': 'calm', 'рок': 'rock', 'барабаны': 'beat' };
+  const BRI = { 'еле-еле': 8, 'темно': 20, 'приглушённо': 40, 'обычно': 65, 'ярко': 85, 'очень ярко': 100 }, SPD = { 'стоит': 0, 'медленно': 14, 'спокойно': 28, 'живо': 55, 'быстро': 82 };
+  const CMD = { 'включить': 'on', 'выключить': 'off', 'играть': 'play', 'пауза': 'pause', 'дальше': 'next', 'назад': 'prev', 'отменить': 'undo', 'другой': 'other', 'непонятно': 'none' };
+  const SYSTEM = `Ты — художник по свету. На стене комнаты светодиодная лента. Хозяйка говорит обычной фразой: место, погода, занятие, настроение, цвет. Представь это и передай светом.
 
-do:
-«свет» — новый вид света или любая его перемена: цвет, картинка, настроение, занятие, ярче, темнее, быстрее, теплее;
-«включить», «выключить» — сам свет;
-«играть», «пауза», «дальше», «назад» — музыка: запустить, остановить, следующая и предыдущая песня;
-«плейлист» — включить список песен, name — его название;
-«отменить» — вернуть, как было; «другой» — ей не нравится, нужен другой вариант;
-«сохранить» — запомнить нынешний свет, name — как назвать;
-«непонятно» — фраза не про свет, не про музыку и не про настроение.
+Ответ — одна строка:
+свет | картина | цвета | вид | яркость | скорость
 
-Для «свет» представь то, о чём она говорит, и передай это светом:
-name — что это, 1–3 слова;
-colors — от 1 до 5 цветов из списка, первый — главный. Назвала цвета сама — бери ровно их. Картина должна узнаваться: у леса — зелёные, у огня — оранжевый и красный, у моря — синие и бирюзовые, у снега — белый и голубой;
-scene — как свет движется;
-bri — яркость: 5–12 ночник и сон, 10–30 кино, страшное, темнота, 35–50 тихий вечер, романтика, отдых, 60–75 обычно, 85–100 работа, чтение, уборка, праздник, танцы;
-speed — скорость: 0 неподвижно, 10–25 спокойно, 40 обычно, 70–100 быстро, бодро, тревожно.
-Просит только чуть изменить — повтори нынешний свет и поменяй одно: «ярче» — bri больше на 20, «темнее» — меньше на 20.
+картина — что ты видишь, 2–6 слов.
+цвета — от 1 до 5 из списка, главный первым, чтобы картина узнавалась. Если хозяйка назвала цвета сама — ровно они.
+Список цветов: ${NAMES.join(', ')}.
+вид без музыки: перелив — цвета медленно перетекают; волны — широкие волны, вода; дыхание — вся лента светлеет и темнеет; звёзды — мерцают точки: небо, снег, гирлянда; огонь — живое пламя; полосы — полосы бегут: дорога, дождь, движение; гроза — вспышки молний; ровный — не движется: работа, чтение, дела.
+вид под музыку: всё вместе; танцы — ритм и вспышки; мелодия — ноты бегут по ленте; плавно — медленно, без вспышек; рок — гитары, концерт; барабаны — одни удары.
+яркость: еле-еле — ночник, сон; темно — ночь, страх, кино; приглушённо — вечер, отдых, нежность; обычно; ярко — день, лето; очень ярко — работа, чтение, праздник, танцы.
+скорость: стоит; медленно — покой, сон, грусть; спокойно; живо — радость; быстро — праздник, тревога, драйв.
 
-scene без музыки: «Перелив» — цвета медленно перетекают; «Волны» — широкие волны; «Дыхание» — вся лента плавно светлеет и темнеет; «Звёзды» — тёмный фон, мерцают точки: небо, снег, гирлянда; «Огонь» — живое пламя; «Полосы» — полосы бегут по ленте; «Гроза» — тучи и вспышки молний; «Ровный свет» — не движется: чтение, работа, дела.
-scene под музыку: «Универсальный» — барабаны, бас и мелодия; «Клубный» — ритм и вспышки, для танцев; «Мелодия» — ноты бегут по ленте, плавно; «Спокойный» — медленные волны без вспышек; «Живые инструменты» — рок, гитара, голос; «Только ритм» — одни барабаны.
-Музыка играет — бери scene под музыку, если она не просит «без музыки». Музыка не играет — scene без музыки.`;
-  const now = (c) => { const l = (c && c.look) || {}, col = (l.colors || []).slice(1, 4).map(Talk.nameOf).filter((x, i, a) => a.indexOf(x) === i); return 'Сейчас: ' + (col.join(', ') || 'белый') + '; «' + (l.scene && Talk.SCENES[l.scene] ? S(l.scene) : 'Перелив') + '»; яркость ' + (l.bri == null ? 70 : l.bri) + ', скорость ' + (l.speed == null ? 40 : l.speed) + '; музыка ' + (c && c.music ? 'играет' : 'не играет') + '.'; };
+Если это не про свет — команда одним словом: включить, выключить (свет); играть, пауза, дальше, назад (музыка); отменить — вернуть, как было; другой — не нравится, нужен другой свет; непонятно — просто разговор или просьба не про свет и не про музыку.`;
   const EX = [
-    [{ look: { colors: Talk.roles(['оранжевый', 'фиолетовый', 'голубой']), scene: 'a-glow', bri: 70, speed: 40 } }, 'Хочу как на болоте ночью', { do: 'свет', name: 'Ночное болото', colors: ['тёмно-зелёный', 'оливковый', 'салатовый'], scene: 'Звёзды', bri: 30, speed: 15 }],
-    [{ look: { colors: Talk.roles(['зелёный', 'жёлтый']), scene: 'a-waves', bri: 50, speed: 30 } }, 'Пусть станет немного светлее', { do: 'свет', name: 'Немного светлее', colors: ['зелёный', 'жёлтый'], scene: 'Волны', bri: 68, speed: 30 }],
-    [{ look: { colors: Talk.roles(['синий', 'белый']), scene: 'uni', bri: 80, speed: 50 }, music: true }, 'Давай что-нибудь африканское, жаркое', { do: 'свет', name: 'Африка', colors: ['оранжевый', 'красный', 'жёлтый', 'зелёный'], scene: 'Только ритм', bri: 95, speed: 75 }],
-    [{ look: { colors: Talk.roles(['красный']), scene: 'club', bri: 90, speed: 70 }, music: true }, 'Листай песню вперёд', { do: 'дальше' }],
-    [{ look: { colors: Talk.roles(['голубой', 'белый']), scene: 'a-glow', bri: 60, speed: 20 } }, 'Жду подругу на чай', { do: 'свет', name: 'Чаепитие', colors: ['тёплый белый', 'янтарный', 'персиковый'], scene: 'Перелив', bri: 60, speed: 12 }],
-    [{ look: { colors: Talk.roles(['розовый']), scene: 'a-breathe', bri: 40, speed: 20 } }, 'Сколько стоит билет до Львова', { do: 'непонятно' }],
+    [0, 'Туман над рекой', 'свет | белёсый туман, тихая вода | холодный белый, голубой, мятный | дыхание | приглушённо | медленно'],
+    [0, 'Напомни завтра купить лампочку', 'непонятно'],
+    [0, 'Хочу как в старом театре', 'свет | тёмный зал, бордовый бархат, позолота | бордовый, золотой, тёплый белый | перелив | темно | медленно'],
+    [0, 'Сделаю маникюр, нужен хороший свет', 'свет | яркая рабочая лампа | белый | ровный | очень ярко | стоит'],
+    [1, 'Цыганочка с выходом', 'свет | пёстрые юбки, бубны, пляска | красный, золотой, фуксия, бирюзовый | танцы | очень ярко | быстро'],
+    [0, 'Сосед опять дверью хлопнул', 'непонятно'],
+    [0, 'Мне зябко, согрей меня', 'свет | тлеющие угли, тёплый плед | оранжевый, янтарный, красный | огонь | приглушённо | спокойно'],
+    [1, 'Перемотай на следующую', 'дальше'],
+    [1, 'Колыбельная для малыша', 'свет | ночник у кроватки | лавандовый, тёплый белый | плавно | еле-еле | медленно'],
+    [0, 'Цирк приехал', 'свет | арена, прожекторы, конфетти | красный, жёлтый, синий, белый | полосы | очень ярко | живо'],
+    [0, 'Нет, сделай обратно', 'отменить'],
+    [0, 'Пещера дракона', 'свет | чёрные камни, лава, золото | красный, оранжевый, золотой | огонь | темно | спокойно'],
+    [0, 'Что у нас на ужин', 'непонятно'],
+    [0, 'Сиреневый и чуть-чуть мяты', 'свет | сиреневый с мятным | сиреневый, мятный | перелив | обычно | спокойно'],
+    [1, 'Гитары ревут, поехали', 'свет | сцена, прожекторы, рёв гитар | красный, белый, оранжевый | рок | очень ярко | быстро'],
+    [0, 'Что-то мне это надоело, придумай иначе', 'другой'],
   ];
-  const ask = (t, c, prev) => now(c) + '\nФраза: ' + t + (prev && prev.length ? '\nУже было, не понравилось: ' + prev.map((p) => (p.colors || []).map(Talk.nameOf).join(', ') + (p.scene ? ' — «' + S(p.scene) + '»' : '')).join('; ') + '. Предложи заметно другое: другие цвета и другой scene, но о том же.' : '');
-  const SCHEMA = { anyOf: [
-    { type: 'object', properties: { do: { const: 'свет' }, name: { type: 'string', maxLength: 28 }, colors: { type: 'array', items: { enum: NAMES }, minItems: 1, maxItems: 5 }, scene: { enum: AMB.concat(MUS).map(S) }, bri: { type: 'integer', minimum: 5, maximum: 100 }, speed: { type: 'integer', minimum: 0, maximum: 100 } }, required: ['do', 'name', 'colors', 'scene', 'bri', 'speed'], additionalProperties: false },
-    { type: 'object', properties: { do: { enum: ['включить', 'выключить', 'играть', 'пауза', 'дальше', 'назад', 'отменить', 'другой', 'непонятно'] } }, required: ['do'], additionalProperties: false },
-    { type: 'object', properties: { do: { enum: ['плейлист', 'сохранить'] }, name: { type: 'string', maxLength: 40 } }, required: ['do', 'name'], additionalProperties: false },
-  ] };
+  const alt = (l) => l.map((x) => '"' + x + '"').join(' | ');
+  // грамматика GBNF; prev — прежние приказы: вид из них не повторять
+  function grammar(c, prev) {
+    const used = (prev || []).map((p) => p.scene), all = c && c.free ? Object.assign({}, AMB, MUS) : c && c.music ? MUS : AMB, sc = Object.keys(all).filter((k) => !used.includes(all[k]));
+    return ['root ::= ' + (prev && prev.length ? 'look' : 'look | cmd'), 'look ::= "свет | " pic " | " col (", " col){0,4} " | " scene " | " bri " | " spd', 'pic ::= [а-яёА-ЯЁ] [а-яёА-ЯЁ ,-]{3,60}', 'col ::= ' + alt(NAMES), 'scene ::= ' + alt(sc.length ? sc : Object.keys(all)), 'bri ::= ' + alt(Object.keys(BRI)), 'spd ::= ' + alt(Object.keys(SPD)), 'cmd ::= ' + alt(Object.keys(CMD))].join('\n');
+  }
+  const say = (t, m) => (m ? 'Играет музыка. ' : '') + '«' + String(t).trim().replace(/[«»"]/g, '').slice(0, 300) + '»';
+  const back = (o) => (Object.assign({}, AMB, MUS), Object.keys(AMB).concat(Object.keys(MUS)).find((k) => (AMB[k] || MUS[k]) === o.scene) || 'перелив');
   const TalkAi = {
-    SYSTEM, SCHEMA,
-    messages(t, c, prev) { const m = [{ role: 'system', content: SYSTEM + '\n\nЦвета: ' + NAMES.join(', ') + '.' }]; EX.forEach(([x, q, a]) => m.push({ role: 'user', content: ask(q, x) }, { role: 'assistant', content: JSON.stringify(a) })); m.push({ role: 'user', content: ask(String(t).slice(0, 300), c, prev) }); return m; },
-    body(t, c, o) { o = o || {}; return { messages: TalkAi.messages(t, c, o.prev), temperature: o.prev && o.prev.length ? 0.9 : 0.2, top_p: 0.9, max_tokens: 200, cache_prompt: true, chat_template_kwargs: { enable_thinking: false }, response_format: { type: 'json_schema', json_schema: { name: 'light', strict: true, schema: SCHEMA } } }; },
-    read(r, c) { let x = null; try { const t = r.choices[0].message.content, a = t.indexOf('{'), b = t.lastIndexOf('}'); x = JSON.parse(t.slice(a, b + 1)); } catch (e) { return null; } return Talk.fromModel(x, c); },
+    SYSTEM, grammar, CMD,
+    messages(t, c, prev) {
+      const m = [{ role: 'system', content: SYSTEM }]; EX.forEach(([u, q, a]) => m.push({ role: 'user', content: say(q, u) }, { role: 'assistant', content: a }));
+      m.push({ role: 'user', content: say(t, c && c.music) + (prev && prev.length ? ' Уже было и не подошло: ' + prev.map((p) => (p.colors || []).map(Talk.nameOf).join(', ') + ' — ' + back(p)).join('; ') + '. Придумай заметно другой свет о том же: другие цвета, другой вид.' : '') }); return m;
+    },
+    body(t, c, o) { o = o || {}; const p = o.prev && o.prev.length ? o.prev : null; return { messages: TalkAi.messages(t, c, p), temperature: p ? 0.9 : 0.1, top_p: 0.9, max_tokens: 120, cache_prompt: true, chat_template_kwargs: { enable_thinking: false }, grammar: grammar(c, p) }; },
+    read(r, c) {
+      let t = ''; try { t = r.choices[0].message.content.trim(); } catch (e) { return null; }
+      const q = t.split('|').map((x) => x.trim()); if (q.length < 6) return CMD[q[0]] ? { do: CMD[q[0]] } : null; if (q[0] !== 'свет') return null;
+      const sc = AMB[q[3]] || MUS[q[3]]; if (!sc || BRI[q[4]] == null || SPD[q[5]] == null) return null; const o = Talk.norm({ do: 'look', colors: q[2].split(',').map((x) => x.trim()).filter((x) => NAMES.includes(x)), scene: sc, bri: BRI[q[4]], speed: SPD[q[5]] }); if (!o || !o.colors) return null; o.pic = q[1].slice(0, 60); return o;
+    },
+    // названное в самой фразе — главнее
+    join(d, m) {
+      if (!m) return d; if (m.do !== 'look') return d && d.do !== 'none' ? d : m; if (!d || d.do === 'none') return m; if (d.do !== 'look') return d;
+      const o = Object.assign({}, m); if (!d.theme && !d.name) { if (d.colors) o.colors = d.colors; ['bri', 'speed', 'briBy', 'speedBy', 'shift', 'add', 'drop'].forEach((k) => { if (d[k] != null) { o[k] = d[k]; if (k === 'briBy') delete o.bri; if (k === 'speedBy') delete o.speed; } }); if (d.add || d.drop || d.shift) delete o.colors; } else if (d.said) d.said.forEach((k) => { o[k] = d[k]; });
+      if (d.music != null) o.music = d.music; return Object.assign(Talk.norm(o) || m, { pic: m.pic });
+    },
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = TalkAi;
   else root.TalkAi = TalkAi;

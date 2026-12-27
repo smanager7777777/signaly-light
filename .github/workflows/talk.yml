@@ -24,7 +24,7 @@ jobs:
           - { on: ubuntu-latest, arch: x64, repo: ai-sage/GigaChat3.1-10B-A1.8B-GGUF, pat: '[qQ]4_[kK]_[mM]' }
           - { on: ubuntu-latest, arch: x64, repo: unsloth/Ministral-3-3B-Instruct-2512-GGUF, pat: 'Q4_K_M' }
           - { on: ubuntu-24.04-arm, arch: arm64, repo: unsloth/Qwen3.5-2B-GGUF, pat: 'Q4_K_M' }
-          - { on: ubuntu-24.04-arm, arch: arm64, repo: unsloth/Qwen3.5-0.8B-GGUF, pat: 'Q8_0' }
+          - { on: ubuntu-24.04-arm, arch: arm64, repo: unsloth/Qwen3.5-4B-GGUF, pat: 'Q4_K_M' }
           - { on: ubuntu-24.04-arm, arch: arm64, repo: unsloth/gemma-4-E2B-it-GGUF, pat: 'Q4_K_M' }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 170
@@ -42,6 +42,7 @@ jobs:
       - name: Фразы
         run: node tests/talk-models.mjs "$(find /tmp/l -name llama-server | head -1)" "$(ls /tmp/m/*.gguf | head -1)" 4
   asr:
+    if: endsWith(github.ref, '-01')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

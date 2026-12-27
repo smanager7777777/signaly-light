@@ -9,7 +9,7 @@
  *   {do: 'on'|'off'|'next'|'prev'|'play'|'pause'|'undo'|'other'}, {do: 'save', name}, {do: 'list', name}, {do: 'track', name}, {do: 'none'}
  *
  * parse(текст, {music, lists, modes, sets, tracks}) → {order, sure, left} — sure: понято всё до слова, умную модель спрашивать незачем
- * other(приказ, прежние, {music}) → заметно иной приказ; norm(приказ) → проверенный или null; fromModel(ответ модели) → приказ или null
+ * other(приказ, прежние, {music}) → заметно иной приказ; norm(приказ) → проверенный или null (ответ умной модели разбирает talk-ai.js)
  */
 (function (root) {
   'use strict';
@@ -189,7 +189,8 @@
     if (say(/не двига[а-я]*|просто гор[а-я]*|одним цветом/)) sc = 'a-still'; if (/только (ритм|барабан)/.test(line)) { sc = 'beat'; say(/только (ритм|барабан)[а-я]*/); }
     if (sc) o.scene = sc;
     if (sc && isMusic(sc) && o.music == null) o.music = true;
-    if (th.length && !calmDown) { const a = th.slice().sort((x, y) => (y.vars[0].m ? 1 : 0) - (x.vars[0].m ? 1 : 0)), t = th[0], v = blend(th); if (!o.colors) o.colors = v.colors; if (!o.scene) o.scene = (ctx.music || o.music) && o.music !== false ? (a[0].vars[0].m || null) : v.scene; if (o.bri == null && o.briBy == null) o.bri = v.bri; if (o.speed == null && o.speedBy == null) o.speed = v.speed; o.name = th.map((x) => x.name).slice(0, 2).join(' + '); o.theme = th.length === 1 ? t.name : ''; o.variant = 0; }
+    const said = ['colors', 'bri', 'speed', 'scene'].filter((k) => o[k] != null); // названо в самой фразе, а не взято из темы
+    if (th.length && !calmDown) { const a = th.slice().sort((x, y) => (y.vars[0].m ? 1 : 0) - (x.vars[0].m ? 1 : 0)), t = th[0], v = blend(th); if (!o.colors) o.colors = v.colors; if (!o.scene) o.scene = (ctx.music || o.music) && o.music !== false ? (a[0].vars[0].m || null) : v.scene; if (o.bri == null && o.briBy == null) o.bri = v.bri; if (o.speed == null && o.speedBy == null) o.speed = v.speed; o.name = th.map((x) => x.name).slice(0, 2).join(' + '); o.theme = th.length === 1 ? t.name : ''; o.variant = 0; o.said = said; }
     const only = Object.keys(o).length === 1;
     if (off && (only || /^(все )?(выключ|погас|гаси|туши|потуш|отключ|выруб)[а-я]*( (все|свет|ленту|лампу|его|подсветку|лампы))*$/.test(line))) { has('выключ погас гаси туши потуш отключ выруб'); return done({ do: 'off' }, !w.some((x, i) => !used[i] && !STOP.has(x))); }
     if (only && /^(включ|зажг|зажиг|вруб|запусти|да будет)[а-я]*( (все|свет|ленту|лампу|его|подсветку|лампы|обратно|снова))*$/.test(line)) { has('включ зажг зажиг вруб запусти обратно снова'); return done({ do: 'on' }, true); }
@@ -207,19 +208,10 @@
     if (['save', 'list', 'track'].includes(o.do)) { str('name'); return r; }
     if (o.do !== 'look') return r;
     cl('colors', 5); cl('add', 3); cl('drop', 3); if (SCENES[o.scene]) r.scene = o.scene; if (typeof o.music === 'boolean') r.music = o.music;
-    n('bri', 5, 100); n('speed', 0, 100); n('melody', 0, 100); n('briBy', -90, 90); n('speedBy', -90, 90); if (['warm', 'cool', 'soft', 'vivid'].includes(o.shift)) r.shift = o.shift; str('name'); str('mode', 60); str('set', 60); str('theme'); n('variant', 0, 99);
+    n('bri', 5, 100); n('speed', 0, 100); n('melody', 0, 100); n('briBy', -90, 90); n('speedBy', -90, 90); if (['warm', 'cool', 'soft', 'vivid'].includes(o.shift)) r.shift = o.shift; str('name'); str('mode', 60); str('set', 60); str('theme'); n('variant', 0, 99); if (Array.isArray(o.said)) r.said = o.said.filter((k) => ['colors', 'bri', 'speed', 'scene'].includes(k));
     if (r.scene && r.music === false && isMusic(r.scene)) delete r.scene; if (r.scene && r.music === true && !isMusic(r.scene)) delete r.scene; // вид не из той половины — выберет программа
-    return Object.keys(r).some((k) => !['do', 'name', 'theme', 'variant'].includes(k)) ? r : null;
+    return Object.keys(r).some((k) => !['do', 'name', 'theme', 'variant', 'said'].includes(k)) ? r : null;
   }
-  // ---------- ответ умной модели (talk-ai.js): слова → приказ ----------
-  const BY_NAME = {}; Object.keys(SCENES).forEach((k) => { BY_NAME[fold(SCENES[k][0])] = k; });
-  function fromModel(x, ctx) {
-    if (!x || typeof x !== 'object') return null; const go = { 'свет': 'look', 'включить': 'on', 'выключить': 'off', 'дальше': 'next', 'назад': 'prev', 'играть': 'play', 'пауза': 'pause', 'отменить': 'undo', 'другой': 'other', 'сохранить': 'save', 'плейлист': 'list', 'непонятно': 'none' }, d = go[x.do] || (DO.includes(x.do) ? x.do : null); if (!d) return null;
-    if (d !== 'look') { if (d === 'list') { const n = match((ctx || {}).lists, x.name); return n ? { do: 'list', name: n } : norm({ do: 'list', name: x.name }); } return norm({ do: d, name: x.name }); }
-    const o = { do: 'look', name: x.name, colors: (Array.isArray(x.colors) ? x.colors : []).map((c) => (isHex(c) ? c : Object.keys(COLORS).find((k) => fold(k) === fold(c)))).filter(Boolean), scene: BY_NAME[fold(x.scene || '')] || (SCENES[x.scene] ? x.scene : null), music: x.music === 'да' || x.music === true ? true : x.music === 'нет' || x.music === false ? false : undefined, bri: x.bri, speed: x.speed };
-    return norm(o);
-  }
-
   // ---------- цвета ----------
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), hx = (a) => '#' + a.map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('').toUpperCase(), mix = (a, b, k) => { const x = rgb(a), y = rgb(b); return hx(x.map((v, i) => v + (y[i] - v) * k)); };
   function hsv(h) { const [r, g, b] = rgb(h).map((v) => v / 255), M = Math.max(r, g, b), m = Math.min(r, g, b), d = M - m; let H = 0; if (d) H = M === r ? ((g - b) / d) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4; return [((H * 60) + 360) % 360, M ? d / M : 0, M]; }
@@ -264,7 +256,7 @@
     if (o.bri != null) p.push('яркость ' + o.bri + ' %'); if (o.briBy) p.push(by(o.briBy, 'ярче', 'темнее')); if (o.speed != null) p.push(o.speed < 30 ? 'медленно' : o.speed > 65 ? 'быстро' : 'не спеша'); if (o.speedBy) p.push(by(o.speedBy, 'быстрее', 'медленнее'));
     const s = p.join(' · '); return (o.name ? o.name + (s ? ': ' : '') : '') + (o.name ? s : s.charAt(0).toUpperCase() + s.slice(1));
   }
-  const Talk = { COLORS, SCENES, THEMES: T, DO, parse, norm, fromModel, other, apply, roles, shift, family, differs, tell, nameOf, hexOf, isMusic, match, words };
+  const Talk = { COLORS, SCENES, THEMES: T, DO, parse, norm, other, apply, roles, shift, family, differs, tell, nameOf, hexOf, isMusic, match, words };
   if (typeof module !== 'undefined' && module.exports) module.exports = Talk;
   else root.Talk = Talk;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
