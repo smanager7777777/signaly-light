@@ -75,7 +75,19 @@
 | [All-In-One](https://github.com/mir-aidj/all-in-one), Taejun Kim | границы и вид частей (среднее восьми сетей) | MIT: код и [веса](https://huggingface.co/taejunkim/allinone) |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime), Microsoft | счёт на процессоре | MIT |
 
-Не взяты: HTDemucs (разделяет лучше, но автор пишет, что лицензия весов неясна), SCNet (отдельной строки о весах нет), LinkSeg (лицензии нет), MuQ и SongFormer, Masked-diffusion Beat This, madmom, Open-Unmix `umxl` (веса только для некоммерческого использования). Тексты лицензий — `windows/LICENSES.txt`, он же рядом с программой.
+**Точные модели** — отдельный файл «Модели музыки» (релиз `models-1`, 1,2 ГБ): скачать один раз и выбрать в программе («Музыка» → «Треки»), при обновлении программы заново не нужен. Без него программа работает на моделях из таблицы выше. **Часть этих моделей — только для некоммерческого использования.** Собирает `tools/models_fine.py` + `tools/packs.py`, подключает `windows/modelpack.js`.
+
+| Что | Для чего | Условия |
+|---|---|---|
+| [SCNet](https://github.com/starrytong/SCNet) XL IHF, starrytong; веса — [ZFTurbo](https://github.com/ZFTurbo/Music-Source-Separation-Training) | разделение вместо Spleeter | код — MIT; у весов отдельной строки нет |
+| [ADTOF](https://github.com/MZehren/ADTOF), M. Zehren; [PyTorch](https://github.com/xavriley/ADTOF-pytorch) — xavriley | удары барабанов | CC BY-NC-SA 4.0 — **некоммерческое использование** |
+| [SongFormer](https://github.com/ASLP-lab/SongFormer), ASLP-lab | границы и вид частей (вместе с All-In-One) | CC BY 4.0 |
+| [MuQ](https://github.com/tencent-ailab/MuQ) large-msd-iter, Tencent AI Lab | слух для SongFormer | код — MIT, веса — CC BY-NC 4.0 — **некоммерческое использование** |
+| [MusicFM](https://github.com/minzwon/musicfm), ByteDance | слух для SongFormer | MIT |
+
+Разделение и слух считает видеокарта (DirectML), если она есть, считает верно и быстрее процессора — программа сверяет это сама на куске трека; иначе процессор.
+
+Измерены и не взяты: Masked-diffusion Beat This (доли и такты не точнее нынешних), RMVPE (голос +3, бас хуже; у весов нет лицензии). Не взяты без меры: HTDemucs, LinkSeg, madmom, Open-Unmix `umxl`. Тексты лицензий — `windows/LICENSES.txt`, он же рядом с программой и внутри файла моделей.
 
 ## Проверки и сборка
 ```

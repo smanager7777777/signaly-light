@@ -32,7 +32,7 @@ fs.writeFileSync(pack2, Pack.build({ name: 'Второй', scenarios: [s2] }));
 
 const data = path.join(tmp, 'data');
 const args = [...dir, '--user-data-dir=' + data, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
-const env = Object.assign({}, process.env); delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE;
+const env = Object.assign({ SVET_TEST: '1' }, process.env); delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE;
 const app = await pw._electron.launch({ executablePath: exe, args: [...args, packFile], env, timeout: 60000 });
 try {
   const page = await app.firstWindow();
@@ -72,8 +72,19 @@ try {
     console.log('windows: разбор 40 с музыки — ' + Math.round((Date.now() - t0) / 1000) + ' с, ' + await mu.evaluate(() => __music.cur.score.engine + ', ' + Math.round(__music.cur.score.bpm) + ' уд/мин, ' + JSON.stringify(Score.summary(__music.cur.score).events)));
     if ((!dir.length || fs.existsSync(path.join(dir[0], 'models', 'spleeter4.onnx'))) && await mu.evaluate(() => __music.cur.score.engine) !== 'ai') fail('нейросеть не сработала: ' + await mu.evaluate(() => document.getElementById('aiBox').textContent + ' / ' + document.getElementById('tip').textContent));
     { const i = await mu.evaluate(() => Host.ai.info()).catch((e) => ({ engine: String(e) })), want = process.env.SVET_AI === 'wasm' ? 'wasm' : 'native'; console.log('windows: движок нейросети — ' + JSON.stringify(i)); if (await mu.evaluate(() => __music.cur.score.engine) === 'ai' && i.engine !== want) fail('движок ' + i.engine + ' вместо ' + want + ': ' + i.why); }
+    // точные модели: файл подключается, прежний разбор остаётся, «Разобрать точнее» даёт новый; видеокарты на сервере нет — считает процессор и говорит об этом
+    if (process.env.SVET_PACK) {
+      await mu.click('[data-sec="tracks"]'); const ev0 = await mu.evaluate(() => __music.cur.score.ev), wasm = process.env.SVET_AI === 'wasm'; if (!wasm && !(await mu.locator('#mp-muzyka [data-mp=pick]').count())) fail('нет кнопки «Выбрать скачанные файлы»');
+      const r = await mu.evaluate((p) => Host.models.install([p]), path.resolve(process.env.SVET_PACK)); if (!r.done.length) fail('модели не подключились: ' + JSON.stringify(r)); await mu.reload(); await mu.waitForFunction(() => window.__music && window.__music.cur && window.__music.cur.open, null, { timeout: 30000 });
+      if (wasm) { await mu.waitForTimeout(1500); if (await mu.locator('#aiAgain').count()) fail('запасной движок предлагает точные модели'); }
+      else {
+        await mu.click('[data-sec="tracks"]'); await mu.waitForSelector('#aiAgain', { timeout: 30000 }).catch(() => fail('нет «Разобрать точнее»')); if (await mu.evaluate(() => __music.cur.score.ev) !== ev0) fail('прежний разбор пропал'); const t1 = Date.now(); await mu.click('#aiAgain'); await mu.waitForFunction((e) => __music.cur && __music.cur.score && __music.cur.score.ev > e && !__music.job, ev0, { timeout: 900000 });
+        const i = await mu.evaluate(() => Host.ai.info()); console.log('windows: точный разбор 40 с — ' + Math.round((Date.now() - t1) / 1000) + ' с; ' + await mu.evaluate(() => __music.cur.score.ev + ' ' + JSON.stringify(Score.summary(__music.cur.score).events) + ' · ' + (document.getElementById('aiBy') || {}).textContent) + ' · видеокарта: ' + JSON.stringify(i.gpu) + ' ' + JSON.stringify(i.cards) + ' ' + i.gpuOff); if (!i.fine) fail('точные модели не видны'); if (i.note && i.note.low) fail('разобрано прежними: ' + i.note.low); if (process.env.SHOT) await mu.screenshot({ path: process.env.SHOT + '-models.png' });
+      }
+      await mu.click('[data-sec="play"]');
+    }
     // отмена на ходу и упрощённый разбор без нейросети — рядом
-    await mu.click('[data-sec="light"]'); await mu.click('[data-tab="events"]'); await mu.click('#reAn'); await mu.waitForFunction(() => window.__music.job && window.__music.job.p > 0.05, null, { timeout: 60000 }); await mu.click('[data-sec="tracks"]'); await mu.click('#qStop'); await mu.waitForFunction(() => !window.__music.job, null, { timeout: 20000 }).catch(() => fail('разбор не отменяется')); await mu.click('[data-sec="play"]');
+    await mu.click('[data-sec="light"]'); await mu.click('[data-tab="events"]'); await mu.click('#reAn'); await mu.waitForFunction(() => window.__music.job && window.__music.job.p > 0.02, null, { timeout: 240000 }); await mu.click('[data-sec="tracks"]'); await mu.click('#qStop'); await mu.waitForFunction(() => !window.__music.job, null, { timeout: 60000 }).catch(() => fail('разбор не отменяется')); await mu.click('[data-sec="play"]');
     await mu.waitForFunction(() => window.__music.fleet.selOnline().length === 1, null, { timeout: 10000 }).catch(() => fail('музыка: контроллер не на связи'));
     await mu.click('#lightOn'); await mu.click('#play'); await mu.waitForFunction(() => __music.show.stat()[0] && __music.show.stat()[0].via === 'udp' && __music.aud().currentTime > 1, null, { timeout: 15000 }).catch(async () => fail('музыка: поток ' + await mu.evaluate(() => JSON.stringify(__music.show.stat()))));
     const f0 = wled.dev.rt.frames; await mu.waitForTimeout(3000); const fps = (wled.dev.rt.frames - f0) / 3; console.log('windows: кадров в секунду дошло до контроллера — ' + Math.round(fps)); if (fps < 30) fail('музыка: мало кадров ' + fps);

@@ -216,10 +216,25 @@
       let mn = 1e9; for (let k = 12; k < 45; k++) mn = Math.min(mn, hi[Math.min(F - 1, q.i + k)]);
       if (a > 0.35 * hs && a > 2.7 * b && mn > 0.18 * hs && hi[Math.min(F - 1, q.i + 1)] > 0.6 * hs) { lastC = q.i; res.cym.push([Math.round(q.t), 1200, Math.round(clamp(60 + 40 * (a / hs - 0.35), 40, 100)), -1, Math.round(clamp(30 * a / b, 40, 100))]); }
     });
+    if (o.hits) { // удары — от нейросети, сила — по звуку барабанной дорожки
+      const q = pickHits(o.hits), band = { kick: [0, 4], snare: [4, 19], hat: [16, NB], tom: [3, 7], cym: [16, NB] }, dur = { tom: 120, cym: 1200 }, k = FPS / (o.hits.fps || 100);
+      Object.keys(q).forEach((n) => { const e = q[n].map(([i]) => { let m = 0; for (let z = 0; z <= 3; z++) m = Math.max(m, eb(Math.round(i * k) + z, band[n][0], band[n][1])); return m; }), top = pctl(e, 0.85) || 1; res[n] = q[n].map(([i, a], x) => [Math.round(i * 1000 / (o.hits.fps || 100)), dur[n] || 60, Math.round(clamp(100 * Math.pow(e[x] / (top * 1.15), 0.8), 8, 100)), -1, Math.round(clamp(40 + 75 * a, 40, 100))]); });
+    }
     // общая огибающая атак для долей
     const odf = new Float32Array(F);
     for (let f = 0; f < F; f++) { let s = 0; for (let b = 0; b < NB; b++) s += G[f * NB + b] * (b < 5 ? 1.6 : 1); odf[f] = s; }
     return { ev: res, odf, act: A, bands: D, ref, raw };
+  }
+
+  // удары из ответа нейросети (ADTOF: бочка, малый, томы, хай-хэт, тарелки — уверенность в каждом кадре) → [[кадр, уверенность]…].
+  // Пороги подобраны на настоящих записях (16, Свет-11): доля от уверенных ударов самого трека. «hat» — хай-хэт и райд вместе; «cym» — крэш: тарелка, перед которой 0,4 с не было другой
+  function pickHits(h) {
+    const fps = h.fps || 100, pk = (a, th) => { const p = []; for (let i = 0; i < a.length; i++) if (a[i] >= th && a[i] >= (i ? a[i - 1] : -1) && a[i] > (i + 1 < a.length ? a[i + 1] : -1)) { const q = p[p.length - 1]; if (q && i - q[0] < 2) { if (a[i] > q[1]) p[p.length - 1] = [i, a[i]]; } else p.push([i, a[i]]); } return p; };
+    const rel = (a, k, lo) => { const p = pk(a, 0.05), top = p.length ? pctl(p.map((q) => q[1]), 0.9) : 1; return pk(a, Math.max(lo, k * top)); };
+    const [k, s, t, hh, cy] = h.act, out = { kick: rel(k, 0.25, 0.1), snare: rel(s, 0.35, 0.1), tom: pk(t, 0.32) }, near = pk(cy, 0.15); let j = 0, last = -1e9;
+    const m = rel(hh, 0.25, 0.05).concat(pk(cy, 0.25)).sort((x, y) => x[0] - y[0]), hat = []; m.forEach((q) => { const z = hat[hat.length - 1]; if (z && q[0] - z[0] < 3) { if (q[1] > z[1]) hat[hat.length - 1] = q; } else hat.push(q); }); out.hat = hat;
+    out.cym = pk(cy, 0.3).filter((q) => { while (j < near.length && near[j][0] < q[0]) last = near[j++][0]; return q[0] - last >= 0.4 * fps; });
+    return out;
   }
 
   // ---------- 2. доли: темп меняется, цепочка — лучшая по всему треку ----------
@@ -419,8 +434,9 @@
 
   // ---------- 6. части ----------
   // ответы сети All-In-One (windows/ai-core.js, parts) по тактам: насколько здесь граница и что это за часть
-  const NN = { wa: 1, wl: 0.08, bp: 1, wb: 0.8, c0: 4, min: 0.5, hi: 2, vote: 0.2 }; // веса подобраны на настоящей музыке (tests/real-tune.js)
-  function partNet(nn, starts, bEnd) {
+  // SongFormer (точные модели) — вторая сеть: её ответы складываются с первой (sfk — доля в виде части, sfs — вес границы, sfb — сдвиг)
+  const NN = { wa: 1, wl: 0.08, bp: 1, wb: 0.8, c0: 4, min: 0.5, hi: 2, vote: 0.2, sfk: 0.6, sfs: 0.6, sfb: 0 }; // веса подобраны на настоящей музыке (tests/real-tune.js)
+  function partNet(nn, starts, bEnd, sf, W) {
     const B = starts.length, K = nn.fn.length, fq = nn.fnFps || nn.fps, sec = new Float32Array(B), lp = Array.from({ length: K }, () => new Float32Array(B));
     for (let i = 0; i < B; i++) {
       const w = Math.min(900, 0.5 * (bEnd(i) - starts[i])), a = Math.max(0, Math.round((starts[i] - w) * nn.fps / 1000)), b = Math.min(nn.section.length - 1, Math.round((starts[i] + w) * nn.fps / 1000)); let m = -20; for (let f = a; f <= b; f++) m = Math.max(m, nn.section[f]); sec[i] = m;
@@ -429,6 +445,10 @@
       for (let k = 0; k < K; k++) lp[k][i] /= n || 1;
     }
     // «начало» — это вступление, «конец» — финал, соло — проигрыш
+    if (sf) { const q = partNet(sf, starts, bEnd).raw, k = W.sfk, z = new Float32Array(B).fill(-8), get = (r, n) => (r.names.includes(n) ? r.lp[r.names.indexOf(n)] : z), lse = (r, l) => { const o = new Float32Array(B); for (let i = 0; i < B; i++) o[i] = Math.log(l.reduce((v, n) => v + Math.exp(get(r, n)[i]), 0)); return o; }, me = { names: nn.names, lp }; // по видам: у сетей они называются по-разному
+      const G = { start: null, end: null, intro: [['start', 'intro'], ['intro', 'silence']], outro: [['end', 'outro'], ['outro']], break: [['break'], ['silence']], bridge: [['bridge'], ['bridge']], inst: [['inst', 'solo'], ['inst', 'intchorus']], solo: null, verse: [['verse'], ['verse']], chorus: [['chorus'], ['chorus']] }, m = {}; Object.keys(G).forEach((n) => { if (!G[n]) return; const a = lse(me, G[n][0]), b = lse(q, G[n][1]); m[n] = a.map((v, i) => (1 - k) * v + k * b[i]); });
+      nn.names.forEach((n, i) => { lp[i] = m[n] || z; }); for (let i = 0; i < B; i++) sec[i] = (1 - W.sfs) * sec[i] + W.sfs * (q.sec[i] + W.sfb); }
+    const raw = { names: nn.names, lp, sec }; if (!nn.names.includes('start')) return { raw };
     const at = (n) => lp[nn.names.indexOf(n)], or = (...l) => { const q = l.map(at), o = new Float32Array(B); for (let i = 0; i < B; i++) o[i] = Math.log(q.reduce((s, v) => s + Math.exp(v[i]), 0)); return o; };
     const kinds = { intro: or('start', 'intro'), outro: or('end', 'outro'), break: at('break'), bridge: at('bridge'), solo: or('inst', 'solo'), verse: at('verse'), chorus: at('chorus') }, sum = {};
     Object.keys(kinds).forEach((k) => { const s = sum[k] = new Float64Array(B + 1); for (let i = 0; i < B; i++) s[i + 1] = s[i] + kinds[k][i]; });
@@ -452,7 +472,7 @@
     const cost = (i, j) => { let q = 0; const a = S1[i], b = S1[j]; for (let k = 0; k < DZ; k++) { const d = b[k] - a[k]; q += d * d; } return S2[j] - S2[i] - q / (j - i); };
     const nb = []; for (let i = 2; i < B; i++) { let q = 0; for (let k = 0; k < DZ; k++) { const d = Z[i][k] - Z[i - 2][k]; q += d * d; } nb.push(q); } const lam = CUT[0] + CUT[1] * median(nb);
     const hit = starts.map((t) => (cnt('cym', t - 90, t + 90) > 0.5 ? 0.25 : 0)), bestC = new Float64Array(B + 1).fill(1e18), from = new Int32Array(B + 1); bestC[0] = 0;
-    const net = o.nn ? partNet(o.nn, starts, bEnd) : null, W = Object.assign({}, NN, o.w || {});
+    const W = Object.assign({}, NN, o.w || {}), net = o.nn ? partNet(o.nn, starts, bEnd, o.sf, W) : null;
     if (net) for (let j = 1; j <= B; j++) for (let i = Math.max(0, j - 64); i < j; i++) { // граница там, где её слышит сеть; внутри части — один вид и похожие такты
       const n = j - i, edge = i === 0 || j === B, q = i ? W.bp - hit[i] - W.wb * clamp(net.sec[i] + W.c0, -4, W.hi) + (edge ? 0 : n % 4 === 0 ? 0 : n % 2 === 0 ? 0.2 * W.bp : 0.45 * W.bp) + (n < 4 && !edge ? W.min : 0) + (n < 2 ? 1 : 0) : 0, v = bestC[i] + W.wa * cost(i, j) / lam - W.wl * net.best(i, j)[1] + q; if (v < bestC[j]) { bestC[j] = v; from[j] = i; }
     } else for (let j = 1; j <= B; j++) for (let i = Math.max(0, j - 64); i < j; i++) { const n = j - i, edge = i === 0 || j === B, pen = lam * (1 - hit[i] + (edge ? 0 : n % 4 === 0 ? 0 : n % 2 === 0 ? 0.2 : 0.45) + (n < 4 && !edge ? 0.5 : 0) + (n < 2 ? 1 : 0)), v = bestC[i] + cost(i, j) + pen; if (v < bestC[j]) { bestC[j] = v; from[j] = i; } }
@@ -526,7 +546,7 @@
     const sr = a.sr, mix = midOf(a), len = Math.round(mix.length / sr * 1000), ST = o.stems || null;
     if (len < 1000) throw new Error('звук короче секунды');
     stage(0, 0.3, 'Ударные'); await tick(0);
-    const dr = await drums(ST ? ST.drums : mix, sr, { stem: !!ST, drumFloor: ST ? 0.16 : 0.22 }, tick);
+    const dr = await drums(ST ? ST.drums : mix, sr, { stem: !!ST, drumFloor: ST ? 0.16 : 0.22, hits: ST && o.hits }, tick);
     let full = dr; if (ST) { stage(0.3, 0.4, 'Атаки'); const D = await drumBands(mix, sr, tick), g = rise(D); const odf = new Float32Array(D.F); for (let f = 0; f < D.F; f++) for (let b = 0; b < D.NB; b++) odf[f] += g.G[f * D.NB + b] * (b < 5 ? 1.6 : 1); full = { bands: D, odf, G: g.G }; } else full = { bands: dr.bands, odf: dr.odf, G: rise(dr.bands).G };
     stage(0.4, 0.45, 'Доли и такты'); await tick(0);
     if (o.beats && o.beats.beats.length > 4) o.beats = { beats: snapBeats(o.beats.beats, full.odf), downbeats: o.beats.downbeats };
@@ -564,7 +584,7 @@
     const cv = curves(D, side, ev, len);
     if (ST) { const w = Math.round(sr / 25), C = cv.out.loud.length, v = new Float32Array(C); for (let i = 0; i < C; i++) { let s = 0; for (let k = i * w; k < (i + 1) * w && k < ST.vocals.length; k += 2) s += ST.vocals[k] * ST.vocals[k]; v[i] = 10 * Math.log10(s / w * 2 + 1e-9); } const t = pctl(v, 0.97); cv.out.vocal = norm(v, Math.max(t - 28, -50), Math.max(t, -26)); }
     if (o.inner) o.inner({ CH, bt, mt, ev, cv }); // для меры (tests/real.js)
-    const str = structure({ beats: bt.beats, bars: mt.bars, meter: mt.meter, len, cv, CH, ev, nn: o.parts || null }), key = keyOf(CH, ev.bass);
+    const str = structure({ beats: bt.beats, bars: mt.bars, meter: mt.meter, len, cv, CH, ev, nn: o.parts || null, sf: o.parts2 || null }), key = keyOf(CH, ev.bass);
     await tick(1);
     const s = Score.create({ key: a.key || '', name: a.name || '', len, engine: o.engine || 'dsp', ev: o.ev || VERSION, bpm: Math.round(bt.bpm * 100) / 100, meter: mt.meter, beats: bt.beats.map(Math.round), bars: mt.bars, phrases: str.phrases, tonic: key.tonic, mode: key.mode, parts: str.parts, moments: str.moments, tracks: ev, rate: 25, curves: {} });
     Object.keys(cv.out).forEach((k) => { s.curves[k] = Score.enc(cv.out[k]); });
@@ -573,7 +593,7 @@
     return r.score;
   }
 
-  const Analyze = { CUT, NN, VERSION, analyze, structure, snapBeats, midOf, drums, beatTrack, resample, stft, pitchMap, harmonicOnly, line, notesOf, median, pctl };
+  const Analyze = { pickHits, CUT, NN, VERSION, analyze, structure, snapBeats, midOf, drums, beatTrack, resample, stft, pitchMap, harmonicOnly, line, notesOf, median, pctl };
   if (typeof module !== 'undefined' && module.exports) module.exports = Analyze;
   else root.Analyze = Analyze;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

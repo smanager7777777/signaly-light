@@ -22,7 +22,7 @@ jobs:
         run: node tools/check.mjs
       - name: Модули на заглушке
         run: |
-          for t in unit core plug audio app net colors music; do node tests/$t.js; done
+          for t in unit core plug audio app net colors music modelpack ai-gpu; do node tests/$t.js; done
           javac -d /tmp/ps android/native/app/src/main/java/com/signaly/svet/PackServer.java tests/java/PackServerTest.java && java -cp /tmp/ps PackServerTest
       - name: Сборка страниц
         run: node tools/build.mjs "$SVET_VERSION" && node tools/check.mjs
@@ -50,6 +50,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: models, path: windows/models, if-no-files-found: error }
 
+  # точные модели разбора — отдельным файлом «Модели музыки» (tools/packs.py): в установщик не входят, программа без них работает
+  fine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: packs, key: "muzyka-${{ hashFiles('tools/models_fine.py', 'tools/packs.py', 'windows/LICENSES.txt') }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Собрать файл моделей
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q torch torchaudio torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy onnx onnxruntime onnxsim pyyaml omegaconf safetensors librosa einops transformers==4.51.1 x-transformers nnAudio muq
+          python3 -W ignore tools/models_fine.py fine && cp windows/LICENSES.txt fine/
+          python3 tools/packs.py packs muzyka 'Модели музыки' 1 Svet-modeli-muzyka fine/*
+      - uses: actions/upload-artifact@v4
+        with: { name: muzyka, path: packs, if-no-files-found: error, compression-level: 0, retention-days: 5 }
+
   # таблицы точности — только в проверочных ветках; сборку не держат
   measure:
     if: startsWith(github.ref, 'refs/heads/check-')
@@ -71,7 +91,7 @@ jobs:
 
 
   windows:
-    needs: models
+    needs: [models, fine]
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:
@@ -90,6 +110,8 @@ jobs:
           for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do cp "$CRT/$f.dll" node_modules/onnxruntime-node/bin/napi-v6/win32/x64/; done
           npm version --no-git-tag-version --allow-same-version "$SVET_VERSION" && npm run dist
           ls -la out
+      - uses: actions/download-artifact@v4
+        with: { name: muzyka, path: packs }
       - name: Установить и проверить программу
         run: |
           npm i --no-save playwright@1
@@ -97,6 +119,7 @@ jobs:
           powershell -Command "Start-Process -Wait -FilePath windows/out/Svet-setup-$SVET_VERSION.exe -ArgumentList '/S'"
           EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); echo "$EXE"; test -n "$EXE"
           powershell -Command "(Get-ItemProperty 'HKCU:\Software\Classes\.svetpack').'(default)'"
+          export SVET_PACK=packs/Svet-modeli-muzyka.svetmodel
           SHOT="$RUNNER_TEMP/windows" node tests/windows-smoke.mjs "$EXE"
           echo "Чистый Windows: без библиотек Visual C++ в системе"
           for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do cmd //c "takeown /f C:\\Windows\\System32\\$f.dll > nul && icacls C:\\Windows\\System32\\$f.dll /grant *S-1-5-32-544:F > nul && ren C:\\Windows\\System32\\$f.dll $f.dll.off"; done
@@ -149,13 +172,21 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [check, windows, android]
+    needs: [check, windows, android, fine]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with: { path: got, pattern: '{windows,android}' }
+      - uses: actions/download-artifact@v4
+        with: { name: muzyka, path: packs }
+      # файлы моделей — свой релиз, один на много версий программы: заново не скачивать
+      - name: Файлы моделей
+        env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}' }
+        run: |
+          gh release view models-1 --repo "$R" > /dev/null 2>&1 || gh release create models-1 --repo "$R" --target "$GITHUB_SHA" --latest=false --title 'Модели для «Свет»' --notes 'Файлы моделей для программы «Свет». Скачать один раз и выбрать в программе — она сама проверит и подключит; при обновлении программы заново не нужны. **Только для некоммерческого использования** (условия авторов — внутри файла и в windows/LICENSES.txt).'
+          have=$(gh release view models-1 --repo "$R" --json assets --jq '.assets[].name'); for f in packs/*; do grep -qx "$(basename "$f")" <<< "$have" || gh release upload models-1 "$f" --repo "$R"; done
       - name: Релиз
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |

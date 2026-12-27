@@ -139,33 +139,7 @@ def parts():
         if e > 0.02: raise SystemExit('parts: перевод в ONNX неточен')
 PARTS_SHA = {'harmonix-fold0-0vra4ys2.pth': '0db596dfb0995f41d62f6267d76a9d54c046f1649bd35e1dbeca0c5f9a7b8acd', 'harmonix-fold1-3ozjhtsj.pth': '607b4864eaabccd4f6951410d5ea6676666ad1cfa6ce2e18bc99f3824b77c3b7', 'harmonix-fold2-gmgo0nsy.pth': '67c28ec7ca612d365e5fcb152f6530eb53e34c4303940afb30fd17a295c958a4', 'harmonix-fold3-i92b7m8p.pth': '446d05672b2669cdb7d9b8bbbc228a4f3592484335a7995cca89a744e3950ddc', 'harmonix-fold4-1bql5qo0.pth': '96327222ab9b33c005388b788ba602f529aa03cc4dde1c859c011f1004490493', 'harmonix-fold5-x4z5zeef.pth': 'c87f162a1090290bcbb863688746784919cf912c56744fb3d81a1a7dba3b114e', 'harmonix-fold6-x7t226rq.pth': '13e7e639bf30fcd3fa049ad863088773a4e57b06d7c68581385b3ef625c60688', 'harmonix-fold7-qwwskhg6.pth': 'b888b7fba95efa3d5a37ca013fe7efe2741621ea9ca335e6b2723e4fd0fade57'}
 
-# ---------- SCNet small (starrytong, код — MIT; обучена на MUSDB18, отдельной строки о весах нет): разделение чище Spleeter ----------
-# В программу не входит: ждёт решения автора (16, раздел 7). Собрать для меры: SVET_ONLY=scnet, папка MSST — git clone ZFTurbo/Music-Source-Separation-Training
-def scnet():
-    import torch, math, yaml
-    sys.path[0] = os.environ['MSST']; from models.scnet.scnet import SCNet
-    u = 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v.1.0.6/'; L = type('L', (yaml.SafeLoader,), {}); L.add_constructor('tag:yaml.org,2002:python/tuple', lambda l, n: tuple(l.construct_sequence(n)))
-    m = SCNet(**yaml.load(open(get(u + 'config_musdb18_scnet.yaml', 'scnet.yaml', '19103def86d549701f824804fc5f3d244e8e8ccd4032da6ee9d5b4f2a5f2da16')), L)['model']); c = torch.load(get(u + 'scnet_checkpoint_musdb18.ckpt', 'scnet.ckpt', '1bc0d1abb20bfdf966dcd07637bafd03e4bc13653d09ef18bc9b3e342eafe2aa'), map_location='cpu', weights_only=True); c = c.get('state_dict', c.get('state', c)); m.load_state_dict(c); m.eval()
-    N = 476; n = np.arange(N); a = 2 * np.pi * np.arange(N // 2 + 1)[:, None] * n / N; q = 1 / math.sqrt(N); v = np.full(N // 2 + 1, 2.0); v[0] = v[-1] = 1; f4 = [torch.tensor(z, dtype=torch.float32) for z in ((np.cos(a) * q).T, (-np.sin(a) * q).T, np.cos(a) * q * v[:, None], -np.sin(a) * q * v[:, None])]
-    class FC(torch.nn.Module): # преобразование Фурье по времени — умножением на готовую матрицу
-        def __init__(s, ch, inv): super().__init__(); s.ch, s.inv = ch, inv; [s.register_buffer('ft_' + k, z) for k, z in zip('abcd', f4)]
-        def forward(s, x): return x[:, :s.ch // 2] @ s.ft_c + x[:, s.ch // 2:] @ s.ft_d if s.inv else torch.cat([x @ s.ft_a, x @ s.ft_b], 1)
-    fc = m.separation_net.feature_conversion
-    for i in range(len(fc)): fc[i] = FC(fc[i].channels, fc[i].inverse)
-    class W(torch.nn.Module): # [1, 4 (лево re, im, право re, im), 2049, 476] → [4 дорожки, re/im, 2049, 476], моно
-        def __init__(s): super().__init__(); s.m = m
-        def forward(s, x):
-            sk = []
-            for l in m.encoder: r = l(x); x = r[0]; sk.append(r[1:])
-            x = m.separation_net(x)
-            for fu, su in m.decoder: k = sk.pop(); x = su(fu(x, k[0]), k[1], k[2])
-            return x.reshape(4, 2, 2, 2049, N).mean(1)
-    w = W().eval(); x = torch.randn(1, 4, 2049, N) * 0.2; f = os.path.join(out, 'scnet.onnx')
-    with torch.inference_mode(): a = w(x).numpy(); torch.onnx.export(w, (x,), f, input_names=['spec'], output_names=['stems'], opset_version=17, dynamo=False)
-    e = float(np.abs(a - runs(f, {'spec': x.numpy()})[0]).max()); quant8(f, skip={t.name for t in onnx.load(f).graph.initializer if 'ft_' in t.name}); b = runs(f, {'spec': x.numpy()})[0]
-    print('scnet: разница с PyTorch', e, ', после сжатия', float(np.abs(a - b).mean() / np.abs(a).mean()), flush=True)
-
-for f in (spleeter, basicpitch, beats, parts) + ((scnet,) if 'scnet' in os.environ.get('SVET_ONLY', '') else ()) if __name__ == '__main__' else ():
+for f in (spleeter, basicpitch, beats, parts) if __name__ == '__main__' else ():
     if os.environ.get('SVET_ONLY') and f.__name__ not in os.environ['SVET_ONLY'].split(','): continue
     f()
 for f in sorted(os.listdir(out)) if __name__ == '__main__' else (): print(f, os.path.getsize(os.path.join(out, f)) // 1024, 'КБ', hashlib.sha256(open(os.path.join(out, f), 'rb').read()).hexdigest()[:16], flush=True)

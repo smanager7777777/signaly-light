@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('SvetNative', {
   open: (page) => call('open', page),
   ai: (cmd, a) => call('ai', cmd, a),
   onAi: on('ai'),
+  models: (cmd, a) => call('models', cmd, a),
+  onModels: on('models'),
   udp: (ip, port, bytes) => ipcRenderer.send('svet:udp', ip, port, bytes),
   bus: (msg) => ipcRenderer.send('svet:bus', msg),
   onBus: on('bus'),

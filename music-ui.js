@@ -136,7 +136,7 @@
         if (cur && cur.key === j.key) await open(j.key, false, true);
       } catch (e) { if (!e.cancelled && !j.stop) { lib.mark(j.key, { bad: String(e.message || e).slice(0, 120) }); } } finally { job = null; renderList(); pump(); }
     }
-    let ai = root.MusicAi ? root.MusicAi.create(Host) : null; // нейросеть есть только в программе для Windows
+    const models = root.ModelsUi ? root.ModelsUi.create(Host) : null; let ai = root.MusicAi ? root.MusicAi.create(Host, models) : null; // нейросеть есть только в программе для Windows
 
     // ---------- открыть трек, играть ----------
     async function open(key, play, keep) {
@@ -536,11 +536,11 @@
       // список контроллеров поменяли на пульте
       root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks' || e.key === 'signaly-light.music.lists') { lib.reload(); lists.sync(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key === 'signaly-light.colors.sets') { refresh(); return; } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
       if (!lib.tracks.length) sec = 'play'; whichOut(); lists.sync(); renderList(); renderInfo(); renderOpts(); renderLight(); requestAnimationFrame(frame);
-      started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {});
+      started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {}); if (ai && models) { models.on(renderAi); models.refresh(); }
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
       root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
     })();
-    function renderAi() { if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < root.MusicAi.EV) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip }); }
+    function renderAi() { if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < ai.ev()) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip, changed: renderAi }); }
     root.__back = () => { if (ColorPick.back()) return true; if ($('dlg').style.display === 'flex') { closeDlg(); return true; } if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
   }
   root.MusicUi = { start };

@@ -1,0 +1,14 @@
+/* Файлы моделей: собрать (tools/packs.py), подключить частями в любом порядке, повреждённый и недокачанный — отказ, прежняя версия на месте. */
+'use strict';
+const fs = require('fs'), path = require('path'), os = require('os'), { execFileSync } = require('child_process'), assert = require('assert'), { create } = require('../windows/modelpack.js');
+(async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'svetmodel-')), src = path.join(d, 'src'), out = path.join(d, 'out'), root = path.join(d, 'root'); fs.mkdirSync(src); const rnd = (n, s) => { const b = Buffer.alloc(n); let x = s; for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) & 0x7fffffff; b[i] = x >> 16; } return b; };
+  fs.writeFileSync(path.join(src, 'a.onnx'), rnd(700000, 1)); fs.writeFileSync(path.join(src, 'b.gguf'), rnd(1500000, 2)); fs.writeFileSync(path.join(src, 'c.txt'), 'слова\n');
+  const mk = (v, limit, base) => execFileSync('python3', [path.join(__dirname, '../tools/packs.py'), out, 'proba', 'Проба', String(v), base, ...['a.onnx', 'b.gguf', 'c.txt'].map((f) => path.join(src, f))], { env: Object.assign({}, process.env, { LIMIT: String(limit) }) }); mk(1, 1000000, 'p1'); mk(2, 1e9, 'p2');
+  const P = create({ root: () => root }), f = (n) => path.join(out, n); assert.deepStrictEqual(fs.readdirSync(out).sort(), ['p1-1.svetmodel', 'p1-2.svetmodel', 'p1-3.svetmodel', 'p2.svetmodel']); assert.strictEqual(P.dir('proba'), ''); assert.strictEqual(P.heads(out).length, 4);
+  let r = await P.install([f('p1-3.svetmodel'), f('p1-1.svetmodel')]); assert.deepStrictEqual(r.need.map((x) => x.parts), [[2]]); assert.strictEqual(P.dir('proba'), '');
+  const pr = []; r = await P.install([f('p1-2.svetmodel')], (x) => pr.push(x)); assert.strictEqual(r.done.length, 1); assert.strictEqual(pr[pr.length - 1], 1); const dir = P.dir('proba'); assert(dir); ['a.onnx', 'b.gguf', 'c.txt'].forEach((n) => assert(fs.readFileSync(path.join(dir, n)).equals(fs.readFileSync(path.join(src, n))), n)); assert.strictEqual(P.list()[0].v, 1);
+  const bad = fs.readFileSync(f('p2.svetmodel')); bad[bad.length - 5000] ^= 1; fs.writeFileSync(f('bad.svetmodel'), bad); await assert.rejects(P.install([f('bad.svetmodel')]), /повреждён/); fs.writeFileSync(f('cut.svetmodel'), bad.subarray(0, bad.length - 9000)); await assert.rejects(P.install([f('cut.svetmodel')]), /не до конца/); fs.writeFileSync(f('no.svetmodel'), 'просто текст просто текст'); await assert.rejects(P.install([f('no.svetmodel')]), /не файл моделей/);
+  assert.strictEqual(P.list()[0].v, 1, 'прежняя версия цела'); r = await P.install([f('p2.svetmodel')]); assert.strictEqual(P.list()[0].v, 2); fs.truncateSync(path.join(P.dir('proba'), 'a.onnx'), 10); assert.strictEqual(P.dir('proba'), '', 'испорченная папка не подключается'); P.remove('proba'); assert.strictEqual(P.list().length, 0);
+  fs.rmSync(d, { recursive: true, force: true }); console.log('файлы моделей: OK');
+})().catch((e) => { console.error(e); process.exit(1); });
