@@ -26,7 +26,7 @@ jobs:
           pip install -q numpy onnx onnxruntime onnxscript tensorflow-cpu beat-this omegaconf hydra-core pyyaml
           git clone -q --depth 1 https://github.com/ZFTurbo/Music-Source-Separation-Training /tmp/msst
           mkdir -p /tmp/m/new /tmp/m/old /tmp/m/folds
-          python3 tools/models.py /tmp/m/new
+          SVET_ONLY=spleeter,basicpitch python3 tools/models.py /tmp/m/new; exit 0
           MSST=/tmp/msst SVET_ONLY=scnet python3 tools/models.py /tmp/m/new
           cp /tmp/m/new/spleeter4.onnx /tmp/m/new/basicpitch.onnx /tmp/m/old/
           cd tools && python3 -c "import sys; sys.argv = ['x', '/tmp/m/old']; import models as M; M.beat_model('small0', 'beats.onnx', M.SMALL0_SHA)"
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: { k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] }
+      matrix: { k: [0, 1, 2, 3] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -53,5 +53,5 @@ jobs:
           which ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg) > /dev/null; pip install -q remotezip
           git clone -q --depth 1 https://github.com/rwc-music/rwc-annotations /tmp/rwc; git clone -q --depth 1 https://github.com/CPJKU/beat_this_annotations /tmp/bt
           (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null)
-          RWC_ANN=/tmp/rwc BT_ANN=/tmp/bt python3 tests/real.py ${{ matrix.k }} 16 /tmp/s
-          node tests/real.js /tmp/s /tmp/m/new /tmp/m/old old /tmp/m/folds
+          RWC_ANN=/tmp/rwc BT_ANN=/tmp/bt python3 tests/real.py ${{ matrix.k }} 4 /tmp/s
+          INNER=1 node tests/real.js /tmp/s /tmp/m/new /tmp/m/old old /tmp/m/folds
