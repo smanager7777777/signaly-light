@@ -17,25 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - id: p
         run: node -e 'const p=require("./tests/real-plan.json"); console.log("k="+JSON.stringify(p.k)+"\nn="+p.n+"\no="+JSON.stringify(p.only||"sep,md,sf,adt,f0"))' >> "$GITHUB_OUTPUT"
-  weights:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/cache@v4
-        id: c
-        with: { path: /tmp/w, key: real-weights-11 }
-      - name: Веса — у авторов
-        if: steps.c.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p /tmp/w && cd /tmp/w; g() { curl -sSfL --retry 4 -o "$1" "$2"; }
-          Z=https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.15; g scnet_xl.yaml $Z/config_musdb18_scnet_xl_more_wide_v5.yaml; g scnet_xl.ckpt $Z/model_scnet_ep_36_sdr_10.0891.ckpt
-          for i in run1 fold0 fold1 fold2 fold3 fold4 fold5 fold6 fold7; do g md_$i.ckpt https://github.com/fosfrancesco/md_beat_this/releases/download/v1.0/$i.ckpt; done
-          H=https://huggingface.co; g msd_stats.json $H/minzwon/MusicFM/resolve/main/msd_stats.json; g pretrained_msd.pt $H/minzwon/MusicFM/resolve/main/pretrained_msd.pt; g SongFormer.safetensors $H/ASLP-lab/SongFormer/resolve/main/SongFormer.safetensors
-          g rmvpe.zip https://github.com/yxlllc/RMVPE/releases/download/230917/rmvpe.zip && unzip -q rmvpe.zip && mv model.pt rmvpe.pt && rm rmvpe.zip
-          ls -la; sha256sum *; df -h / | tail -1
-      - uses: actions/upload-artifact@v4
-        with: { name: real-weights, path: /tmp/w, if-no-files-found: error, retention-days: 3, compression-level: 0 }
   measure:
-    needs: [plan, weights]
+    needs: [plan]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -49,18 +32,14 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/cache/restore@v4
         with: { path: windows/models, key: "models-${{ hashFiles('tools/models.py') }}", fail-on-cache-miss: true }
-      - uses: actions/download-artifact@v4
-        with: { name: real-weights, path: /tmp/w }
       - name: Подготовка
         run: |
           which ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg) > /dev/null
-          pip install -q torch torchaudio torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install -q numpy soxr soundfile librosa einops pyyaml omegaconf safetensors transformers==4.51.1 x-transformers nnAudio muq remotezip https://github.com/CPJKU/beat_this/archive/main.zip https://github.com/fosfrancesco/md_beat_this/archive/main.zip
-          mkdir -p /tmp/src && cd /tmp/src; c() { git clone -q --depth 1 https://github.com/$1 $2; }; c ZFTurbo/Music-Source-Separation-Training msst; c xavriley/ADTOF-pytorch ADTOF-pytorch; c yxlllc/RMVPE RMVPE; c minzwon/musicfm musicfm; c ASLP-lab/SongFormer SongFormer; c rwc-music/rwc-annotations rwc; c CPJKU/beat_this_annotations bt; c fosfrancesco/md_beat_this md
+          pip install -q numpy soxr soundfile remotezip
+          mkdir -p /tmp/src && cd /tmp/src; c() { git clone -q --depth 1 https://github.com/$1 $2; }; c rwc-music/rwc-annotations rwc; c CPJKU/beat_this_annotations bt; c fosfrancesco/md_beat_this md
           cd "$GITHUB_WORKSPACE/windows" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null
       - name: Разобрать настоящие записи
         run: |
-          export ONLY=${{ fromJSON(needs.plan.outputs.o) }} IDS=tests/real-ids.txt RWC_ANN=/tmp/src/rwc BT_ANN=/tmp/src/bt MD_FOLDS=/tmp/src/md/results/cv_folds.tsv
+          export IDS=tests/real-ids.txt RWC_ANN=/tmp/src/rwc BT_ANN=/tmp/src/bt MD_FOLDS=/tmp/src/md/results/cv_folds.tsv
           python3 tests/real.py ${{ matrix.k }} ${{ needs.plan.outputs.n }} /tmp/s
-          python3 -W ignore tests/real-new.py /tmp/s /tmp/w /tmp/src
-          node tests/real-xl.js /tmp/s windows/models
+          INNER=1 node tests/real.js /tmp/s windows/models windows/models . 
