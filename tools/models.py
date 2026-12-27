@@ -104,14 +104,16 @@ def parts():
     with zipfile.ZipFile(p) as z: z.extractall(d)
     import math
     def _n(x, i): return torch._shape_as_tensor(x)[i]
+    memo = {} # окна общие для всех слоёв с тем же шагом: меньше узлов — сеть грузится в разы быстрее
     def win(t, k, dl): # индексы соседей и смещений [T, k]; у краёв окно сдвигается внутрь (natten_cpu_commons.h)
-        fl = lambda x: torch.div(x, dl, rounding_mode='floor'); r = k // 2; i = torch.arange(t); m = i - fl(i) * dl; a = fl(t) * dl; b = t - a; lo = (i - r * dl) < 0; hi = (i + r * dl) >= t
-        st = torch.where(lo, m, torch.where(hi, torch.where(m < b, a + m - 2 * r * dl, a + m - k * dl), i - r * dl)); pb = torch.where(lo, k - 1 - fl(i), torch.where(hi, fl(t - i - 1), torch.full_like(i, r))); q = torch.arange(k)
-        return st[:, None] + q * dl, pb[:, None] + q
+        if dl in memo: return memo[dl]
+        fl = lambda x: torch.div(x, dl, rounding_mode='trunc'); r = k // 2; i = torch.arange(t); m = i - fl(i) * dl; a = fl(t) * dl; b = t - a; lo = (i - r * dl) < 0; hi = (i + r * dl) >= t # числа не отрицательные
+        st = torch.where(lo, m, torch.where(hi, torch.where(m < b, a + m - 2 * r * dl, a + m - k * dl), i - r * dl)); pb = torch.where(lo, k - 1 - fl(i), torch.where(hi, fl(torch.clamp(t - i - 1, min=0)), torch.full_like(i, r))); q = torch.arange(k)
+        memo[dl] = (st[:, None] + q * dl, pb[:, None] + q); return memo[dl]
     def att1(q, k, v, rpb, ks, dl): # по времени: q, k, v — [N, H, T, D]
         D = q.shape[3]; w, p = win(_n(q, 2), ks, dl); kv = torch.cat([k, v], -1)[:, :, w]; a = torch.softmax(torch.matmul(kv[..., :D], q.unsqueeze(-1)).squeeze(-1) + rpb[:, p], -1); return torch.matmul(a.unsqueeze(-2), kv[..., D:]).squeeze(-2)
     def att2(q, k, v, rpb, ks, dl): # по дорожкам и времени: [N, H, K, T, D], дорожек (с добивкой) ровно ks — окно по ним всегда целиком
-        N, H, K, D = q.shape[0], q.shape[1], q.shape[2], q.shape[4]; w, p = win(_n(q, 3), ks, dl); ph = win(torch.tensor(K), ks, 1)[1]; assert K == ks and dl == 1
+        N, H, K, D = q.shape[0], q.shape[1], q.shape[2], q.shape[4]; w, p = win(_n(q, 3), ks, dl); ph = torch.tensor([[ks - 1 - i + j for j in range(ks)] for i in range(ks)]); assert K == ks and dl == 1
         g = lambda x: x.permute(0, 1, 3, 2, 4).flatten(3)[:, :, w].reshape(N, H, -1, ks, K, D).transpose(3, 4).reshape(N, H, -1, K * ks, D)
         s = torch.matmul(q.permute(0, 1, 3, 2, 4), g(k).transpose(-1, -2)) + rpb[:, ph][:, :, :, p].permute(0, 3, 1, 2, 4).flatten(3, 4); return torch.matmul(torch.softmax(s, -1), g(v)).permute(0, 1, 3, 2, 4)
     def fwd(s, h, output_attentions=False):
@@ -128,7 +130,7 @@ def parts():
         class W(torch.nn.Module):
             def __init__(s): super().__init__(); s.m = m
             def forward(s, x): a = s.m(x); return a.logits_section, a.logits_function
-        w = W().eval(); f = os.path.join(out, 'parts%d.onnx' % i)
+        w = W().eval(); f = os.path.join(out, 'parts%d.onnx' % i); w.register_forward_pre_hook(lambda *_: memo.clear())
         with torch.inference_mode():
             torch.onnx.export(w, (mk(10240),), f, input_names=['spec'], output_names=['section', 'function'], opset_version=17, dynamo=False, dynamic_axes={'spec': {2: 't'}, 'section': {1: 't'}, 'function': {2: 't'}}); w.eval(); x = mk(13013); a = w(x)
         q = onnx.load(f)
