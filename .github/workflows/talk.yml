@@ -35,7 +35,7 @@ jobs:
       - name: Модель телефона
         run: |
           lscpu | grep -E 'Model name|^CPU\(s\)'; mkdir -p /tmp/l /tmp/m; curl -sSfL "$LLAMA-android-arm64.tar.gz" | tar -xz -C /tmp/l
-          docker create --name termux termux/termux-docker:aarch64 > /dev/null; sudo docker cp termux:/system / ; ls /system/bin/linker64 /system/lib64 | head -20
+          docker create --name termux termux/termux-docker:aarch64 > /dev/null 2>&1; docker export termux > /tmp/t.tar; tar -tvf /tmp/t.tar | grep -E 'linker64|/libc\.so|/libdl\.so|libm\.so' | head -12; tar -tf /tmp/t.tar | cut -d/ -f1 | sort | uniq -c | head -30; T=$(tar -tf /tmp/t.tar | cut -d/ -f1 | sort -u | grep -E '^(system|apex|linkerconfig|vendor)$'); sudo tar -xf /tmp/t.tar -C / $T; ls -la /system/bin/linker64 || true
           curl -sSfL --retry 3 -o /tmp/m/Qwen3.5-2B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf; sha256sum /tmp/m/*
           D="$(dirname "$(find /tmp/l -name llama-server | head -1)")"; LD_LIBRARY_PATH="$D" "$D/llama-server" --version || true
           curl -sSfL -o /tmp/json.jar https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar; S=android/native/app/src/main/java/com/signaly/svet; mkdir -p /tmp/j; javac -d /tmp/j -cp /tmp/json.jar $S/Llm.java tests/java/LlmTest.java
