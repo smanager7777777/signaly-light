@@ -45,7 +45,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install -q numpy onnx onnxruntime tensorflow-cpu beat-this
+          pip install -q numpy onnx onnxruntime onnxscript tensorflow-cpu beat-this omegaconf hydra-core
           python3 tools/models.py
       - uses: actions/upload-artifact@v4
         with: { name: models, path: windows/models, if-no-files-found: error }
