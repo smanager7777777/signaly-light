@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 15
+      max-parallel: 17
       matrix: { k: '${{ fromJSON(needs.plan.outputs.k) }}' }
     steps:
       - uses: actions/checkout@v4

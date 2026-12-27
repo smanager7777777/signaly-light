@@ -70,7 +70,7 @@ class SF:
 # ---------- удары: ADTOF Frame-RNN, 100 кадров/с: бочка, малый, томы, хай-хэт, тарелки ----------
 class ADT:
     def __init__(s):
-        sys.path.insert(0, S + '/ADTOF-pytorch/src'); pm = types.ModuleType('pretty_midi'); pm.PrettyMIDI = object; sys.modules.setdefault('pretty_midi', pm); import adtof_pytorch.model as M, adtof_pytorch.audio as A
+        sys.path.insert(0, S + '/ADTOF-pytorch/src'); pm = types.ModuleType('pretty_midi'); pm.PrettyMIDI = object; sys.modules.setdefault('pretty_midi', pm); import adtof_pytorch.model as M, adtof_pytorch.audio as A; sys.modules.pop('pretty_midi', None) # пустышка дальше мешает transformers
         s.p = A.create_adtof_processor(); s.m = M.create_frame_rnn_model(s.p.get_n_bins()); s.m.eval(); c = torch.load(S + '/ADTOF-pytorch/src/adtof_pytorch/data/adtof_frame_rnn_pytorch_weights.pth', map_location='cpu', weights_only=True); s.m.load_state_dict(c['model_weights'], strict=True)
     def __call__(s, mono44):
         f = s.p.apply_filterbank(s.p.compute_stft(mono44)).T; y = s.m(torch.from_numpy(f)[None, :, :, None])[0].numpy(); return [q8(v, 127) for v in y.T]
@@ -90,7 +90,11 @@ class F0:
 with torch.inference_mode():
     songs = json.load(open(d + '/songs.json')); T = {}
     def mk(k, f):
-        if k in ONLY and k not in T: t = time.time(); T[k] = f(); print('загрузка', k, round(time.time() - t, 1), 'с', flush=True)
+        if k in ONLY and k not in T:
+            t = time.time(); T[k] = None
+            try: T[k] = f()
+            except Exception as e: import traceback; print('загрузка', k, 'ОШИБКА', repr(e)[:300]); traceback.print_exc()
+            print('загрузка', k, round(time.time() - t, 1), 'с', flush=True)
         return T.get(k)
     for g in songs:
         o = {'id': g['id'], 'sec': {}}; x = rd(g['wav']); mono = x.mean(0)
@@ -106,6 +110,6 @@ with torch.inference_mode():
         if mk('adt', ADT):
             o['adt'] = run('adt', lambda: T['adt'](mono))
             if st: o['adtd'] = run('adtd', lambda: T['adt'](st['drums']))
-        if mk('f0', F0) and st: o['f0'] = run('f0', lambda: T['f0'](st['vocals']))
+        if mk('f0', F0) and st: o['f0'] = run('f0', lambda: T['f0'](st['vocals'])); o['f0b'] = run('f0b', lambda: T['f0'](st['bass']))
         if mk('sf', SF): o['sf'] = run('sf', lambda: T['sf'](mono))
         import resource; o['mem'] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576, 1); json.dump(o, open(f"{d}/{g['id']}.json", 'w')); print(g['id'], round(x.shape[1] / 44100), 'с', o['sec'], 'память', o['mem'], 'ГБ', flush=True)
