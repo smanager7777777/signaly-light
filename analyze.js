@@ -216,10 +216,25 @@
       let mn = 1e9; for (let k = 12; k < 45; k++) mn = Math.min(mn, hi[Math.min(F - 1, q.i + k)]);
       if (a > 0.35 * hs && a > 2.7 * b && mn > 0.18 * hs && hi[Math.min(F - 1, q.i + 1)] > 0.6 * hs) { lastC = q.i; res.cym.push([Math.round(q.t), 1200, Math.round(clamp(60 + 40 * (a / hs - 0.35), 40, 100)), -1, Math.round(clamp(30 * a / b, 40, 100))]); }
     });
+    if (o.hits) { // удары — от нейросети, сила — по звуку барабанной дорожки
+      const q = pickHits(o.hits), band = { kick: [0, 4], snare: [4, 19], hat: [16, NB], tom: [3, 7], cym: [16, NB] }, dur = { tom: 120, cym: 1200 }, k = FPS / (o.hits.fps || 100);
+      Object.keys(q).forEach((n) => { const e = q[n].map(([i]) => { let m = 0; for (let z = 0; z <= 3; z++) m = Math.max(m, eb(Math.round(i * k) + z, band[n][0], band[n][1])); return m; }), top = pctl(e, 0.85) || 1; res[n] = q[n].map(([i, a], x) => [Math.round(i * 1000 / (o.hits.fps || 100)), dur[n] || 60, Math.round(clamp(100 * Math.pow(e[x] / (top * 1.15), 0.8), 8, 100)), -1, Math.round(clamp(40 + 75 * a, 40, 100))]); });
+    }
     // общая огибающая атак для долей
     const odf = new Float32Array(F);
     for (let f = 0; f < F; f++) { let s = 0; for (let b = 0; b < NB; b++) s += G[f * NB + b] * (b < 5 ? 1.6 : 1); odf[f] = s; }
     return { ev: res, odf, act: A, bands: D, ref, raw };
+  }
+
+  // удары из ответа нейросети (ADTOF: бочка, малый, томы, хай-хэт, тарелки — уверенность в каждом кадре) → [[кадр, уверенность]…].
+  // Пороги подобраны на настоящих записях (16, Свет-11): доля от уверенных ударов самого трека. «hat» — хай-хэт и райд вместе; «cym» — крэш: тарелка, перед которой 0,4 с не было другой
+  function pickHits(h) {
+    const fps = h.fps || 100, pk = (a, th) => { const p = []; for (let i = 0; i < a.length; i++) if (a[i] >= th && a[i] >= (i ? a[i - 1] : -1) && a[i] > (i + 1 < a.length ? a[i + 1] : -1)) { const q = p[p.length - 1]; if (q && i - q[0] < 2) { if (a[i] > q[1]) p[p.length - 1] = [i, a[i]]; } else p.push([i, a[i]]); } return p; };
+    const rel = (a, k, lo) => { const p = pk(a, 0.05), top = p.length ? pctl(p.map((q) => q[1]), 0.9) : 1; return pk(a, Math.max(lo, k * top)); };
+    const [k, s, t, hh, cy] = h.act, out = { kick: rel(k, 0.25, 0.1), snare: rel(s, 0.35, 0.1), tom: pk(t, 0.32) }, near = pk(cy, 0.15); let j = 0, last = -1e9;
+    const m = rel(hh, 0.25, 0.05).concat(pk(cy, 0.25)).sort((x, y) => x[0] - y[0]), hat = []; m.forEach((q) => { const z = hat[hat.length - 1]; if (z && q[0] - z[0] < 3) { if (q[1] > z[1]) hat[hat.length - 1] = q; } else hat.push(q); }); out.hat = hat;
+    out.cym = pk(cy, 0.3).filter((q) => { while (j < near.length && near[j][0] < q[0]) last = near[j++][0]; return q[0] - last >= 0.4 * fps; });
+    return out;
   }
 
   // ---------- 2. доли: темп меняется, цепочка — лучшая по всему треку ----------
@@ -526,7 +541,7 @@
     const sr = a.sr, mix = midOf(a), len = Math.round(mix.length / sr * 1000), ST = o.stems || null;
     if (len < 1000) throw new Error('звук короче секунды');
     stage(0, 0.3, 'Ударные'); await tick(0);
-    const dr = await drums(ST ? ST.drums : mix, sr, { stem: !!ST, drumFloor: ST ? 0.16 : 0.22 }, tick);
+    const dr = await drums(ST ? ST.drums : mix, sr, { stem: !!ST, drumFloor: ST ? 0.16 : 0.22, hits: ST && o.hits }, tick);
     let full = dr; if (ST) { stage(0.3, 0.4, 'Атаки'); const D = await drumBands(mix, sr, tick), g = rise(D); const odf = new Float32Array(D.F); for (let f = 0; f < D.F; f++) for (let b = 0; b < D.NB; b++) odf[f] += g.G[f * D.NB + b] * (b < 5 ? 1.6 : 1); full = { bands: D, odf, G: g.G }; } else full = { bands: dr.bands, odf: dr.odf, G: rise(dr.bands).G };
     stage(0.4, 0.45, 'Доли и такты'); await tick(0);
     if (o.beats && o.beats.beats.length > 4) o.beats = { beats: snapBeats(o.beats.beats, full.odf), downbeats: o.beats.downbeats };
@@ -573,7 +588,7 @@
     return r.score;
   }
 
-  const Analyze = { CUT, NN, VERSION, analyze, structure, snapBeats, midOf, drums, beatTrack, resample, stft, pitchMap, harmonicOnly, line, notesOf, median, pctl };
+  const Analyze = { pickHits, CUT, NN, VERSION, analyze, structure, snapBeats, midOf, drums, beatTrack, resample, stft, pitchMap, harmonicOnly, line, notesOf, median, pctl };
   if (typeof module !== 'undefined' && module.exports) module.exports = Analyze;
   else root.Analyze = Analyze;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

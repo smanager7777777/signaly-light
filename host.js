@@ -16,7 +16,7 @@
   const P = cap ? (cap.registerPlugin ? cap.registerPlugin('Svet') : cap.Plugins.Svet) : null;
   const store = { getItem: (k) => root.localStorage.getItem(k), setItem: (k, v) => root.localStorage.setItem(k, v), removeItem: (k) => root.localStorage.removeItem(k) };
   const libSubs = [], busSubs = [];
-  let chan = null, aiProgress = null; if (el && el.onAi) el.onAi((x) => { if (aiProgress) aiProgress(x.p, x.w); });
+  let chan = null, aiProgress = null; if (el && el.onAi) el.onAi((x) => { if (aiProgress) aiProgress(x.p, x.w, x.gpu); });
   if (!el && !cap && root.BroadcastChannel) { try { chan = new root.BroadcastChannel('svet'); chan.onmessage = (e) => busSubs.slice().forEach((s) => s.fn(e.data)); } catch (e) { chan = null; } }
 
   // двоичное ↔ base64 кусками (мост Capacitor передаёт только текст)
@@ -108,6 +108,8 @@
     udp: el && el.udp ? (ip, port, bytes) => el.udp(ip, port, bytes) : cap ? (ip, port, bytes) => { P.udp({ ip, port, data: b64(bytes) }); } : null,
     // нейросетевой разбор трека (music-ai.js): отдельный процесс программы
     ai: el && el.ai ? { info: () => el.ai('info'), run: (a, fn) => { aiProgress = fn; return el.ai('run', a).finally(() => { aiProgress = null; }); }, stop: () => el.ai('stop') } : null,
+    // файлы моделей (models-ui.js): подключённые, найденные в «Загрузках», выбрать и подключить
+    models: el && el.models ? { list: () => el.models('list'), found: () => el.models('found'), pick: () => el.models('pick'), install: (p) => el.models('install', p), remove: (id) => el.models('remove', id), page: (u) => el.models('page', u), onProgress: (f) => el.onModels(f) } : null,
     // куда сейчас идёт звук (сдвиг света помнится отдельно для каждого вывода); '' — узнать нельзя
     audioOut: cap ? () => P.audioOut().then((r) => r.name || '').catch(() => '') : null,
     // сообщения между пультом, редактором и «Музыкой»: {type: 'stop' (аварийная кнопка), 'take' (начался другой показ), 'music' (изменились наборы)}

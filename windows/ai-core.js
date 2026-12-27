@@ -7,17 +7,20 @@
  *   basicpitch.onnx  Basic Pitch (Spotify, Apache-2.0): ноты с высотой
  *   beats0–2.onnx    Beat This! final (JKU Linz, MIT): доли и такты, три сети сразу; нет файлов — доли считает analyze.js
  *   parts0–7.onnx    All-In-One (Taejun Kim, MIT): границы и вид частей, восемь малых сетей; нет файлов — части считает analyze.js
- *   scnet.onnx       SCNet (starrytong) вместо Spleeter — только если файл положили сами (16, раздел 7)
+ * Точные модели (Свет-11) — отдельный файл «Модели музыки», папка fine; нет их — всё работает на прежних:
+ *   scnet_a, b0–b3, c.onnx  SCNet XL IHF (starrytong, ZFTurbo): разделение чище; шесть файлов по порядку, вместе — одна сеть (tools/models.py)
+ *   adtof.onnx              ADTOF (M. Zehren, CC BY-NC-SA 4.0): удары по дорожке барабанов
  *
- * createAi({ort, dir, threads}) → {analyze({L, R, sr, key, name}, {progress, cancelled, stems}) → партитура, info}
+ * createAi({ort, dir, fine, threads, gpu}) → {analyze({L, R, sr, key, name}, {progress, cancelled, stems}) → партитура, info}
+ *   gpu: {try: [номера видеокарт]} — считать разделение на видеокарте (DirectML): перед работой сверка с процессором; не вышло, медленнее, мало памяти — процессор
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 let Analyze, Grid;
 try { Analyze = require('./analyze.js'); Grid = require('./grid.js'); } catch (e) { Analyze = require('../analyze.js'); Grid = require('../grid.js'); }
-const VERSION = 2;
-const NEED = ['spleeter4.onnx', 'basicpitch.onnx'], BEATS = ['beats0.onnx', 'beats1.onnx', 'beats2.onnx'], PARTS = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 'parts' + i + '.onnx'), OPT = BEATS.concat(PARTS);
+const VERSION = 2, FINE_VERSION = 3; // партитура: ev = версия × 100 + версия analyze.js; с точными моделями — 3
+const NEED = ['spleeter4.onnx', 'basicpitch.onnx'], BEATS = ['beats0.onnx', 'beats1.onnx', 'beats2.onnx'], PARTS = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 'parts' + i + '.onnx'), OPT = BEATS.concat(PARTS), SEP = ['a', 'b0', 'b1', 'b2', 'b3', 'c'].map((k) => 'scnet_' + k + '.onnx'), HITS = 'adtof.onnx';
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 function plan(n) {
@@ -33,10 +36,12 @@ function fft({ n, rev, cos, sin, re, im }) {
 
 function createAi(o) {
   const ort = o.ort, dir = o.dir, sess = {};
-  const have = (f) => fs.existsSync(path.join(dir, f));
+  const at = (f) => (o.fine && fs.existsSync(path.join(o.fine, f)) ? path.join(o.fine, f) : path.join(dir, f)), have = (f) => fs.existsSync(at(f));
+  const note = { low: '', fine: false }; // чем разобран последний трек
+  const gpu = { on: false, last: false, ok: false, id: -1, why: o.gpu ? '' : 'не искала', ms: 0, cpuMs: 0 };
   const arena = !!o.arena; // общий запас памяти: быстрее процентов на десять, но памяти вдвое больше (1,3 ГБ против 0,6 на трек в 4 минуты)
   const free = async (f) => { const s = sess[f]; delete sess[f]; if (s) try { await s.release(); } catch (e) { /* уже закрыта */ } }; // модели — по очереди: вместе не нужны, а память занимают
-  const ses = async (f) => sess[f] || (sess[f] = await ort.InferenceSession.create(path.join(dir, f), { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 0, graphOptimizationLevel: 'all', enableCpuMemArena: arena, enableMemPattern: arena })); // запас растёт вдвое кусками до 2 ГБ: в Electron для Linux процесс на этом падает (Свет-10)
+  const ses = async (f) => sess[f] || (sess[f] = await ort.InferenceSession.create(at(f), { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 0, graphOptimizationLevel: 'all', enableCpuMemArena: arena, enableMemPattern: arena })); // запас растёт вдвое кусками до 2 ГБ: в Electron для Linux процесс на этом падает (Свет-10)
 
   // ---------- разделение: маски Spleeter на спектр смеси ----------
   async function separate(a, tick) {
@@ -71,19 +76,47 @@ function createAi(o) {
     return out;
   }
 
-  // ---------- разделение: SCNet (спектр 4096/1024 без окна, куски по 11 с внахлёст наполовину) ----------
-  async function separateSc(a, tick) {
-    const N = 4096, H = 1024, T = 476, S = N / 2 + 1, len = a.L.length, L = a.L, R = a.R || a.L, P = plan(N), s = await ses('scnet.onnx'), names = ['drums', 'bass', 'other', 'vocals'], M = (T - 1) * H, st = M / 2 | 0, out = {}, W = new Float32Array(len), inp = new Float32Array(4 * S * T), half = N / 2;
+  // ---------- точное разделение: SCNet XL (спектр 4096/1024 без окна, куски по 11 с, соседние перекрываются на четверть) ----------
+  // сеть — шесть файлов подряд; на видеокарте — те же файлы, счёт сверяется с процессором
+  async function chain(ss, spec, step) { // step(доля куска) — ход и отмена между частями сети
+    const T3 = (d, dims) => new ort.Tensor('float32', d, dims), r = await ss[0].run({ spec }); let x = r.x;
+    for (let i = 1; i < 5; i++) { if (step) await step(0.05 + (i - 1) * 0.22); const y = await ss[i].run({ x: T3(x.data, x.dims) }); x = y.y; }
+    if (step) await step(0.93); return (await ss[5].run({ x: T3(x.data, x.dims), s0: r.s0, s1: r.s1, s2: r.s2 })).stems.data;
+  }
+  const off = (a, b) => { let d = 0, m = 1e-9; for (let i = 0; i < a.length; i += 7) { d += Math.abs(a[i] - b[i]); m += Math.abs(b[i]); } return d / m; };
+  async function drop(l) { for (const x of l) try { await x.release(); } catch (e) { /* уже закрыта */ } }
+  async function gpuSet(id) { const l = []; try { for (const f of SEP) l.push(await ort.InferenceSession.create(at(f), { executionProviders: [{ name: 'dml', deviceId: id }], graphOptimizationLevel: 'all', enableMemPattern: false, enableCpuMemArena: false, executionMode: 'sequential' })); return l; } catch (e) { await drop(l); throw e; } }
+  // самая быстрая из видеокарт, которая считает верно; сверка — на настоящем куске трека
+  async function pickGpu(spec, cpu) {
+    if (!o.gpu) return null;
+    if (gpu.id >= 0 && gpu.ok) try { const l = await gpuSet(gpu.id); gpu.on = true; return l; } catch (e) { gpu.ok = false; gpu.why = String(e.message || e).split('\n')[0].slice(0, 160); } // в этот раз уже проверена
+    const t0 = Date.now(), want = await chain(await cpu(), spec); gpu.cpuMs = Date.now() - t0; let best = null;
+    for (const id of o.gpu.try || [0]) {
+      let l = null; try { l = await gpuSet(id); await chain(l, spec); const t = Date.now(), y = await chain(l, spec), ms = Date.now() - t, e = off(y, want); if (!(e < 0.03)) { gpu.why = 'считает неверно (' + (100 * e).toFixed(0) + ' %)'; await drop(l); continue; } if (ms > gpu.cpuMs * 0.9) { gpu.why = 'медленнее процессора'; await drop(l); continue; } if (best && best.ms <= ms) { await drop(l); continue; } if (best) await drop(best.l); best = { l, id, ms }; } catch (err) { if (l) await drop(l); gpu.why = gpu.why || String(err.message || err).split('\n')[0].slice(0, 160); }
+    }
+    if (best) { gpu.on = gpu.ok = true; gpu.id = best.id; gpu.ms = best.ms; gpu.why = ''; } return best && best.l;
+  }
+  async function separateXl(a, tick) {
+    const N = 4096, H = 1024, T = 476, S = N / 2 + 1, len = a.L.length, L = a.L, R = a.R || a.L, P = plan(N), names = ['drums', 'bass', 'other', 'vocals'], M = (T - 1) * H, pad = M / 4 | 0, st = M - pad, out = {}, W = new Float32Array(len), half = N / 2; let cpu = null, card = null;
+    const main = async () => cpu || (cpu = await (async () => { const l = []; for (const f of SEP) l.push(await ses(f)); return l; })());
     names.forEach((k) => { out[k] = new Float32Array(len); });
-    const env = new Float32Array(M), fade = new Float32Array(M); for (let f = 0; f < T; f++) for (let i = 0; i < N; i++) { const p = f * H - half + i; if (p >= 0 && p < M) env[p]++; } for (let i = 0; i < M; i++) fade[i] = Math.min(1, (Math.min(i, M - 1 - i) + 1) / st);
-    const cnt = Math.max(1, Math.ceil(len / st));
-    for (let c = 0; c < cnt; c++) {
-      const o0 = c * st - (st >> 1), at = (x, i) => { const p = o0 + (i < 0 ? -i : i >= M ? 2 * M - 2 - i : i); return p >= 0 && p < len ? x[p] : 0; };
+    const env = new Float32Array(M), fade = new Float32Array(M); for (let f = 0; f < T; f++) for (let i = 0; i < N; i++) { const p = f * H - half + i; if (p >= 0 && p < M) env[p]++; } for (let i = 0; i < M; i++) fade[i] = Math.min(1, (Math.min(i, M - 1 - i) + 1) / pad);
+    const cnt = Math.max(1, Math.ceil((len + pad) / st)), specOf = (o0) => {
+      const inp = new Float32Array(4 * S * T), at2 = (x, i) => { const p = o0 + (i < 0 ? -i : i >= M ? 2 * M - 2 - i : i); return p >= 0 && p < len ? x[p] : 0; };
       for (let f = 0; f < T; f++) {
-        for (let i = 0; i < N; i++) { const p = f * H - half + i; P.re[i] = at(L, p) / 64; P.im[i] = at(R, p) / 64; }
+        for (let i = 0; i < N; i++) { const p = f * H - half + i; P.re[i] = at2(L, p) / 64; P.im[i] = at2(R, p) / 64; }
         fft(P); for (let k = 0; k < S; k++) { const j = (N - k) & (N - 1), q = k * T + f; inp[q] = 0.5 * (P.re[k] + P.re[j]); inp[S * T + q] = 0.5 * (P.im[k] - P.im[j]); inp[2 * S * T + q] = 0.5 * (P.im[k] + P.im[j]); inp[3 * S * T + q] = 0.5 * (P.re[j] - P.re[k]); }
       }
-      const y = (await s.run({ spec: new ort.Tensor('float32', inp, [1, 4, S, T]) })).stems.data;
+      return new ort.Tensor('float32', inp, [1, 4, S, T]);
+    };
+    if (o.gpu) { // сверка — на самом громком куске: на тишине ошибка не видна
+      let bc = 0, bv = -1; for (let c = 0; c < cnt; c++) { let v = 0; for (let i = Math.max(0, c * st - pad); i < Math.min(len, c * st - pad + M); i += 97) v += Math.abs(L[i]); if (v > bv) { bv = v; bc = c; } }
+      await tick(0.001); card = await pickGpu(specOf(bc * st - pad), main); if (card) { for (const f of SEP) await free(f); cpu = null; }
+    }
+    for (let c = 0; c < cnt; c++) {
+      const o0 = c * st - pad, spec = specOf(o0), step = (p) => tick((c + p) / cnt); let y = null;
+      if (card) try { y = await chain(card, spec, step); } catch (e) { if (e.cancelled) { await drop(card); gpu.on = false; throw e; } gpu.on = gpu.ok = false; gpu.why = 'остановилась: ' + String(e.message || e).split('\n')[0].slice(0, 160); await drop(card); card = null; } // памяти не хватило — дальше процессор
+      if (!y) y = await chain(await main(), spec, step);
       for (let q = 0; q < 4; q += 2) { const A = q * 2 * S * T, B = (q + 1) * 2 * S * T, I = S * T, x = out[names[q]], z = out[names[q + 1]];
         for (let f = 0; f < T; f++) {
           for (let k = 0; k < S; k++) { const g = k * T + f, ar = y[A + g], ai = k && k < half ? y[A + I + g] : 0, br = y[B + g], bi = k && k < half ? y[B + I + g] : 0; P.re[k] = ar - bi; P.im[k] = -(ai + br); if (k && k < half) { P.re[N - k] = ar + bi; P.im[N - k] = -(-ai + br); } }
@@ -92,8 +125,20 @@ function createAi(o) {
       for (let i = 0; i < M; i++) { const w = o0 + i; if (w >= 0 && w < len) W[w] += fade[i]; }
       await tick((c + 1) / cnt);
     }
-    names.forEach((k) => { const x = out[k]; for (let i = 0; i < len; i++) x[i] /= W[i] || 1; });
+    if (card) await drop(card); gpu.last = gpu.on; gpu.on = false; names.forEach((k) => { const x = out[k]; for (let i = 0; i < len; i++) x[i] /= W[i] || 1; });
     return out;
+  }
+
+  // ---------- удары: ADTOF на барабанной дорожке (спектр как у madmom: окно 2048, шаг 441, 84 полосы, log10(1 + x)), 100 кадров/с ----------
+  let bank84 = null;
+  function filt84() {
+    if (bank84) return bank84; const ix = []; for (let f = 20; f <= 20000 * (1 + 1e-12); f *= Math.pow(2, 1 / 12)) { const x = f * 2048 / 44100, lo = Math.min(1023, Math.floor(x)), hi = Math.min(1023, lo + 1), i = x - lo <= hi - x || hi === lo ? lo : hi; if (!ix.length || i > ix[ix.length - 1]) ix.push(i); }
+    bank84 = []; for (let b = 0; b + 2 < ix.length; b++) { const l = ix[b], c = ix[b + 1], r = ix[b + 2], w = []; let sum = 0; if (r - l < 2) w.push([l, 1]); else for (let k = l; k < r; k++) { const v = k < c ? (k - l) / (c - l) : k === c ? 1 : (r - k) / (r - c); if (v > 0) w.push([k, v]); } w.forEach((x) => { sum += x[1]; }); w.forEach((x) => { x[1] /= sum; }); bank84.push(w); } return bank84;
+  }
+  async function hits(x, tick) { // → [бочка, малый, томы, хай-хэт, тарелки] — уверенность 0…1 в каждом кадре
+    const B = filt84(), NB = B.length, F = Math.floor(x.length / 441) + 1, X = new Float32Array(F * NB), Y = new Float32Array(F * NB); spec81(x, x, X, Y, B); const s = await ses(HITS), C = 6000, OV = 200, out = Array.from({ length: 5 }, () => new Float32Array(F));
+    for (let a = 0; a < F; a += C) { const p = Math.max(0, a - OV), z = Math.min(F, a + C + OV), r = (await s.run({ spec: new ort.Tensor('float32', X.slice(p * NB, z * NB), [1, z - p, NB, 1]) })).hits.data; for (let f = a; f < Math.min(F, a + C); f++) for (let k = 0; k < 5; k++) out[k][f] = r[(f - p) * 5 + k]; await tick(Math.min(1, (a + C) / F)); }
+    await free(HITS); return out;
   }
 
   // ---------- доли и такты ----------
@@ -124,12 +169,12 @@ function createAi(o) {
     if (bank81) return bank81; const ix = []; for (let q = Math.floor(Math.log2(30 / 440) * 12); q < Math.ceil(Math.log2(17000 / 440) * 12); q++) { const f = 440 * Math.pow(2, q / 12); if (f < 30 || f > 17000) continue; const x = f * 2048 / 44100, lo = Math.ceil(x) - 1, i = x - lo < lo + 1 - x ? lo : lo + 1; if (ix[ix.length - 1] !== i) ix.push(i); }
     bank81 = []; for (let b = 0; b + 2 < ix.length; b++) { const s = ix[b], c = ix[b + 1], e = ix[b + 2], w = []; let sum = 0; for (let k = s; k < e; k++) { const v = k < c ? (k - s) / (c - s) : 1 - (k - c) / (e - c); if (v > 0) { w.push([k, v]); sum += v; } } w.forEach((x) => { x[1] /= sum; }); bank81.push(w); } return bank81;
   }
-  function spec81(x, y, X, Y) { // две дорожки за одно преобразование; X, Y — [кадры × 81]
-    const n = 2048, P = plan(n), B = filt81(), F = X.length / 81, len = x.length, w = new Float64Array(n); for (let i = 0; i < n; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1));
+  function spec81(x, y, X, Y, bank) { // две дорожки за одно преобразование; X, Y — [кадры × полосы]
+    const n = 2048, P = plan(n), B = bank || filt81(), NB = B.length, F = X.length / NB, len = x.length, w = new Float64Array(n); for (let i = 0; i < n; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1));
     const m0 = new Float32Array(1024), m1 = new Float32Array(1024);
     for (let f = 0; f < F; f++) { const s = f * 441 - 1024; for (let i = 0; i < n; i++) { const p = s + i, ok = p >= 0 && p < len; P.re[i] = ok ? x[p] * w[i] : 0; P.im[i] = ok ? y[p] * w[i] : 0; } fft(P);
       for (let k = 0; k < 1024; k++) { const j = (n - k) & (n - 1); m0[k] = 0.5 * Math.hypot(P.re[k] + P.re[j], P.im[k] - P.im[j]); m1[k] = 0.5 * Math.hypot(P.im[k] + P.im[j], P.re[j] - P.re[k]); }
-      for (let b = 0; b < 81; b++) { let u = 0, v = 0; for (const [k, g] of B[b]) { u += g * m0[k]; v += g * m1[k]; } X[f * 81 + b] = Math.log10(1 + u); Y[f * 81 + b] = Math.log10(1 + v); } }
+      for (let b = 0; b < NB; b++) { let u = 0, v = 0; for (const [k, g] of B[b]) { u += g * m0[k]; v += g * m1[k]; } X[f * NB + b] = Math.log10(1 + u); Y[f * NB + b] = Math.log10(1 + v); } }
   }
   async function parts(st, tick) {
     const F = Math.ceil(st.bass.length / 441), MAX = 24000, OV = 6000, X = [0, 1, 2, 3].map(() => new Float32Array(F * 81)); spec81(st.bass, st.drums, X[0], X[1]); await tick(0.05); spec81(st.other, st.vocals, X[2], X[3]); await tick(0.1);
@@ -183,11 +228,16 @@ function createAi(o) {
 
   async function analyze(a, o2) {
     o2 = o2 || {}; let p0 = 0, p1 = 1, what = '';
-    const stage = (x, y, w) => { p0 = x; p1 = y; what = w; }, tick = async (p) => { if (o2.cancelled && o2.cancelled()) throw Object.assign(new Error('отменено'), { cancelled: true }); if (o2.progress) o2.progress(p0 + (p1 - p0) * p, what); await new Promise((r) => setImmediate(r)); };
+    let fit = (x) => x; const stage = (x, y, w) => { p0 = fit(x); p1 = fit(y); what = w; }, tick = async (p) => { if (o2.cancelled && o2.cancelled()) throw Object.assign(new Error('отменено'), { cancelled: true }); if (o2.progress) o2.progress(p0 + (p1 - p0) * p, what); await new Promise((r) => setImmediate(r)); };
     if (a.sr !== 44100) { const q = Analyze.resample(a.L, a.sr, 44100); a = Object.assign({}, a, { R: a.R ? Analyze.resample(a.R, a.sr, 44100) : null, L: q, sr: 44100 }); }
     // тихая запись — поднять до обычного уровня: сети учили на обычной громкости
     let pk = 0; for (let i = 0; i < a.L.length; i += 3) pk = Math.max(pk, Math.abs(a.L[i]), a.R ? Math.abs(a.R[i]) : 0); if (pk < 1e-4) return Analyze.analyze(a, o2);
-    const sc = have('scnet.onnx') && !o2.spleeter; stage(0, 0.3, 'Разделяю инструменты'); await tick(0); const g = 0.9 / pk, src = { L: a.L.map((v) => v * g), R: a.R ? a.R.map((v) => v * g) : null }, st = o2.given || await (sc ? separateSc : separate)(src, tick); await free(sc ? 'scnet.onnx' : 'spleeter4.onnx');
+    const g = 0.9 / pk, src = { L: a.L.map((v) => v * g), R: a.R ? a.R.map((v) => v * g) : null }; let xl = SEP.every(have) && !o2.base && !o.lite, st = o2.given || null, low = '';
+    if (!st && xl) { // точное разделение — самая долгая часть; не вышло (память) — прежнее
+      if (o.free && o.free() < 2.6e9) { xl = false; low = 'мало свободной памяти'; } else { p0 = 0; p1 = 0.72; what = 'Разделяю инструменты'; await tick(0); try { st = await separateXl(src, tick); } catch (e) { if (e.cancelled) throw e; xl = false; low = String(e.message || e).split('\n')[0].slice(0, 160); } for (const f of SEP) await free(f); }
+    }
+    if (!st) { stage(0, 0.3, 'Разделяю инструменты'); await tick(0); st = await separate(src, tick); await free('spleeter4.onnx'); } else fit = (x) => (x < 0.3 ? 0.72 : 0.72 + 0.4 * (x - 0.3));
+    note.low = low; note.fine = xl;
     const mix = new Float32Array(src.L.length); for (let i = 0; i < mix.length; i++) mix[i] = src.R ? 0.5 * (src.L[i] + src.R[i]) : src.L[i];
     let bt = null, pt = null; if (BEATS.some(have)) { stage(0.3, 0.52, 'Доли и такты'); await tick(0); bt = await beats(Analyze.resample(mix, 44100, 22050), tick); if (bt.beats.length < 8) bt = null; }
     if (PARTS.some(have)) { stage(0.52, 0.8, 'Части песни'); await tick(0); pt = await parts(st, tick); }
@@ -195,13 +245,13 @@ function createAi(o) {
     const nb = await at('bass', 0.8, 0.83, 'Ноты баса', { on: 0.45, fr: 0.25, minMs: 80, lo: 26, hi: 62 }), nv = await at('vocals', 0.83, 0.86, 'Ноты голоса', { on: 0.45, fr: 0.28, minMs: 100, lo: 40, hi: 88 }), no = await at('other', 0.86, 0.89, 'Ноты инструментов', { on: 0.5, fr: 0.3, minMs: 90, lo: 45, hi: 100 });
     // дорожка почти молчит — там только просочившееся чужое
     const lo = {}; Object.keys(st).forEach((k) => { lo[k] = loudness(st[k], 44100); }); const lm = loudness(mix, 44100), ref = pct(Array.from(lm.v), 0.9) || 1e-6, dead = (k) => pct(Array.from(lo[k].v), 0.95) < (k === 'drums' ? 0.22 : 0.045) * ref;
-    if (dead('drums')) st.drums.fill(0); // ударных нет: не искать их в просочившемся
+    let hit = null; if (dead('drums')) st.drums.fill(0); /* ударных нет: не искать их в просочившемся */ else if (xl && have(HITS)) { stage(0.89, 0.9, 'Удары'); hit = await hits(st.drums, tick); }
     const N = { bass: dead('bass') ? [] : mono(nb, lo.bass, { dir: -0.7, gate: 0.18 }), vocal: dead('vocals') ? [] : mono(nv, lo.vocals, { gate: 0.16 }), lead: dead('other') ? [] : mono(no, lo.other, { dir: 0.9, gate: 0.1, keep: 0.9 }) };
-    if (o2.stems) o2.stems(st, { nb, nv, no }, { bt, pt });
-    const s = await Analyze.analyze(Object.assign({}, a, { L: src.L, R: src.R }), { stems: st, beats: bt, parts: pt, notes: N, engine: 'ai', ev: VERSION * 100 + Analyze.VERSION, cancelled: o2.cancelled, progress: o2.progress ? (p, w) => o2.progress(0.89 + 0.11 * p, w) : null });
+    if (o2.stems) o2.stems(st, { nb, nv, no }, { bt, pt, hit });
+    const s = await Analyze.analyze(Object.assign({}, a, { L: src.L, R: src.R }), { stems: st, beats: bt, parts: pt, notes: N, hits: hit && { fps: 100, act: hit }, engine: 'ai', ev: (xl ? FINE_VERSION : VERSION) * 100 + Analyze.VERSION, cancelled: o2.cancelled, progress: o2.progress ? (p, w) => o2.progress(fit(0.9) + (1 - fit(0.9)) * p, w) : null });
     return s;
   }
   const missing = () => NEED.filter((f) => !have(f));
-  return { analyze, separate, separateSc, beats, parts, spec81, notes, missing, info: () => ({ missing: missing(), beats: BEATS.filter(have).length, parts: PARTS.filter(have).length, sep: have('scnet.onnx') ? 'scnet' : 'spleeter', version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
+  return { analyze, separate, separateXl, hits, beats, parts, spec81, notes, missing, gpu, note, info: () => ({ missing: missing(), beats: BEATS.filter(have).length, parts: PARTS.filter(have).length, fine: SEP.every(have) && have(HITS), gpu, note, version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
 }
-module.exports = { createAi, NEED, OPT, VERSION };
+module.exports = { createAi, NEED, OPT, SEP, HITS, VERSION, FINE_VERSION };

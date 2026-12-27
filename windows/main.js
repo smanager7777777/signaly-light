@@ -10,6 +10,7 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 const mdns = require('./mdns.js');
 const sender = require('./send.js');
+const packs = require('./modelpack.js').create({ root: () => path.join(app.getPath('userData'), 'models') });
 
 app.setAppUserModelId('com.signaly.svet');
 app.commandLine.appendSwitch('disable-features', 'LocalNetworkAccessChecks,CalculateNativeWinOcclusion');
@@ -123,26 +124,46 @@ const cmd = {
   open: (w, page) => { if (page in wins) openPage(page); },
 };
 // ---------- нейросетевой разбор (ai-proc.js): отдельный процесс, один трек за раз ----------
-const AI = { p: null, n: 0, wait: new Map(), web: null }, MODELS = path.join(__dirname, 'models').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+// упал сам — ещё раз попроще: видеокарта → процессор → запасной движок; что именно не вышло, помнится до следующей версии программы
+const AI = { p: null, n: 0, wait: new Map() }, UNPACK = (d) => path.join(__dirname, d).replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep), MODELS = UNPACK('models');
+const aiOff = (k) => { const x = conf().aiOff || {}; return x.v === app.getVersion() && x[k] ? x[k] : ''; };
+const aiMark = (k, why) => { const x = conf().aiOff || {}; setConf('aiOff', Object.assign(x.v === app.getVersion() ? x : { v: app.getVersion() }, { [k]: why })); };
+const aiMode = () => { const env = process.env.SVET_AI || '', web = env === 'wasm' || !!aiOff('native'), fine = packs.dir('muzyka'); return { dir: MODELS, fine, web, gpu: web || !fine || env === 'cpu' || process.platform !== 'win32' || aiOff('gpu') ? null : { try: [0, 1, 2] } }; };
 function aiProc() {
   if (AI.p) return AI.p;
-  if (AI.web == null) AI.web = process.env.SVET_AI === 'wasm' || conf().aiWeb === app.getVersion();
   const { utilityProcess } = require('electron');
-  AI.p = utilityProcess.fork(path.join(__dirname, 'ai-proc.js'), [], { serviceName: 'Свет — разбор музыки', stdio: 'ignore' });
-  AI.p.on('message', (m) => { const q = AI.wait.get(m.id); if (!q) return; if ('p' in m) { if (!q.w.isDestroyed()) q.w.webContents.send('svet:ai', { p: m.p, w: m.w }); return; } AI.wait.delete(m.id); if ('ok' in m) q.res(m.ok); else q.rej(Object.assign(new Error(m.err), { cancelled: m.cancelled })); if (q.idle) aiIdle(); });
-  AI.p.on('exit', (code) => { // упал сам — ещё раз, на запасном движке (ai-proc.js); снова упал — ошибка
-    AI.p = null; const l = [...AI.wait]; if (l.length && code !== 0 && !AI.web) { AI.web = true; setConf('aiWeb', app.getVersion()); l.forEach(([id, q]) => aiProc().postMessage({ id, cmd: q.what, dir: MODELS, web: true, a: q.a })); return; }
+  const p = AI.p = utilityProcess.fork(path.join(__dirname, 'ai-proc.js'), [], { serviceName: 'Свет — разбор музыки', stdio: 'ignore' }); AI.gpu = false;
+  p.on('message', (m) => { const q = AI.wait.get(m.id); if (!q) return; if ('p' in m) { AI.gpu = !!m.gpu; if (!q.w.isDestroyed()) q.w.webContents.send('svet:ai', { p: m.p, w: m.w, gpu: !!m.gpu }); return; } AI.wait.delete(m.id); AI.gpu = false; if ('ok' in m) q.res(m.ok); else q.rej(Object.assign(new Error(m.err), { cancelled: m.cancelled })); aiIdle(); });
+  p.on('exit', (code) => {
+    if (AI.p === p) AI.p = null; const l = [...AI.wait], mode = AI.mode || {};
+    if (l.length && code !== 0 && (mode.gpu || !mode.web)) { if (mode.gpu && l.some(([, q]) => q.what === 'run')) aiMark('gpu', 'разбор на видеокарте остановился'); else if (!mode.web) aiMark('native', 'обычный движок остановился'); l.forEach(([id, q]) => aiSend(id, q)); return; }
     AI.wait.clear(); l.forEach(([, q]) => q.rej(new Error('процесс разбора остановился (' + code + ')' + (require('os').freemem() < 1.5e9 ? ', мало свободной памяти — закройте лишние программы' : ''))));
   });
-  return AI.p;
+  return p;
 }
+function aiSend(id, q) { AI.mode = aiMode(); aiProc().postMessage(Object.assign({ id, cmd: q.what, a: q.a }, AI.mode)); }
 // модели занимают память: после паузы процесс закрывается, понадобится — запустится снова
 let aiT = null; function aiIdle() { clearTimeout(aiT); aiT = setTimeout(() => { if (AI.p && !AI.wait.size) AI.p.kill(); }, 60000); }
-cmd.ai = (w, what, a) => {
+// названия видеокарт — только для подписи и отчёта
+let cards = null; const cardNames = () => cards || (cards = new Promise((res) => { if (process.platform !== 'win32') { res([]); return; } require('child_process').execFile('powershell', ['-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-CimInstance Win32_VideoController).Name'], { windowsHide: true, timeout: 15000 }, (e, t) => res(e ? [] : String(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean))); }));
+cmd.ai = async (w, what, a) => {
   if (what === 'stop') { if (AI.p) AI.p.postMessage({ cmd: 'stop' }); return null; }
   if (what !== 'info' && what !== 'run') throw new Error('?');
-  clearTimeout(aiT); const id = ++AI.n;
-  return new Promise((res, rej) => { AI.wait.set(id, { res, rej, w, idle: true, what, a }); const p = aiProc(); p.postMessage({ id, cmd: what, dir: MODELS, web: AI.web, a }); });
+  clearTimeout(aiT); const id = ++AI.n, extra = async (i) => Object.assign(i, { cards: await cardNames(), gpuOff: aiOff('gpu') });
+  const r = await new Promise((res, rej) => { const q = { res, rej, w, what, a }; AI.wait.set(id, q); aiSend(id, q); });
+  if (what === 'info') return extra(r); await extra(r.info); return r;
+};
+// ---------- файлы моделей (modelpack.js): выбрать скачанное, собрать, проверить ----------
+let packBusy = false;
+cmd.models = async (w, what, a) => {
+  const found = () => { const l = packs.list(); return packs.heads(app.getPath('downloads')).filter((h) => !l.some((x) => x.id === h.id && x.v >= h.v)); };
+  if (what === 'list') return packs.list(); if (what === 'found') return found();
+  if (what === 'page') { if (/^https:\/\/github\.com\/smanager7777777\/signaly-light\/releases\//.test(a)) shell.openExternal(a); return null; }
+  if (what === 'remove') { if (AI.p) AI.p.kill(); packs.remove(String(a)); return null; }
+  if (what !== 'pick' && what !== 'install') throw new Error('?'); if (packBusy) throw new Error('уже подключаю'); let files = a;
+  if (what === 'pick') { const r = await dialog.showOpenDialog(w, { title: 'Файлы моделей', defaultPath: app.getPath('downloads'), filters: [{ name: 'Модели «Свет»', extensions: ['svetmodel'] }], properties: ['openFile', 'multiSelections'] }); if (r.canceled) return null; files = r.filePaths; }
+  else if (!Array.isArray(a) || !a.every((p) => found().some((h) => h.path === p) || (process.env.SVET_TEST && /\.svetmodel$/.test(p)))) throw new Error('файл не из «Загрузок»');
+  packBusy = true; try { return await packs.install(files, (p) => { if (!w.isDestroyed()) w.webContents.send('svet:models', p); }); } finally { packBusy = false; if (AI.p && !AI.wait.size) AI.p.kill(); }
 };
 app.on('will-quit', () => { if (AI.p) AI.p.kill(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
