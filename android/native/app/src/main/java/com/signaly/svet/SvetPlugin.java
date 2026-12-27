@@ -516,9 +516,17 @@ public class SvetPlugin extends Plugin {
         if (voice != null) voice.stop(); // в фоне Android микрофон не даёт
     }
 
+    /** Почему умная модель здесь не запустится; пусто — запустится. */
+    private String llmBad() {
+        if (!llm.can() || android.os.Build.VERSION.SDK_INT < 28) return "этот телефон её не запустит (нужен Android 9 и новее, 64 бита)";
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) getContext().getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(m);
+        return m.totalMem < 5_000_000_000L ? "телефону не хватает памяти (нужно от 6 ГБ)" : "";
+    }
+
     private File gguf() {
         File d = packs().dir(VOICE_PACK);
-        File[] l = d == null || !llm.can() ? null : d.listFiles((x, n) -> n.endsWith(".gguf"));
+        File[] l = d == null || !llmBad().isEmpty() ? null : d.listFiles((x, n) -> n.endsWith(".gguf"));
         return l == null || l.length == 0 ? null : l[0];
     }
 
@@ -548,6 +556,7 @@ public class SvetPlugin extends Plugin {
         switch (cmd) {
             case "info":
                 r.put("asr", voice.kind()).put("link", new JSObject().put("on", link.on()).put("name", link.name()).put("port", linkPort));
+                if (g == null && packs().dir(VOICE_PACK) != null) r.put("why", llmBad());
                 if (g != null) r.put("llm", new JSObject().put("by", "cpu").put("state", llm.step).put("load", llm.load));
                 break;
             case "begin": voice.begin(Boolean.TRUE.equals(call.getBoolean("always", false))); break;

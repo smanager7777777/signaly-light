@@ -29,4 +29,4 @@ for (const page of ['light.htm', 'editor.htm', 'mini.htm', 'music.htm']) {
 // процессу разбора (windows/ai-core.js) — те же модули
 for (const f of ['analyze.js', 'score.js', 'grid.js', 'talk.js', 'talk-ai.js']) fs.copyFileSync(path.join(root, f), path.join(root, 'windows', f));
 // Android открывает index.html
-fs.writeFileSync(path.join(root, 'android', 'www', 'index.html'), fs.readFileSync(path.join(out, 'light.htm')));
+fs.writeFileSync(path.join(root, 'android', 'www', 'index.html'), fs.readFileSync(path.join(out, 'light.htm'))); fs.copyFileSync(path.join(root, 'windows', 'LICENSES-VOICE.txt'), path.join(root, 'android', 'www', 'LICENSES-VOICE.txt'));

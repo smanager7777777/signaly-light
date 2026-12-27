@@ -10,6 +10,6 @@ const load = (u, p) => run('curl', ['-sSfL', '--retry', '5', '--retry-delay', '5
 load('https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/' + G + '.tar.bz2', path.join(tmp, 'g.tar.bz2')); run('tar', ['-xjf', path.join(tmp, 'g.tar.bz2'), '-C', tmp]); const g = ['encoder.int8.onnx', 'decoder.onnx', 'joiner.onnx', 'tokens.txt'].map((n) => path.join(tmp, G, n)); g.forEach((p) => console.log(path.basename(p), sha(p)));
 for (const id in LLM) {
   const [repo, name, pin] = LLM[id], p = path.join(tmp, name), info = await (await fetch('https://huggingface.co/api/models/' + repo + '/tree/main')).json(), want = pin || (info.find((f) => f.path === name) || { lfs: {} }).lfs.oid; load('https://huggingface.co/' + repo + '/resolve/main/' + name, p); const h = sha(p); console.log(name, fs.statSync(p).size, h); if (h !== want) throw new Error('отпечаток не сошёлся: ' + name + ' — ' + h + ', а должно быть ' + want);
-  run('python3', [path.join(here, 'packs.py'), out, id, id === 'golos-noutbuk' ? 'Модели голоса для ноутбука' : 'Модели голоса для телефона', '1', 'Svet-modeli-' + id, ...g, p]); fs.rmSync(p);
+  run('python3', [path.join(here, 'packs.py'), out, id, id === 'golos-noutbuk' ? 'Модели голоса для ноутбука' : 'Модели голоса для телефона', '1', 'Svet-modeli-' + id, ...g, p, path.join(here, '..', 'windows', 'LICENSES-VOICE.txt')]); fs.rmSync(p);
 }
 fs.rmSync(tmp, { recursive: true, force: true });

@@ -21,7 +21,8 @@
       "output": "out"
     },
     "extraFiles": [
-      "LICENSES.txt"
+      "LICENSES.txt",
+      "LICENSES-VOICE.txt"
     ],
     "files": [
       "main.js",
