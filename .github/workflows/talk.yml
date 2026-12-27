@@ -1,0 +1,56 @@
+# Голосовое управление: выбор моделей (Свет-11, С-110) — только по ветке talk-*; в релизы не входит. Итог — в журналах (строки DUMP, ИТОГ).
+name: talk
+on:
+  push:
+    branches: ['talk-*']
+permissions:
+  contents: read
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+  LLAMA: b13700
+jobs:
+  llm:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-latest, arch: x64, repo: unsloth/Qwen3.5-4B-GGUF, pat: 'Q4_K_M' }
+          - { on: ubuntu-latest, arch: x64, repo: unsloth/Qwen3.5-2B-GGUF, pat: 'Q4_K_M' }
+          - { on: ubuntu-latest, arch: x64, repo: unsloth/Qwen3.5-0.8B-GGUF, pat: 'Q8_0' }
+          - { on: ubuntu-latest, arch: x64, repo: unsloth/Qwen3.5-9B-GGUF, pat: 'Q4_K_M' }
+          - { on: ubuntu-latest, arch: x64, repo: unsloth/gemma-4-E4B-it-GGUF, pat: 'Q4_K_M' }
+          - { on: ubuntu-latest, arch: x64, repo: unsloth/gemma-4-E2B-it-GGUF, pat: 'Q4_K_M' }
+          - { on: ubuntu-latest, arch: x64, repo: ai-sage/GigaChat3.1-10B-A1.8B-GGUF, pat: '[qQ]4_[kK]_[mM]' }
+          - { on: ubuntu-latest, arch: x64, repo: unsloth/Ministral-3-3B-Instruct-2512-GGUF, pat: 'Q4_K_M' }
+          - { on: ubuntu-24.04-arm, arch: arm64, repo: unsloth/Qwen3.5-2B-GGUF, pat: 'Q4_K_M' }
+          - { on: ubuntu-24.04-arm, arch: arm64, repo: unsloth/Qwen3.5-0.8B-GGUF, pat: 'Q8_0' }
+          - { on: ubuntu-24.04-arm, arch: arm64, repo: unsloth/gemma-4-E2B-it-GGUF, pat: 'Q4_K_M' }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Модель и программа
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)'; free -g | head -2; mkdir -p /tmp/l /tmp/m
+          curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-ubuntu-${{ matrix.arch }}.tar.gz" | tar -xz -C /tmp/l
+          curl -sSfL "https://huggingface.co/api/models/${{ matrix.repo }}/tree/main" > /tmp/t.json; curl -sSf "https://huggingface.co/api/models/${{ matrix.repo }}" | python3 -c "import json,sys; j=json.load(sys.stdin); print('условия:', (j.get('cardData') or {}).get('license'), j.get('sha'))"
+          F=$(python3 -c "import json,re; l=[x for x in json.load(open('/tmp/t.json')) if re.search(r'${{ matrix.pat }}\.gguf$', x['path']) and 'mmproj' not in x['path']]; print(l[0]['path'] if l else '')"); test -n "$F" || { python3 -c "import json; print([x['path'] for x in json.load(open('/tmp/t.json'))])"; exit 1; }
+          curl -sSfL --retry 3 -o "/tmp/m/$(basename "$F")" "https://huggingface.co/${{ matrix.repo }}/resolve/main/$F"; ls -la /tmp/m; sha256sum /tmp/m/*
+      - name: Фразы
+        run: node tests/talk-models.mjs "$(find /tmp/l -name llama-server | head -1)" "$(ls /tmp/m/*.gguf | head -1)" 4
+  asr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Распознавание
+        run: |
+          pip install -q sherpa-onnx numpy soundfile soxr pyarrow num2words; mkdir -p /tmp/asr && cd /tmp/asr; B=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
+          g() { mkdir -p $1 && curl -sSfL --retry 3 $B/$2.tar.bz2 | tar -xj -C $1; }
+          g gigaam4 sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28; g gigaam3 sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16; g parakeet sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8; g zip sherpa-onnx-small-zipformer-ru-2024-09-18; g vosk sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16
+          rm -f /tmp/asr/zip/*/{encoder,decoder,joiner}.onnx; du -sh /tmp/asr/*
+          cd "$GITHUB_WORKSPACE" && python3 tests/asr.py /tmp/asr

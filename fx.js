@@ -42,7 +42,7 @@
     flash: { name: 'Вспышка', kind: 'hit' }, pulse: { name: 'Рост полосы', kind: 'hit' }, wave: { name: 'Волна', kind: 'hit' }, comet: { name: 'Комета', kind: 'hit' },
     sparks: { name: 'Искры', kind: 'hit' }, note: { name: 'Нота (пятно)', kind: 'hit' }, wash: { name: 'Заливка волной', kind: 'hit' }, strobe: { name: 'Строб', kind: 'hit' },
     fill: { name: 'Заполнение', kind: 'hit' }, dark: { name: 'Затемнение', kind: 'hit' },
-    bed: { name: 'Живой фон', kind: 'flow' }, breathe: { name: 'Дыхание', kind: 'flow' }, level: { name: 'Полоса уровня', kind: 'flow' }, shimmer: { name: 'Мерцание', kind: 'flow' },
+    bed: { name: 'Живой фон', kind: 'flow' }, breathe: { name: 'Дыхание', kind: 'flow' }, level: { name: 'Полоса уровня', kind: 'flow' }, shimmer: { name: 'Мерцание', kind: 'flow' }, steady: { name: 'Ровный свет', kind: 'flow' },
   };
   const POS = { all: 'Всё место', center: 'От центра', left: 'Слева', right: 'Справа', edges: 'От краёв', pitch: 'По высоте ноты', step: 'По шагам', rand: 'Случайно' };
   const COLS = { base: 'Фон', main: 'Главный', second: 'Второй', accent: 'Акцент', hot: 'Самый яркий', grad: 'По месту', pitch: 'По высоте ноты', hue: 'Радуга по нотам' };
@@ -83,7 +83,7 @@
       format: FORMAT, v: VERSION, id: String(x.id || 'p' + Math.random().toString(36).slice(2, 10)).slice(0, 40), name: String(x.name || 'Набор').slice(0, 60), note: String(x.note || '').slice(0, 300),
       palette: PALETTES[x.palette] || x.palette === 'auto' || (x.palette === 'custom' && custom) ? x.palette : 'auto', colors: custom, pid: custom && x.palette === 'custom' && /^[\w-]{1,40}$/.test(String(x.pid || '')) ? String(x.pid) : '', // pid — свой набор (colors.js): поменяли его — поменялось и здесь
       simple: { calm: num(sm.calm, 0, 100, 50), melody: num(sm.melody, 0, 100, 50), density: num(sm.density, 0, 100, 50), bri: num(sm.bri, 5, 100, 100), dyn: num(sm.dyn, 0, 100, 60) },
-      run: normRun(x.run), rules, updated: num(x.updated, 0, 1e14, 0),
+      run: normRun(x.run), rules, updated: num(x.updated, 0, 1e14, 0), ...(x.amb ? { amb: true } : {}), // amb — вид «без музыки» (ambient.js)
     };
   }
   function normRun(r) { r = r && typeof r === 'object' ? r : {}; return { per: RUNS[r.per] ? r.per : DEF_RUN.per, min: Math.round(num(r.min, 200, 20000, DEF_RUN.min)) }; }
@@ -376,6 +376,8 @@
       } else if (r.fx === 'level') {
         const w = Math.pow(x, 0.9) * r.p.size, pos = r.where.pos;
         for (let i = 0; i < N; i++) { const u = N > 1 ? i / (N - 1) : 0, d = mir || pos === 'center' || pos === 'all' ? Math.abs(2 * u - 1) : pos === 'right' ? 1 - u : pos === 'edges' ? 1 - Math.abs(2 * u - 1) : u; const s = clamp((w - d) * N / 3 + 0.5, 0, 1); if (s) put(A + i, own || gradLin(P, d / Math.max(0.05, r.p.size)), g * s * (0.5 + 0.5 * d / Math.max(w, 0.01)), m); }
+      } else if (r.fx === 'steady') {
+        for (let i = 0; i < N; i++) { const u = N > 1 ? i / (N - 1) : 0; put(A + i, own || gradLin(P, mir ? Math.abs(2 * u - 1) : u), g * lv, m); }
       } else if (r.fx === 'shimmer') {
         const slot = Math.floor(t / 70), f2 = t / 70 - slot, dn = clamp(x * r.p.count / Math.max(6, N / 10) * (dens > 0 ? 1 + dens : 1 + 0.6 * dens), 0, 0.6);
         for (let i = 0; i < N; i++) for (let q = 0; q < 3; q++) { const h = hash(i, slot - q, L.seed); if (h < dn / 3) { const age = (q + f2) / 3; put(A + i, own || P[4], g * (1 - age) * (1 - age), m); } }
