@@ -3,6 +3,7 @@ name: emer
 on:
   push:
     branches: ['emer-*']
+env: { PYTHONUTF8: '1' }
 permissions:
   contents: read
 jobs:
