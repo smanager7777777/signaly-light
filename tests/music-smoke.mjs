@@ -97,6 +97,7 @@ await step('звук компьютера', async () => { // вместо сис
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-live.png' }); await page.click('#live'); await W(() => !__music.live); await page.click('#lightOn');
 });
 await step('размеры ноутбука', async () => {
+  await page.addStyleTag({ content: '* { font-family: "DejaVu Sans", system-ui !important; }' });
   for (const [w, h] of [[1920, 960], [1536, 730], [1366, 660], [1280, 600], [1000, 640], [760, 640]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(150);
     for (const [s2, tabs] of [['play', ['']], ['light', ['tune', 'colors', 'strips', 'rules', 'events']], ['tracks', ['']]]) for (const t of tabs) { await go(page, s2, t); if (t === 'rules' && !await page.locator('.rb').count()) await page.locator('.rule .nm').nth(1).click(); await page.waitForTimeout(60); const b = await fits(page); if (b.length) fail(w + '×' + h + ' ' + s2 + ' ' + t + ': ' + b.slice(0, 5).join('; ')); if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-' + w + '-' + s2 + (t ? '-' + t : '') + '.png' }); } }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -107,7 +108,8 @@ await step('пульт', async () => {
 // телефон: простой режим
 const ph = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true }), pp = await ph.newPage(); pp.on('pageerror', (e) => errs.push('телефон: ' + e)); await pp.goto('file://' + dir + '/music.htm?mock&noudp'); await pp.waitForFunction(() => window.__music);
 await pp.setInputFiles('#file', [f2]); await pp.waitForFunction(() => window.__music.cur && window.__music.cur.open && !window.__music.job, null, { timeout: 60000 }).catch(() => fail('телефон: разбор'));
-await go(pp, 'light'); if (await pp.locator('#tabs [data-tab="rules"]').isVisible() || await pp.locator('#tabs [data-tab="events"]').isVisible()) fail('на телефоне — без правил и событий'); await go(pp, 'play'); await pp.click('#lightOn'); await pp.waitForFunction(() => __music.show.stat()[0] && __music.show.stat()[0].via === 'ws', null, { timeout: 8000 }).catch(() => fail('запасной канал')); await pp.waitForTimeout(500);
+// шрифт пошире системного: на сборке и на части телефонов подписи длиннее
+await pp.addStyleTag({ content: '* { font-family: "DejaVu Sans", system-ui !important; }' }); await go(pp, 'light'); if (await pp.locator('#tabs [data-tab="rules"]').isVisible() || await pp.locator('#tabs [data-tab="events"]').isVisible()) fail('на телефоне — без правил и событий'); await go(pp, 'play'); await pp.click('#lightOn'); await pp.waitForFunction(() => __music.show.stat()[0] && __music.show.stat()[0].via === 'ws', null, { timeout: 8000 }).catch(() => fail('запасной канал')); await pp.waitForTimeout(500);
 for (const [w, h] of [[390, 844], [360, 640], [412, 915], [800, 360]]) { await pp.setViewportSize({ width: w, height: h }); await pp.waitForTimeout(150); for (const [s2, t] of [['play', ''], ['light', 'tune'], ['light', 'colors'], ['light', 'strips'], ['tracks', '']]) { await go(pp, s2, t); await pp.waitForTimeout(60); const b = await fits(pp); if (b.length) fail('телефон ' + w + '×' + h + ' ' + s2 + ' ' + t + ': ' + b.slice(0, 5).join('; ')); if (process.env.SHOT) await pp.screenshot({ path: process.env.SHOT + '-phone' + w + '-' + s2 + (t ? '-' + t : '') + '.png' }); } }
 if (errs.length) fail('ошибки страницы: ' + [...new Set(errs)].slice(0, 5).join(' | '));
 await browser.close(); fs.rmSync(tmp, { recursive: true, force: true });
