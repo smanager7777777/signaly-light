@@ -10,7 +10,7 @@
  */
 (function (root) {
   'use strict';
-  const Score = root.Score || (typeof require === 'function' ? require('./score.js') : null);
+  const Score = root.Score || (typeof require === 'function' ? require('./score.js') : null), Grid = root.Grid || (typeof require === 'function' ? require('./grid.js') : null);
   const VERSION = 1; // растёт, когда разбор становится другим: старые партитуры можно пересобрать
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const median = (a) => { if (!a.length) return 0; const b = Float32Array.from(a).sort(); return b[b.length >> 1]; };

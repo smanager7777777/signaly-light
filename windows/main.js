@@ -123,13 +123,17 @@ const cmd = {
   open: (w, page) => { if (page in wins) openPage(page); },
 };
 // ---------- нейросетевой разбор (ai-proc.js): отдельный процесс, один трек за раз ----------
-const AI = { p: null, n: 0, wait: new Map() }, MODELS = path.join(__dirname, 'models').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+const AI = { p: null, n: 0, wait: new Map(), web: null }, MODELS = path.join(__dirname, 'models').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
 function aiProc() {
   if (AI.p) return AI.p;
+  if (AI.web == null) AI.web = process.env.SVET_AI === 'wasm' || conf().aiWeb === app.getVersion();
   const { utilityProcess } = require('electron');
   AI.p = utilityProcess.fork(path.join(__dirname, 'ai-proc.js'), [], { serviceName: 'Свет — разбор музыки', stdio: 'ignore' });
   AI.p.on('message', (m) => { const q = AI.wait.get(m.id); if (!q) return; if ('p' in m) { if (!q.w.isDestroyed()) q.w.webContents.send('svet:ai', { p: m.p, w: m.w }); return; } AI.wait.delete(m.id); if ('ok' in m) q.res(m.ok); else q.rej(Object.assign(new Error(m.err), { cancelled: m.cancelled })); if (q.idle) aiIdle(); });
-  AI.p.on('exit', (code) => { AI.p = null; AI.wait.forEach((q) => q.rej(new Error('процесс разбора остановился (' + code + ')'))); AI.wait.clear(); });
+  AI.p.on('exit', (code) => { // упал сам — ещё раз, на запасном движке (ai-proc.js); снова упал — ошибка
+    AI.p = null; const l = [...AI.wait]; if (l.length && code !== 0 && !AI.web) { AI.web = true; setConf('aiWeb', app.getVersion()); l.forEach(([id, q]) => aiProc().postMessage({ id, cmd: q.what, dir: MODELS, web: true, a: q.a })); return; }
+    AI.wait.clear(); l.forEach(([, q]) => q.rej(new Error('процесс разбора остановился (' + code + ')' + (require('os').freemem() < 1.5e9 ? ', мало свободной памяти — закройте лишние программы' : ''))));
+  });
   return AI.p;
 }
 // модели занимают память: после паузы процесс закрывается, понадобится — запустится снова
@@ -138,7 +142,7 @@ cmd.ai = (w, what, a) => {
   if (what === 'stop') { if (AI.p) AI.p.postMessage({ cmd: 'stop' }); return null; }
   if (what !== 'info' && what !== 'run') throw new Error('?');
   clearTimeout(aiT); const id = ++AI.n;
-  return new Promise((res, rej) => { AI.wait.set(id, { res, rej, w, idle: true }); aiProc().postMessage({ id, cmd: what, dir: MODELS, a }); });
+  return new Promise((res, rej) => { AI.wait.set(id, { res, rej, w, idle: true, what, a }); const p = aiProc(); p.postMessage({ id, cmd: what, dir: MODELS, web: AI.web, a }); });
 };
 app.on('will-quit', () => { if (AI.p) AI.p.kill(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------

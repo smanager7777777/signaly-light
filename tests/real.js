@@ -10,6 +10,12 @@ const pool = (a, n, f) => { const o = []; for (let i = 0; i < a.length; i += n) 
   for (const g of songs) {
     const a = Object.assign({ name: g.id, key: g.id }, M.readWav(g.wav)), out = { id: g.id, genre: g.genre, fold: g.fold, len: a.L.length / 44.1, sec: {} };
     const run = async (k, f) => { const t = Date.now(); try { out[k] = await f(); } catch (e) { console.log(g.id, k, 'ОШИБКА', e.message); } out.sec[k] = Math.round((Date.now() - t) / 1000); };
+    if (process.env.INNER) { // только внутренние признаки частей: созвучия, громкость, плотность
+      const t = path.join(dir, 'm'); if (!fs.existsSync(t)) { fs.mkdirSync(t); ['spleeter4.onnx', 'basicpitch.onnx'].forEach((f) => fs.copyFileSync(path.join(models, f), path.join(t, f))); }
+      await run('inner', async () => { const A = require('../analyze.js'), an = A.analyze; let I = null; const ai = New.createAi({ ort, dir: t }); A.analyze = (x, o) => an(x, Object.assign({}, o, { inner: (i) => { I = i; } })); await ai.analyze(a, {}); A.analyze = an; await ai.dispose();
+        const F = I.CH.length / 12, n = Math.ceil(F / 5), c = new Float32Array(n * 12); let m = 1e-9; for (let f = 0; f < F; f++) for (let k = 0; k < 12; k++) c[Math.floor(f / 5) * 12 + k] += I.CH[f * 12 + k] / 5; c.forEach((v) => { m = Math.max(m, v); }); return { ch: q8(c, 120 / m), loud: q8(I.cv.raw.loud, 1), dens: q8(I.cv.dens, 120), top: I.cv.topL }; });
+      console.log('DUMP ' + g.id + ' ' + pack(out)); console.log(g.id, JSON.stringify(out.sec)); fs.rmSync(g.wav); continue;
+    }
     const raw = (x) => x.pt && { sec: q8(pool(x.pt.section, 5, true), 10), fn: x.pt.fn.map((v) => q8(pool(v, 50), 10)) };
     await run('dsp', () => Dsp.analyze(a, {}));
     await run('old', async () => { const ai = Old.createAi({ ort, dir: oldModels }); const s = await ai.analyze(a, {}); await ai.dispose(); return s; });

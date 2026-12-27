@@ -40,6 +40,10 @@
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**",
       "!node_modules/onnxruntime-node/bin/**/{dxcompiler,dxil,DirectML}.dll",
       "!node_modules/onnxruntime-node/script/**",
+      "!node_modules/onnxruntime-web/{lib,docs,types.d.ts,README.md}",
+      "!node_modules/onnxruntime-web/{lib,docs}/**",
+      "!node_modules/onnxruntime-web/dist/!(ort.node.min.js|ort-wasm-simd-threaded.wasm|ort-wasm-simd-threaded.mjs)",
+      "!node_modules/{protobufjs,@protobufjs,flatbuffers,long,guid-typescript,platform,undici-types,@types}/**",
       "!node_modules/{adm-zip,global-agent}/**"
     ],
     "electronLanguages": [
@@ -85,11 +89,14 @@
     ],
     "asarUnpack": [
       "models/**",
-      "node_modules/onnxruntime-node/**"
+      "node_modules/onnxruntime-node/**",
+      "node_modules/onnxruntime-web/**",
+      "node_modules/onnxruntime-common/**"
     ],
     "npmRebuild": false
   },
   "dependencies": {
-    "onnxruntime-node": "1.31.1"
+    "onnxruntime-node": "1.31.1",
+    "onnxruntime-web": "1.31.1"
   }
 }
