@@ -1,6 +1,6 @@
 /* Мера «фраза понята»: приказ + мерка из phrases.json → '' (понята) или причина. node tests/phrase-score.js — словарь правил один. */
 'use strict';
-const Talk = require('../talk.js'), DATA = require(process.env.FRESH ? './phrases2.json' : './phrases.json').list; // FRESH=1 — свежие фразы, на которых ничего не настраивалось
+const Talk = require('../talk.js'), DATA = require(process.env.FRESH === '2' ? './phrases3.json' : process.env.FRESH ? './phrases2.json' : './phrases.json').list; // FRESH=1 — вторые фразы, FRESH=2 — третьи: на них ничего не настраивалось
 const CTX = (p) => ({ music: p.now === 'm', lists: ['Вечерний', 'Для танцев', 'Спокойные'], modes: Object.keys(Talk.SCENES).map((id) => ({ id, name: Talk.SCENES[id][0] })), sets: [], tracks: ['Track one', 'Дорога домой'], look: LOOK(p) });
 const LOOK = (p) => ({ colors: Talk.roles(['оранжевый', 'фиолетовый', 'голубой']), scene: p.now === 'm' ? 'uni' : 'a-glow', bri: 70, speed: 40, music: p.now === 'm', name: '' });
 const warmth = (l) => l.reduce((s, h) => s + parseInt(h.slice(1, 3), 16) - parseInt(h.slice(5, 7), 16), 0) / l.length;
