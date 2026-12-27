@@ -17,14 +17,14 @@
       async analyze(a, o) {
         await ready; if (!st.ok) return null; // разберёт analyze.js
         const t = setInterval(() => { if (o.cancelled && o.cancelled()) Host.ai.stop(); }, 200);
-        try { return await Host.ai.run({ L: a.L, R: a.R, sr: a.sr, key: a.key, name: a.name }, (p, w) => { if (o.progress) o.progress(p, w); }); } catch (e) { if (!e.cancelled) st.last = String(e.message || e); throw e; } finally { clearInterval(t); }
+        try { return await Host.ai.run({ L: a.L, R: a.R, sr: a.sr, key: a.key, name: a.name }, (p, w) => { if (o.progress) o.progress(p, w); }); } catch (e) { if (!e.cancelled && !(o.cancelled && o.cancelled())) st.last = String(e.message || e); throw e; } finally { clearInterval(t); }
       },
       render(box, h) {
         box.textContent = '';
         const say = (t, cls) => { const d = document.createElement('div'); d.textContent = t; if (cls) d.className = cls; box.appendChild(d); }, btn = (t, id, fn, on) => { const b = document.createElement('button'); b.textContent = t; b.id = id; b.style.cssText = 'width:100%;margin-top:6px'; if (on) b.className = 'on'; b.onclick = fn; box.appendChild(b); };
         const copy = () => { const t = report(); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => h.tip('Отчёт скопирован — вставьте его в сообщение'), () => h.tip(t)); };
         if (!st.info && !st.why) { say('Проверяю нейросеть…'); return; }
-        if (!st.ok) { say('Нейросеть не запустилась: ' + (st.why || 'причина неизвестна') + '. Треки разбираются без неё — грубее.', 'bad'); btn('Скопировать отчёт', 'aiRep', copy); return; }
+        if (!st.ok) { say('Нейросеть не запустилась: ' + String(st.why || 'причина неизвестна').replace(/\.+$/, '') + '. Треки разбираются без неё — грубее.', 'bad'); btn('Скопировать отчёт', 'aiRep', copy); return; }
         const n = h.stale(); say('Точный разбор — нейросетью на этом компьютере, без интернета.' + (st.info.engine === 'wasm' ? ' Работает запасной движок: точность та же, но дольше раза в три.' : ''));
         if (n) btn('Разобрать точнее: ' + n + (n % 10 === 1 && n % 100 !== 11 ? ' трек' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? ' трека' : ' треков'), 'aiAgain', h.again, true);
         if (st.last || st.info.engine === 'wasm') btn('Скопировать отчёт', 'aiRep', copy);
