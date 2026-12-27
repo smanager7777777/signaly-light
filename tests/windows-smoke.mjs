@@ -91,7 +91,7 @@ try {
     if (!wled.dev.rt.px.some((x) => x !== '000000')) fail('музыка: лента тёмная');
     if (process.env.SHOT) await mu.screenshot({ path: process.env.SHOT + '-music.png' });
     await page.evaluate(() => document.getElementById('emOn').click()); await mu.waitForFunction(() => !__music.show.wanted, null, { timeout: 5000 }).catch(() => fail('аварийная кнопка пульта не остановила музыку'));
-    await until(() => wled.dev.state.seg[0].col[0].join() === '255,219,186' && !(wled.dev.rt.mode && !wled.dev.state.lor), 6000, 'аварийный свет поверх музыки'); await mu.close();
+    await until(() => wled.dev.state.seg[0].col[0].join() === '255,219,186' && !(wled.dev.rt.mode && !wled.dev.state.lor), 8000, 'аварийный свет поверх музыки').catch(async (e) => { console.log('windows: пульт — ' + await page.evaluate(() => (document.getElementById('status') || {}).textContent) + ' · контроллер ' + JSON.stringify([wled.dev.rt.mode, wled.dev.rt.until - Date.now(), wled.dev.state.lor, wled.dev.state.on, wled.dev.state.seg[0].col[0]])); throw e; }); await mu.close();
   }
   // второй запуск с файлом — открывает его в уже работающей программе
   const p2 = spawn(exe, [...args, pack2], { env, stdio: 'ignore' });

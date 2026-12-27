@@ -119,8 +119,8 @@ jobs:
           powershell -Command "Start-Process -Wait -FilePath windows/out/Svet-setup-$SVET_VERSION.exe -ArgumentList '/S'"
           EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); echo "$EXE"; test -n "$EXE"
           powershell -Command "(Get-ItemProperty 'HKCU:\Software\Classes\.svetpack').'(default)'"
-          export SVET_PACK=packs/Svet-modeli-muzyka.svetmodel
           SHOT="$RUNNER_TEMP/windows" node tests/windows-smoke.mjs "$EXE"
+          export SVET_PACK=packs/Svet-modeli-muzyka.svetmodel # точный разбор — один раз, на «чистом» Windows: девять минут на процессоре
           echo "Чистый Windows: без библиотек Visual C++ в системе"
           for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do cmd //c "takeown /f C:\\Windows\\System32\\$f.dll > nul && icacls C:\\Windows\\System32\\$f.dll /grant *S-1-5-32-544:F > nul && ren C:\\Windows\\System32\\$f.dll $f.dll.off"; done
           ls /c/Windows/System32/msvcp140*.dll || true; N="$(which node)"

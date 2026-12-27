@@ -7,7 +7,7 @@
   'use strict';
   const PAGE = 'https://github.com/smanager7777777/signaly-light/releases/tag/models-1';
   const PACKS = {
-    muzyka: { name: 'Модели музыки', on: 'windows', files: ['Svet-modeli-muzyka.svetmodel'], mb: 115, no: 'Можно разбирать треки ещё точнее (бас, малый барабан, тарелки, части песни): один раз скачать файл моделей и выбрать его здесь. Без него всё работает по-прежнему.', yes: 'Точные модели подключены.' },
+    muzyka: { name: 'Модели музыки', on: 'windows', files: ['Svet-modeli-muzyka.svetmodel'], mb: 1184, no: 'Можно разбирать треки ещё точнее (бас, малый барабан, тарелки, части песни): один раз скачать файл моделей и выбрать его здесь. Без него всё работает по-прежнему.', yes: 'Точные модели подключены.' },
   };
   const size = (mb) => (mb >= 1000 ? (mb / 1000).toFixed(1).replace('.', ',') + ' ГБ' : mb + ' МБ');
   function create(Host) {
