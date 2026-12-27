@@ -418,9 +418,26 @@
   }
 
   // ---------- 6. части ----------
-  function structure(o) { // o: {beats, bars, meter, len, cv, CH, ev}
+  // ответы сети All-In-One (windows/ai-core.js, parts) по тактам: насколько здесь граница и что это за часть
+  const NN = { wa: 0.35, wl: 0.6, bp: 1, wb: 1, c0: 2, min: 0.5 }; // веса подобраны на настоящей музыке (tests/real-tune.js)
+  function partNet(nn, starts, bEnd) {
+    const B = starts.length, K = nn.fn.length, fq = nn.fnFps || nn.fps, sec = new Float32Array(B), lp = Array.from({ length: K }, () => new Float32Array(B));
+    for (let i = 0; i < B; i++) {
+      const w = Math.min(900, 0.5 * (bEnd(i) - starts[i])), a = Math.max(0, Math.round((starts[i] - w) * nn.fps / 1000)), b = Math.min(nn.section.length - 1, Math.round((starts[i] + w) * nn.fps / 1000)); let m = -20; for (let f = a; f <= b; f++) m = Math.max(m, nn.section[f]); sec[i] = m;
+      const x = Math.max(0, Math.floor(starts[i] * fq / 1000)), y = Math.max(x + 1, Math.min(nn.fn[0].length, Math.ceil(bEnd(i) * fq / 1000))), st = Math.max(1, Math.floor((y - x) / 20)); let n = 0;
+      for (let f = x; f < y; f += st) { let s = 0, mx = -99; for (let k = 0; k < K; k++) mx = Math.max(mx, nn.fn[k][f]); for (let k = 0; k < K; k++) s += Math.exp(nn.fn[k][f] - mx); const l = mx + Math.log(s); for (let k = 0; k < K; k++) lp[k][i] += Math.max(-8, nn.fn[k][f] - l); n++; }
+      for (let k = 0; k < K; k++) lp[k][i] /= n || 1;
+    }
+    // «начало» — это вступление, «конец» — финал, соло — проигрыш
+    const at = (n) => lp[nn.names.indexOf(n)], or = (...l) => { const q = l.map(at), o = new Float32Array(B); for (let i = 0; i < B; i++) o[i] = Math.log(q.reduce((s, v) => s + Math.exp(v[i]), 0)); return o; };
+    const kinds = { intro: or('start', 'intro'), outro: or('end', 'outro'), break: at('break'), bridge: at('bridge'), solo: or('inst', 'solo'), verse: at('verse'), chorus: at('chorus') }, sum = {};
+    Object.keys(kinds).forEach((k) => { const s = sum[k] = new Float64Array(B + 1); for (let i = 0; i < B; i++) s[i + 1] = s[i] + kinds[k][i]; });
+    const best = (i, j) => { let v = -1e9, b = 'verse'; for (const k in sum) { const q = sum[k][j] - sum[k][i]; if (q > v) { v = q; b = k; } } return [b, v]; };
+    return { sec, best };
+  }
+  function structure(o) { // o: {beats, bars, meter, len, cv, CH, ev, nn}
     const { beats, bars, len, cv, CH, ev } = o;
-    const starts = bars.map((i) => beats[i]).filter((t) => t < len - 300); if (starts.length < 4) return { parts: [{ t: 0, end: len, kind: 'verse', label: 'A', energy: 60, rep: 0 }], moments: [] };
+    const starts = bars.map((i) => beats[i]).filter((t) => t < len - 300); if (starts.length < 4) return { parts: [{ t: 0, end: len, kind: 'verse', label: 'A', energy: 60, rep: 0 }], moments: [], phrases: [] };
     const B = starts.length, bEnd = (i) => (i + 1 < B ? starts[i + 1] : Math.min(len, starts[i] + (starts[i] - (starts[i - 1] || 0)))), at = (c, a, b) => { const x = Math.max(0, Math.round(a / 40)), y = Math.max(x + 1, Math.min(c.length, Math.round(b / 40))); let s = 0; for (let k = x; k < y; k++) s += c[k]; return s / (y - x); };
     const cnt = (k, a, b) => { let s = 0; const l = ev[k] || []; for (let i = Math.max(0, Score.last(l, a - 1, (e) => e[0]) + 1); i < l.length && l[i][0] < b; i++) s += l[i][2] / 100; return s; };
     const names = ['kick', 'snare', 'hat', 'bass', 'lead', 'vocal'], md = names.map((k) => Math.max(1, pctl(starts.map((t, i) => cnt(k, t, bEnd(i))), 0.8)));
@@ -433,7 +450,10 @@
     const cost = (i, j) => { let q = 0; const a = S1[i], b = S1[j]; for (let k = 0; k < DZ; k++) { const d = b[k] - a[k]; q += d * d; } return S2[j] - S2[i] - q / (j - i); };
     const nb = []; for (let i = 2; i < B; i++) { let q = 0; for (let k = 0; k < DZ; k++) { const d = Z[i][k] - Z[i - 2][k]; q += d * d; } nb.push(q); } const lam = CUT[0] + CUT[1] * median(nb);
     const hit = starts.map((t) => (cnt('cym', t - 90, t + 90) > 0.5 ? 0.25 : 0)), bestC = new Float64Array(B + 1).fill(1e18), from = new Int32Array(B + 1); bestC[0] = 0;
-    for (let j = 1; j <= B; j++) for (let i = Math.max(0, j - 64); i < j; i++) { const n = j - i, edge = i === 0 || j === B, pen = lam * (1 - hit[i] + (edge ? 0 : n % 4 === 0 ? 0 : n % 2 === 0 ? 0.2 : 0.45) + (n < 4 && !edge ? 0.5 : 0) + (n < 2 ? 1 : 0)), v = bestC[i] + cost(i, j) + pen; if (v < bestC[j]) { bestC[j] = v; from[j] = i; } }
+    const net = o.nn ? partNet(o.nn, starts, bEnd) : null, W = Object.assign({}, NN, o.w || {});
+    if (net) for (let j = 1; j <= B; j++) for (let i = Math.max(0, j - 64); i < j; i++) { // граница там, где её слышит сеть; внутри части — один вид и похожие такты
+      const n = j - i, edge = i === 0 || j === B, q = i ? W.bp - hit[i] - W.wb * clamp(net.sec[i] + W.c0, -4, 4) + (edge ? 0 : n % 4 === 0 ? 0 : n % 2 === 0 ? 0.2 * W.bp : 0.45 * W.bp) + (n < 4 && !edge ? W.min : 0) + (n < 2 ? 1 : 0) : 0, v = bestC[i] + W.wa * cost(i, j) / lam - W.wl * net.best(i, j)[1] + q; if (v < bestC[j]) { bestC[j] = v; from[j] = i; }
+    } else for (let j = 1; j <= B; j++) for (let i = Math.max(0, j - 64); i < j; i++) { const n = j - i, edge = i === 0 || j === B, pen = lam * (1 - hit[i] + (edge ? 0 : n % 4 === 0 ? 0 : n % 2 === 0 ? 0.2 : 0.45) + (n < 4 && !edge ? 0.5 : 0) + (n < 2 ? 1 : 0)), v = bestC[i] + cost(i, j) + pen; if (v < bestC[j]) { bestC[j] = v; from[j] = i; } }
     const cuts = []; for (let j = B; j > 0; j = from[j]) cuts.push(from[j]); cuts.reverse();
     // одинаковые места — одна буква: похожи и состав, и порядок тактов
     const segs = cuts.map((a, i) => { const b = cuts[i + 1] || B; return { a, b, m: avg(a, b) }; });
@@ -451,14 +471,15 @@
       if (isRoll(i) || (nx && rel[i + 1] - rel[i] > 0.18 && slope(p.t, p.end) > 0.12 && p.end - p.t < 40000)) p.kind = 'build';
       else if (i && top && loudL[segs[i].l].k / loudL[segs[i].l].n > 0.8 && ((low[i] - low[i - 1] > 0.2 && rel[i] - rel[i - 1] > 0.25) || parts[i - 1].kind === 'build')) p.kind = 'drop';
       else if (top && keys.length > 1) p.kind = 'chorus'; else if (i && rel[i] < 0.45 && nx) p.kind = 'break';
+      if (net) { const k = net.best(segs[i].a, segs[i].b)[0]; p.jump = p.kind === 'drop'; if (p.kind === 'drop' && (k === 'chorus' || k === 'solo' || k === 'break')) { if (cnt('vocal', p.t, p.end) / bars1(i) > 0.5 * md[5]) p.kind = 'chorus'; } else if (p.kind !== 'build' || k === 'chorus') p.kind = k; }
     }
     // одинаковая музыка называется одинаково
     parts.forEach((p) => { if (p.kind === 'chorus' && parts.some((q) => q.label === p.label && q.kind === 'drop')) p.kind = 'drop'; });
-    if (N > 2) { if (parts[0].kind !== 'build' && parts[0].kind !== 'drop' && (rel[0] < 0.6 || parts[0].end - parts[0].t < 14000)) parts[0].kind = 'intro'; if (rel[N - 1] < 0.6 || parts[N - 1].label === parts[0].label && parts[0].kind === 'intro') parts[N - 1].kind = 'outro'; }
+    if (N > 2 && !net) { if (parts[0].kind !== 'build' && parts[0].kind !== 'drop' && (rel[0] < 0.6 || parts[0].end - parts[0].t < 14000)) parts[0].kind = 'intro'; if (rel[N - 1] < 0.6 || parts[N - 1].label === parts[0].label && parts[0].kind === 'intro') parts[N - 1].kind = 'outro'; }
     // моменты: сброс, нарастание перед ним, паузы, сбивки
     for (let i = 1; i < N; i++) {
       const p = parts[i], jump = rel[i] - rel[i - 1], jl = low[i] - low[i - 1];
-      if (p.kind === 'drop' && (parts[i - 1].kind !== 'drop' || jump > 0.2)) {
+      if ((p.kind === 'drop' || p.jump) && ((parts[i - 1].kind !== 'drop' && !parts[i - 1].jump) || jump > 0.2)) { // припев, в который входят скачком, — тоже сброс
         moments.push({ t: p.t, dur: 0, kind: 'drop', v: Math.round(clamp(55 + 60 * jump, 50, 100)), conf: Math.round(clamp(50 + 100 * jl, 50, 100)) });
         // где началось нарастание: идём назад, пока верх и плотность ниже
         const q = parts[i - 1], from = Math.max(q.t, p.t - 16500); let t0 = q.t;
@@ -478,7 +499,10 @@
     }
     (ev.cym || []).forEach((e) => moments.push({ t: e[0], dur: 0, kind: 'crash', v: e[2], conf: e[4] }));
     moments.sort((a, b) => a.t - b.t);
-    return { parts, moments };
+    // перемена на входе в такт — для границ фраз
+    const nv = new Float32Array(B); for (let i = 1; i < B; i++) { const a = avg(Math.max(0, i - 2), i), b = avg(i, Math.min(B, i + 2)); nv[i] = dF(a.v, b.v) + dH(a.h, b.h); } const nq = pctl(nv, 0.9) || 1; for (let i = 0; i < B; i++) nv[i] = Math.min(1, nv[i] / nq * (hit[i] ? 1.3 : 1));
+    parts.forEach((p) => { delete p.jump; });
+    return { parts, moments, phrases: Grid.phrases({ beats, bars: bars.slice(0, B), parts, nov: nv }) };
   }
 
   // ---------- всё вместе ----------
@@ -538,16 +562,16 @@
     const cv = curves(D, side, ev, len);
     if (ST) { const w = Math.round(sr / 25), C = cv.out.loud.length, v = new Float32Array(C); for (let i = 0; i < C; i++) { let s = 0; for (let k = i * w; k < (i + 1) * w && k < ST.vocals.length; k += 2) s += ST.vocals[k] * ST.vocals[k]; v[i] = 10 * Math.log10(s / w * 2 + 1e-9); } const t = pctl(v, 0.97); cv.out.vocal = norm(v, Math.max(t - 28, -50), Math.max(t, -26)); }
     if (o.inner) o.inner({ CH, bt, mt, ev, cv }); // для меры (tests/real.js)
-    const str = structure({ beats: bt.beats, bars: mt.bars, meter: mt.meter, len, cv, CH, ev }), key = keyOf(CH, ev.bass);
+    const str = structure({ beats: bt.beats, bars: mt.bars, meter: mt.meter, len, cv, CH, ev, nn: o.parts || null }), key = keyOf(CH, ev.bass);
     await tick(1);
-    const s = Score.create({ key: a.key || '', name: a.name || '', len, engine: o.engine || 'dsp', ev: o.ev || VERSION, bpm: Math.round(bt.bpm * 100) / 100, meter: mt.meter, beats: bt.beats.map(Math.round), bars: mt.bars, tonic: key.tonic, mode: key.mode, parts: str.parts, moments: str.moments, tracks: ev, rate: 25, curves: {} });
+    const s = Score.create({ key: a.key || '', name: a.name || '', len, engine: o.engine || 'dsp', ev: o.ev || VERSION, bpm: Math.round(bt.bpm * 100) / 100, meter: mt.meter, beats: bt.beats.map(Math.round), bars: mt.bars, phrases: str.phrases, tonic: key.tonic, mode: key.mode, parts: str.parts, moments: str.moments, tracks: ev, rate: 25, curves: {} });
     Object.keys(cv.out).forEach((k) => { s.curves[k] = Score.enc(cv.out[k]); });
     const r = Score.validate(s); if (!r.ok) throw new Error(r.error);
     if (o.progress) o.progress(1, 'Готово');
     return r.score;
   }
 
-  const Analyze = { CUT, VERSION, analyze, snapBeats, midOf, drums, beatTrack, resample, stft, pitchMap, harmonicOnly, line, notesOf, median, pctl };
+  const Analyze = { CUT, NN, VERSION, analyze, structure, snapBeats, midOf, drums, beatTrack, resample, stft, pitchMap, harmonicOnly, line, notesOf, median, pctl };
   if (typeof module !== 'undefined' && module.exports) module.exports = Analyze;
   else root.Analyze = Analyze;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
