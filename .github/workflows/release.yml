@@ -3,7 +3,7 @@
 name: release
 on:
   push:
-    branches: [main, 'check-*']
+    branches: [main, 'check-*', 'droid-*'] # droid-* — только приложение для Android
 permissions:
   contents: read
 env:
@@ -13,6 +13,7 @@ env:
   SVET_VERSION: 0.5.${{ github.run_number }}
 jobs:
   check:
+    if: ${{ !startsWith(github.ref, 'refs/heads/droid-') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +34,7 @@ jobs:
 
   # модели нейросетевого разбора: из источников авторов → ONNX (tools/models.py); хранятся в кэше сборки
   models:
+    if: ${{ !startsWith(github.ref, 'refs/heads/droid-') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +54,7 @@ jobs:
 
   # точные модели разбора — отдельным файлом «Модели музыки» (tools/packs.py): в установщик не входят, программа без них работает
   fine:
+    if: ${{ !startsWith(github.ref, 'refs/heads/droid-') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +72,23 @@ jobs:
           python3 tools/packs.py packs muzyka 'Модели музыки' 1 Svet-modeli-muzyka fine/*
       - uses: actions/upload-artifact@v4
         with: { name: muzyka, path: packs, if-no-files-found: error, compression-level: 0, retention-days: 5 }
+
+  # файлы «Модели голоса»: распознавание GigaAM v4 и языковая модель (ноутбук — 4B, телефон — 2B)
+  golos:
+    if: ${{ !startsWith(github.ref, 'refs/heads/droid-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: packs, key: "golos-${{ hashFiles('tools/voice-packs.mjs', 'tools/packs.py') }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Собрать файлы моделей
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: node tools/voice-packs.mjs packs
+      - uses: actions/upload-artifact@v4
+        with: { name: golos, path: packs, if-no-files-found: error, compression-level: 0, retention-days: 3 }
 
   # таблицы точности — только в проверочных ветках; сборку не держат
   measure:
@@ -91,7 +111,7 @@ jobs:
 
 
   windows:
-    needs: [models, fine]
+    needs: [models, fine, golos]
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:
@@ -103,15 +123,17 @@ jobs:
       - name: Сборка установщика
         env: { ONNXRUNTIME_NODE_INSTALL: skip }
         run: |
-          node tools/build.mjs "$SVET_VERSION"
+          node tools/build.mjs "$SVET_VERSION" && node tools/voice.mjs win
           cd windows && npm ci
           # библиотеки Visual C++ — рядом с движком нейросети: на чистом компьютере их нет, и разбор молча шёл «без нейросети» (Свет-10)
           CRT=$(ls -d "/c/Program Files/Microsoft Visual Studio"/*/*/VC/Redist/MSVC/14.*/x64/Microsoft.VC14*.CRT | grep -v -i debug | sort -V | tail -1); echo "$CRT"
-          for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do cp "$CRT/$f.dll" node_modules/onnxruntime-node/bin/napi-v6/win32/x64/; done
+          for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do for d in node_modules/onnxruntime-node/bin/napi-v6/win32/x64 node_modules/sherpa-onnx-win-x64 llama; do cp "$CRT/$f.dll" $d/; done; done
           npm version --no-git-tag-version --allow-same-version "$SVET_VERSION" && npm run dist
           ls -la out
       - uses: actions/download-artifact@v4
         with: { name: muzyka, path: packs }
+      - uses: actions/download-artifact@v4
+        with: { name: golos, path: packs }
       - name: Установить и проверить программу
         run: |
           npm i --no-save playwright@1
@@ -120,10 +142,12 @@ jobs:
           EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); echo "$EXE"; test -n "$EXE"
           powershell -Command "(Get-ItemProperty 'HKCU:\Software\Classes\.svetpack').'(default)'"
           export SVET_PACK=packs/Svet-modeli-muzyka.svetmodel
+          node tests/voice-app.mjs "$EXE"
           SHOT="$RUNNER_TEMP/windows" node tests/windows-smoke.mjs "$EXE"
           echo "Чистый Windows: без библиотек Visual C++ в системе"
           for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do cmd //c "takeown /f C:\\Windows\\System32\\$f.dll > nul && icacls C:\\Windows\\System32\\$f.dll /grant *S-1-5-32-544:F > nul && ren C:\\Windows\\System32\\$f.dll $f.dll.off"; done
           ls /c/Windows/System32/msvcp140*.dll || true; N="$(which node)"
+          PATH="/c/Windows/System32:/c/Windows" SVET_VOICE_PACK='packs/Svet-modeli-golos-noutbuk-1.svetmodel;packs/Svet-modeli-golos-noutbuk-2.svetmodel' "$N" tests/voice-app.mjs "$EXE"
           PATH="/c/Windows/System32:/c/Windows" "$N" tests/windows-smoke.mjs "$EXE"
           echo "Запасной движок"
           PATH="/c/Windows/System32:/c/Windows" SVET_AI=wasm "$N" tests/windows-smoke.mjs "$EXE"
@@ -144,7 +168,7 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - name: Сборка APK
         run: |
-          node tools/build.mjs "$SVET_VERSION"
+          node tools/build.mjs "$SVET_VERSION" && node tools/voice.mjs android
           cd android && npm ci && npx cap sync android
           cd native && chmod +x gradlew && ./gradlew --no-daemon assembleRelease assembleDebug
           cd ../.. && mkdir out && cp android/native/app/build/outputs/apk/release/app-release.apk "out/Svet-$SVET_VERSION.apk" && ls -la out
@@ -172,7 +196,7 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [check, windows, android, fine]
+    needs: [check, windows, android, fine, golos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -181,6 +205,8 @@ jobs:
         with: { path: got, pattern: '{windows,android}' }
       - uses: actions/download-artifact@v4
         with: { name: muzyka, path: packs }
+      - uses: actions/download-artifact@v4
+        with: { name: golos, path: packs }
       # файлы моделей — свой релиз, один на много версий программы: заново не скачивать
       - name: Файлы моделей
         env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}' }

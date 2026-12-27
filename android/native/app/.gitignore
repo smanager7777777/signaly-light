@@ -1,2 +1,5 @@
 /build/*
 !/build/.npmkeep
+/libs/*.aar
+/src/main/jniLibs
+/src/main/assets/voice

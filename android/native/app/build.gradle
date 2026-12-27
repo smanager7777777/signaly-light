@@ -9,12 +9,15 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode((System.getenv("SVET_BUILD") ?: "1") as Integer)
         versionName(System.getenv("SVET_VERSION") ?: "0.5.0")
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // программа языковой модели (libllama-server.so) запускается файлом — библиотеки должны лежать на диске, а не внутри APK
+    packagingOptions { jniLibs { useLegacyPackaging = true } }
     // общий открытый ключ: новые версии ставятся поверх старых (секретов Actions у сессий нет — как в signaly-app)
     signingConfigs {
         svet {
@@ -48,6 +51,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    implementation files('libs/sherpa-onnx.aar') // распознавание речи; кладёт tools/voice.mjs
     implementation project(':capacitor-cordova-android-plugins')
 }
 

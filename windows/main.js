@@ -156,19 +156,21 @@ cmd.ai = async (w, what, a) => {
 };
 // ---------- файлы моделей (modelpack.js): выбрать скачанное, собрать, проверить ----------
 let packBusy = false;
+// отпустить файлы моделей: Windows не даёт заменить или удалить открытый файл; идущий разбор не трогать
+const letGo = async (all) => { const l = [all || !AI.wait.size ? AI.p : null, VO.p].filter(Boolean).map((p) => new Promise((r) => { p.once('exit', r); p.kill(); })), had = llm.info().state !== 'off'; llm.dispose(); if (l.length || had) { await Promise.race([Promise.all(l), new Promise((r) => setTimeout(r, 4000))]); await new Promise((r) => setTimeout(r, 400)); } };
 cmd.models = async (w, what, a) => {
   const found = () => { const l = packs.list(); return packs.heads(app.getPath('downloads')).filter((h) => !l.some((x) => x.id === h.id && x.v >= h.v)); };
   if (what === 'list') return packs.list(); if (what === 'found') return found();
   if (what === 'page') { if (/^https:\/\/github\.com\/smanager7777777\/signaly-light\/releases\//.test(a)) shell.openExternal(a); return null; }
-  if (what === 'remove') { if (AI.p) AI.p.kill(); packs.remove(String(a)); return null; }
+  if (what === 'remove') { await letGo(true); packs.remove(String(a)); return null; }
   if (what !== 'pick' && what !== 'install') throw new Error('?'); if (packBusy) throw new Error('уже подключаю'); let files = a;
   if (what === 'pick') { const r = await dialog.showOpenDialog(w, { title: 'Файлы моделей', defaultPath: app.getPath('downloads'), filters: [{ name: 'Модели «Свет»', extensions: ['svetmodel'] }], properties: ['openFile', 'multiSelections'] }); if (r.canceled) return null; files = r.filePaths; }
   else if (!Array.isArray(a) || !a.every((p) => found().some((h) => h.path === p) || (process.env.SVET_TEST && /\.svetmodel$/.test(p)))) throw new Error('файл не из «Загрузок»');
-  packBusy = true; try { return await packs.install(files, (p) => { if (!w.isDestroyed()) w.webContents.send('svet:models', p); }); } finally { packBusy = false; if (AI.p && !AI.wait.size) AI.p.kill(); }
+  packBusy = true; try { await letGo(); return await packs.install(files, (p) => { if (!w.isDestroyed()) w.webContents.send('svet:models', p); }); } finally { packBusy = false; await letGo(); }
 };
 // ---------- голос: распознавание — отдельным процессом (voice-proc.js), свободные фразы — языковая модель (llm.js), телефон — по домашней сети (link.js) ----------
 const VO = { p: null, w: null, n: 0, wait: new Map(), ready: null, asr: '', idle: null }, TalkAi = require('./talk-ai.js'), Talk = require('./talk.js');
-const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), model: () => { const d = packs.dir('golos-noutbuk'); if (!d) return ''; const f = fs.readdirSync(d).find((n) => /\.gguf$/.test(n)); return f ? path.join(d, f) : ''; }, off: aiOff, mark: aiMark, busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), warm: () => TalkAi.body('Привет', {}) });
+const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () => path.join(app.getPath('userData'), 'llm'), model: () => { const d = packs.dir('golos-noutbuk'); if (!d) return ''; const f = fs.readdirSync(d).find((n) => /\.gguf$/.test(n)); return f ? path.join(d, f) : ''; }, off: aiOff, mark: aiMark, busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), warm: () => TalkAi.body('Привет', {}) });
 const smart = async (q) => { const r = await llm.ask(TalkAi.body(String(q.text || '').slice(0, 300), q.ctx || {}, { prev: (Array.isArray(q.prev) ? q.prev : []).map(Talk.norm).filter(Boolean).slice(-3) })), o = TalkAi.read(r.r, q.ctx || {}); return { order: o, ms: r.ms, card: r.by === 'gpu' ? r.card || 'видеокарта' : '' }; };
 const link = require('./link.js').create({ name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => llm.has(), think: smart });
 const vPost = (m) => { if (VO.p) VO.p.postMessage(m); };
@@ -185,12 +187,12 @@ cmd.voice = async (w, what, a) => {
   if (what === 'info') { const i = llm.info(); return { asr: VO.asr || (packs.dir('golos-noutbuk') ? 'big' : 'small'), llm: i.has ? { by: i.by, card: i.card, tps: Math.round(i.tps), why: i.off || i.why, state: i.state, load: i.load } : null, link: link.info() }; }
   if (what === 'warm') { vInit().catch(() => {}); if (llm.has()) llm.ready().catch(() => {}); return null; }
   VO.w = w; vIdle(); if (what === 'init') return vInit();
-  if (what === 'begin') { await vInit(); VO.always = !!a; vPost({ cmd: 'begin', always: !!a }); return null; }
+  if (what === 'begin') { vInit().catch(() => {}); VO.always = !!a; vPost({ cmd: 'begin', always: !!a }); return null; } // сказанное, пока модель загружается, ждёт в очереди процесса
   if (what === 'end' || what === 'stop') { VO.always = false; vPost({ cmd: what }); return null; }
   if (what === 'think') return smart(a || {}); if (what === 'file' && process.env.SVET_TEST) { await vInit(); return vAsk({ cmd: 'file', x: a }); } throw new Error('?');
 };
 ipcMain.on('svet:voiceAudio', (e, x) => { if (mine(e) && x instanceof Float32Array && x.length <= 16000) vPost({ cmd: 'audio', x }); });
-app.whenReady().then(() => link.start());
+app.whenReady().then(() => link.start()); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); if (llm.has()) link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
 app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); llm.dispose(); link.stop(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;

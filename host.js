@@ -53,7 +53,7 @@
   }
 
   const Host = {
-    kind, app: kind !== 'web', version: '', name: '',
+    kind, app: kind !== 'web', version: '', name: '', native: P, // native — плагин Android (voice-host.js)
     canCapture: kind !== 'android', canSend: kind === 'windows', canReceive: kind === 'android',
     ready: Promise.resolve(),
     // запрос мимо ограничений браузера (розетки Tasmota); null — обычный fetch
@@ -109,7 +109,8 @@
     // нейросетевой разбор трека (music-ai.js): отдельный процесс программы
     ai: el && el.ai ? { info: () => el.ai('info'), run: (a, fn) => { aiProgress = fn; return el.ai('run', a).finally(() => { aiProgress = null; }); }, stop: () => el.ai('stop') } : null,
     // файлы моделей (models-ui.js): подключённые, найденные в «Загрузках», выбрать и подключить
-    models: el && el.models ? { list: () => el.models('list'), found: () => el.models('found'), pick: () => el.models('pick'), install: (p) => el.models('install', p), remove: (id) => el.models('remove', id), page: (u) => el.models('page', u), onProgress: (f) => el.onModels(f) } : null,
+    models: el && el.models ? { list: () => el.models('list'), found: () => el.models('found'), pick: () => el.models('pick'), install: (p) => el.models('install', p), remove: (id) => el.models('remove', id), page: (u) => el.models('page', u), onProgress: (f) => el.onModels(f) }
+      : cap ? { list: () => P.models({ cmd: 'list' }).then((r) => r.list || []), pick: () => P.models({ cmd: 'pick' }).then((r) => (r.none ? null : r)), remove: (id) => P.models({ cmd: 'remove', id }), page: (url) => P.models({ cmd: 'page', url }), onProgress: (f) => P.addListener('models', (x) => f(x.v)), onDone: (f) => P.addListener('modelsDone', f) } : null, // onDone — файл открыли прямо из «Загрузок»
     // куда сейчас идёт звук (сдвиг света помнится отдельно для каждого вывода); '' — узнать нельзя
     audioOut: cap ? () => P.audioOut().then((r) => r.name || '').catch(() => '') : null,
     // сообщения между пультом, редактором и «Музыкой»: {type: 'stop' (аварийная кнопка), 'take' (начался другой показ), 'music' (изменились наборы)}

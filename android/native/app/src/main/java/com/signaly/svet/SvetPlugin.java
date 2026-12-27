@@ -1,6 +1,8 @@
 package com.signaly.svet;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -24,9 +26,12 @@ import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -51,9 +56,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /** Мост страниц к телефону (host.js): поиск в сети, запросы мимо WebView, экран и служба показа, пакеты .svetpack. */
-@CapacitorPlugin(name = "Svet")
+@CapacitorPlugin(name = "Svet", permissions = @Permission(alias = "mic", strings = { Manifest.permission.RECORD_AUDIO }))
 public class SvetPlugin extends Plugin {
 
     static final int PORT = 47811;
@@ -86,6 +93,7 @@ public class SvetPlugin extends Plugin {
         ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
         if (wifiWatch != null) try { cm.unregisterNetworkCallback(wifiWatch); } catch (Exception e) { /* уже снят */ }
         PlayService.set(getContext(), false);
+        stopVoice();
         pool.shutdownNow();
         udpPool.shutdownNow();
     }
@@ -390,6 +398,14 @@ public class SvetPlugin extends Plugin {
         i.putExtra("svetTaken", true);
         pool.execute(() -> {
             String name = nameOf(u);
+            if (name.toLowerCase().endsWith(".svetmodel")) { // файл моделей открыли прямо из «Загрузок»
+                try {
+                    notifyListeners("modelsDone", modelsInstall(Collections.singletonList(u)), true);
+                } catch (Exception e) {
+                    notifyListeners("modelsDone", new JSObject().put("error", msg(e)), true);
+                }
+                return;
+            }
             try {
                 File f = File.createTempFile("open", ".svetpack", dir("in"));
                 try (InputStream in = getContext().getContentResolver().openInputStream(u); FileOutputStream o = new FileOutputStream(f)) {
@@ -447,5 +463,168 @@ public class SvetPlugin extends Plugin {
         server = null;
         if (advert != null) try { ((NsdManager) getContext().getSystemService(Context.NSD_SERVICE)).unregisterService(advert); } catch (Exception e) { /* уже снята */ }
         advert = null;
+    }
+
+    // ---------- голос: распознавание здесь (Voice), умная модель — ноутбук (VoiceLink), нет его — своя (Llm), нет её — словарь на странице ----------
+    static final String VOICE_PACK = "golos-telefon";
+    private ModelPack packs = null;
+    private Voice voice = null;
+    private Llm llm = null;
+    private VoiceLink link = null;
+    private int linkPort = 0;
+    private NsdManager.RegistrationListener linkAdvert = null;
+
+    private synchronized ModelPack packs() {
+        if (packs == null) packs = new ModelPack(new File(getContext().getNoBackupFilesDir(), "models")); // не в резервную копию: гигабайты
+        return packs;
+    }
+
+    private synchronized void startVoice() {
+        if (voice != null) return;
+        voice = new Voice(getContext(), packs(), o -> main.post(() -> notifyListeners("voice", o)));
+        File libs = new File(getContext().getApplicationInfo().nativeLibraryDir);
+        llm = new Llm(new File(libs, "libllama-server.so"), libs, new File(getContext().getNoBackupFilesDir(), "llm"));
+        link = new VoiceLink();
+        try {
+            NsdServiceInfo s = new NsdServiceInfo();
+            s.setServiceName("Svet voice " + phoneName());
+            s.setServiceType("_svetvoice._tcp");
+            s.setPort(linkPort = link.start());
+            NsdManager.RegistrationListener a = new NsdManager.RegistrationListener() {
+                @Override public void onRegistrationFailed(NsdServiceInfo x, int code) {}
+                @Override public void onUnregistrationFailed(NsdServiceInfo x, int code) {}
+                @Override public void onServiceRegistered(NsdServiceInfo x) {}
+                @Override public void onServiceUnregistered(NsdServiceInfo x) {}
+            };
+            ((NsdManager) getContext().getSystemService(Context.NSD_SERVICE)).registerService(s, NsdManager.PROTOCOL_DNS_SD, a);
+            linkAdvert = a;
+        } catch (Exception e) { /* без ноутбука: своя модель или словарь */ }
+    }
+
+    private synchronized void stopVoice() {
+        if (voice == null) return;
+        voice.stop();
+        llm.stop();
+        link.stop();
+        if (linkAdvert != null) try { ((NsdManager) getContext().getSystemService(Context.NSD_SERVICE)).unregisterService(linkAdvert); } catch (Exception e) { /* уже снята */ }
+        voice = null;
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        if (voice != null) voice.stop(); // в фоне Android микрофон не даёт
+    }
+
+    private File gguf() {
+        File d = packs().dir(VOICE_PACK);
+        File[] l = d == null || !llm.can() ? null : d.listFiles((x, n) -> n.endsWith(".gguf"));
+        return l == null || l.length == 0 ? null : l[0];
+    }
+
+    @PluginMethod
+    public void voice(final PluginCall call) {
+        if ("begin".equals(call.getString("cmd")) && getPermissionState("mic") != PermissionState.GRANTED) {
+            requestPermissionForAlias("mic", call, "micAsked");
+            return;
+        }
+        pool.execute(() -> {
+            try {
+                startVoice();
+                call.resolve(voiceDo(call.getString("cmd", ""), call));
+            } catch (Throwable e) { call.reject(msg(e)); }
+        });
+    }
+
+    @PermissionCallback
+    private void micAsked(PluginCall call) {
+        if (getPermissionState("mic") == PermissionState.GRANTED) voice(call);
+        else call.reject("телефон не дал доступ к микрофону: Настройки → Приложения → Свет → Разрешения → Микрофон");
+    }
+
+    private JSObject voiceDo(String cmd, PluginCall call) throws Exception {
+        JSObject r = new JSObject();
+        File g = gguf();
+        switch (cmd) {
+            case "info":
+                r.put("asr", voice.kind()).put("link", new JSObject().put("on", link.on()).put("name", link.name()).put("port", linkPort));
+                if (g != null) r.put("llm", new JSObject().put("by", "cpu").put("state", llm.step).put("load", llm.load));
+                break;
+            case "begin": voice.begin(Boolean.TRUE.equals(call.getBoolean("always", false))); break;
+            case "end": voice.end(); break;
+            case "stop": voice.stop(); break;
+            case "warm":
+                voice.load();
+                if (g != null && !link.on()) llm.ready(g, call.getString("body", ""));
+                break;
+            case "llm":
+                if (g == null) throw new IOException("нет модели");
+                r.put("a", llm.ask(g, call.getString("warm", ""), call.getString("body", ""), 25000));
+                break;
+            case "link": r.put("a", link.ask(call.getString("q", "{}"), 14000)); break;
+            case "file": { // проверка на эмуляторе: 16 кГц, 16 бит
+                byte[] b = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+                float[] x = new float[b.length / 2];
+                for (int i = 0; i < x.length; i++) x[i] = (short) ((b[2 * i] & 255) | (b[2 * i + 1] << 8)) / 32768f;
+                return voice.file(x);
+            }
+            default: throw new IOException("?");
+        }
+        return r;
+    }
+
+    // ---------- файлы моделей ----------
+    private JSObject modelsInstall(List<Uri> l) throws Exception {
+        if (voice != null) voice.drop();
+        if (llm != null) llm.stop();
+        JSObject out = new JSObject().put("done", new JSONArray()).put("need", new JSONArray());
+        final long[] told = { 0 };
+        for (int k = 0; k < l.size(); k++) {
+            final int n = k;
+            try (InputStream in = new java.io.BufferedInputStream(getContext().getContentResolver().openInputStream(l.get(k)), 1 << 16)) {
+                JSONObject r = packs().install(in, v -> {
+                    if (System.currentTimeMillis() - told[0] < 200) return;
+                    told[0] = System.currentTimeMillis();
+                    main.post(() -> notifyListeners("models", new JSObject().put("v", (n + v) / l.size())));
+                });
+                for (String q : new String[] { "done", "need" }) for (int i = 0; i < r.getJSONArray(q).length(); i++) out.getJSONArray(q).put(r.getJSONArray(q).get(i));
+            } catch (Exception e) { throw new IOException(nameOf(l.get(k)) + ": " + msg(e)); }
+        }
+        return out;
+    }
+
+    @PluginMethod
+    public void models(final PluginCall call) {
+        final String cmd = call.getString("cmd", "");
+        if ("pick".equals(cmd)) {
+            startActivityForResult(call, new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), "modelsPicked");
+            return;
+        }
+        pool.execute(() -> {
+            try {
+                JSObject r = new JSObject();
+                if ("list".equals(cmd)) r.put("list", packs().list());
+                else if ("remove".equals(cmd)) {
+                    if (voice != null) voice.drop();
+                    if (llm != null) llm.stop();
+                    packs().remove(call.getString("id", ""));
+                } else if ("page".equals(cmd) && call.getString("url", "").startsWith("https://github.com/smanager7777777/signaly-light/releases/")) getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(call.getString("url"))));
+                else if ("file".equals(cmd)) r = modelsInstall(Collections.singletonList(Uri.fromFile(new File(getContext().getFilesDir(), PackServer.cleanName(call.getString("name")))))); // проверка на эмуляторе
+                else throw new IOException("?");
+                call.resolve(r);
+            } catch (Exception e) { call.reject(msg(e)); }
+        });
+    }
+
+    @ActivityCallback
+    private void modelsPicked(final PluginCall call, ActivityResult r) {
+        if (call == null) return;
+        final List<Uri> l = new ArrayList<>();
+        Intent i = r.getResultCode() == Activity.RESULT_OK ? r.getData() : null;
+        ClipData c = i == null ? null : i.getClipData();
+        if (c != null) for (int k = 0; k < c.getItemCount(); k++) l.add(c.getItemAt(k).getUri());
+        else if (i != null && i.getData() != null) l.add(i.getData());
+        if (l.isEmpty()) { call.resolve(new JSObject().put("none", true)); return; }
+        pool.execute(() -> { try { call.resolve(modelsInstall(l)); } catch (Exception e) { call.reject(msg(e)); } });
     }
 }

@@ -9,7 +9,9 @@
 const os = require('os'), fs = require('fs'), path = require('path');
 try { os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (e) { /* не везде можно */ }
 const threads = Math.max(1, Math.min(4, Math.round(os.cpus().length * 0.5))), SR = 16000, WIN = 512;
-let S = null, rec = null, vad = null, model = '', on = false, always = false, talk = false, heard = 0, quiet = 0, tail = new Float32Array(0), at = 0, last = 0;
+let S = null, rec = null, vad = null, model = '', on = false, always = false, talk = false, heard = 0, quiet = 0, tail = new Float32Array(0), at = 0, last = 0, fed = 0;
+const keep = new Float32Array(SR * 20); // последние 20 с: к куску речи добавляется треть секунды до него — первый звук слова не теряется
+const cut = (g) => { const n = keep.length, a = Math.max(0, fed - n, g.start - SR * 0.35 | 0), b = Math.min(fed, g.start + g.samples.length + SR * 0.1 | 0); if (b - a < g.samples.length) return g.samples; const y = new Float32Array(b - a); for (let i = 0; i < y.length; i++) y[i] = keep[(a + i) % n]; return y; };
 const send = (x) => process.parentPort.postMessage(x);
 function init(m) {
   if (!S) S = require('sherpa-onnx-node'); const big = m.big && fs.existsSync(path.join(m.big, 'encoder.int8.onnx')), d = big ? m.big : m.small, pick = (n) => ['.int8.onnx', '.onnx'].map((e) => path.join(d, n + e)).find((f) => fs.existsSync(f));
@@ -19,18 +21,18 @@ function init(m) {
 }
 function decode(x) { const t = Date.now(), s = rec.createStream(); s.acceptWaveform({ sampleRate: SR, samples: x }); rec.decode(s); return { text: String(rec.getResult(s).text || '').trim(), ms: Date.now() - t }; }
 function take() { // готовые куски речи → текст
-  while (!vad.isEmpty()) { const g = vad.front(false); vad.pop(); const x = g.samples; if (x.length < SR * 0.2) continue; const r = decode(x); heard++; if (r.text || !always) send(Object.assign({ ev: 'text', sec: x.length / SR }, r)); if (!always) { on = false; talk = false; send({ ev: 'speech', on: false }); return; } }
+  while (!vad.isEmpty()) { const g = vad.front(false); vad.pop(); if (g.samples.length < SR * 0.2) continue; const x = cut(g), r = decode(x); heard++; if (r.text || !always) send(Object.assign({ ev: 'text', sec: x.length / SR }, r)); if (!always) { on = false; talk = false; send({ ev: 'speech', on: false }); return; } }
 }
 function audio(x) {
   if (!on || !vad) return; let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * x[i]; const now = Date.now(); if (now - last > 90) { last = now; send({ ev: 'level', v: Math.min(1, Math.sqrt(s / (x.length || 1)) * 8) }); }
-  const y = new Float32Array(tail.length + x.length); y.set(tail); y.set(x, tail.length); let p = 0; for (; p + WIN <= y.length; p += WIN) vad.acceptWaveform(y.slice(p, p + WIN)); tail = y.slice(p); at += x.length;
+  const y = new Float32Array(tail.length + x.length); y.set(tail); y.set(x, tail.length); let p = 0; for (; p + WIN <= y.length; p += WIN) { for (let i = 0; i < WIN; i++) keep[(fed + i) % keep.length] = y[p + i]; fed += WIN; vad.acceptWaveform(y.slice(p, p + WIN)); } tail = y.slice(p); at += x.length;
   const d = vad.isDetected(); if (d !== talk) { talk = d; send({ ev: 'speech', on: d }); } if (d) quiet = at; take(); if (on && !always && !heard && !talk && at - quiet > SR * 7) { on = false; send({ ev: 'silence' }); }
 }
 process.parentPort.on('message', (e) => {
   const m = e.data;
   try {
     if (m.cmd === 'init') send({ id: m.id, ok: init(m) });
-    else if (m.cmd === 'begin') { vad.reset(); on = true; always = !!m.always; talk = false; heard = 0; at = quiet = 0; tail = new Float32Array(0); }
+    else if (m.cmd === 'begin') { if (!vad || !rec) throw new Error('распознавание речи не загрузилось'); vad.reset(); on = true; always = !!m.always; talk = false; heard = 0; at = quiet = fed = 0; tail = new Float32Array(0); }
     else if (m.cmd === 'audio') audio(m.x);
     else if (m.cmd === 'end') { if (on && vad) { vad.flush(); take(); if (on && !always) { on = false; if (!heard) send({ ev: 'silence' }); } } }
     else if (m.cmd === 'stop') { on = false; if (vad) vad.reset(); }
