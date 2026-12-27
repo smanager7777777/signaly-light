@@ -6,7 +6,7 @@
  *   spleeter4.onnx   Spleeter 4 stems (Deezer, MIT): голос, барабаны, бас, остальное; 44,1 кГц, спектр 4096/1024
  *   basicpitch.onnx  Basic Pitch (Spotify, Apache-2.0): ноты с высотой
  *   beats0–2.onnx    Beat This! final (JKU Linz, MIT): доли и такты, три сети сразу; нет файлов — доли считает analyze.js
- *   parts.onnx       All-In-One (Taejun Kim, MIT): границы и вид частей; нет файла — части считает analyze.js
+ *   parts0–7.onnx    All-In-One (Taejun Kim, MIT): границы и вид частей, восемь малых сетей; нет файлов — части считает analyze.js
  *   scnet.onnx       SCNet (starrytong) вместо Spleeter — только если файл положили сами (16, раздел 7)
  *
  * createAi({ort, dir, threads}) → {analyze({L, R, sr, key, name}, {progress, cancelled, stems}) → партитура, info}
@@ -17,7 +17,7 @@ const path = require('path');
 let Analyze, Grid;
 try { Analyze = require('./analyze.js'); Grid = require('./grid.js'); } catch (e) { Analyze = require('../analyze.js'); Grid = require('../grid.js'); }
 const VERSION = 2;
-const NEED = ['spleeter4.onnx', 'basicpitch.onnx'], BEATS = ['beats0.onnx', 'beats1.onnx', 'beats2.onnx'], OPT = BEATS.concat('parts.onnx');
+const NEED = ['spleeter4.onnx', 'basicpitch.onnx'], BEATS = ['beats0.onnx', 'beats1.onnx', 'beats2.onnx'], PARTS = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 'parts' + i + '.onnx'), OPT = BEATS.concat(PARTS);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 function plan(n) {
@@ -132,13 +132,17 @@ function createAi(o) {
   }
   async function parts(st, tick) {
     const F = Math.ceil(st.bass.length / 441), MAX = 24000, OV = 6000, X = [0, 1, 2, 3].map(() => new Float32Array(F * 81)); spec81(st.bass, st.drums, X[0], X[1]); await tick(0.05); spec81(st.other, st.vocals, X[2], X[3]); await tick(0.1);
-    const s = await ses('parts.onnx'), sec = new Float32Array(F), fun = Array.from({ length: 10 }, () => new Float32Array(F)), W = new Float32Array(F), n = F <= MAX ? 1 : Math.ceil((F - OV) / (MAX - OV));
-    for (let c = 0; c < n; c++) { const a = n === 1 ? 0 : Math.round(c * (F - MAX) / (n - 1)), z = Math.min(F, a + MAX), t = Math.max(10240, z - a), inp = new Float32Array(4 * t * 81); X.forEach((x, k) => inp.set(x.subarray(a * 81, z * 81), k * t * 81));
-      const r = await s.run({ spec: new ort.Tensor('float32', inp, [1, 4, t, 81]) }), u = r.section.data, v = r.function.data;
-      for (let f = a; f < z; f++) { const g = n === 1 ? 1 : Math.min(1, (c ? f - a + 1 : 1e9) / OV, (c < n - 1 ? z - f : 1e9) / OV); W[f] += g; sec[f] += g * u[f - a]; for (let k = 0; k < 10; k++) fun[k][f] += g * v[k * t + f - a]; }
-      await tick(0.1 + 0.9 * (c + 1) / n); }
+    const list = PARTS.filter(have), sec = new Float32Array(F), fun = Array.from({ length: 10 }, () => new Float32Array(F)), W = new Float32Array(F), n = F <= MAX ? 1 : Math.ceil((F - OV) / (MAX - OV));
+    for (let q = 0; q < list.length; q++) {
+      const s = await ses(list[q]);
+      for (let c = 0; c < n; c++) { const a = n === 1 ? 0 : Math.round(c * (F - MAX) / (n - 1)), z = Math.min(F, a + MAX), t = Math.max(10240, z - a), inp = new Float32Array(4 * t * 81); X.forEach((x, k) => inp.set(x.subarray(a * 81, z * 81), k * t * 81));
+        const r = await s.run({ spec: new ort.Tensor('float32', inp, [1, 4, t, 81]) }), u = r.section.data, v = r.function.data;
+        for (let f = a; f < z; f++) { const g = n === 1 ? 1 : Math.min(1, (c ? f - a + 1 : 1e9) / OV, (c < n - 1 ? z - f : 1e9) / OV); W[f] += g; sec[f] += g * u[f - a]; for (let k = 0; k < 10; k++) fun[k][f] += g * v[k * t + f - a]; }
+        await tick(0.1 + 0.9 * (q + (c + 1) / n) / list.length); }
+      await free(list[q]);
+    }
     for (let f = 0; f < F; f++) { sec[f] /= W[f]; for (let k = 0; k < 10; k++) fun[k][f] /= W[f]; }
-    await free('parts.onnx'); return { fps: 100, section: sec, fn: fun, names: ['start', 'end', 'intro', 'outro', 'break', 'bridge', 'inst', 'solo', 'verse', 'chorus'] };
+    return { fps: 100, section: sec, fn: fun, names: ['start', 'end', 'intro', 'outro', 'break', 'bridge', 'inst', 'solo', 'verse', 'chorus'] };
   }
 
   // ---------- ноты ----------
@@ -185,7 +189,7 @@ function createAi(o) {
     const sc = have('scnet.onnx') && !o2.spleeter; stage(0, 0.3, 'Разделяю инструменты'); await tick(0); const g = 0.9 / pk, src = { L: a.L.map((v) => v * g), R: a.R ? a.R.map((v) => v * g) : null }, st = await (sc ? separateSc : separate)(src, tick); await free(sc ? 'scnet.onnx' : 'spleeter4.onnx');
     const mix = new Float32Array(src.L.length); for (let i = 0; i < mix.length; i++) mix[i] = src.R ? 0.5 * (src.L[i] + src.R[i]) : src.L[i];
     let bt = null, pt = null; if (BEATS.some(have)) { stage(0.3, 0.52, 'Доли и такты'); await tick(0); bt = await beats(Analyze.resample(mix, 44100, 22050), tick); if (bt.beats.length < 8) bt = null; }
-    if (have('parts.onnx')) { stage(0.52, 0.8, 'Части песни'); await tick(0); pt = await parts(st, tick); }
+    if (PARTS.some(have)) { stage(0.52, 0.8, 'Части песни'); await tick(0); pt = await parts(st, tick); }
     const at = (k, x, y, w, opt) => { stage(x, y, w); return notes(Analyze.resample(st[k], 44100, 22050), opt, tick); };
     const nb = await at('bass', 0.8, 0.83, 'Ноты баса', { on: 0.45, fr: 0.25, minMs: 80, lo: 26, hi: 62 }), nv = await at('vocals', 0.83, 0.86, 'Ноты голоса', { on: 0.45, fr: 0.28, minMs: 100, lo: 40, hi: 88 }), no = await at('other', 0.86, 0.89, 'Ноты инструментов', { on: 0.5, fr: 0.3, minMs: 90, lo: 45, hi: 100 });
     // дорожка почти молчит — там только просочившееся чужое
@@ -197,6 +201,6 @@ function createAi(o) {
     return s;
   }
   const missing = () => NEED.filter((f) => !have(f));
-  return { analyze, separate, separateSc, beats, parts, spec81, notes, missing, info: () => ({ missing: missing(), beats: BEATS.filter(have).length, parts: have('parts.onnx'), sep: have('scnet.onnx') ? 'scnet' : 'spleeter', version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
+  return { analyze, separate, separateSc, beats, parts, spec81, notes, missing, info: () => ({ missing: missing(), beats: BEATS.filter(have).length, parts: PARTS.filter(have).length, sep: have('scnet.onnx') ? 'scnet' : 'spleeter', version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
 }
 module.exports = { createAi, NEED, OPT, VERSION };

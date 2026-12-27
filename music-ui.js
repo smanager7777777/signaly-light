@@ -70,7 +70,7 @@
     }
 
     // ---------- треки ----------
-    const jobs = []; let job = null; // очередь разбора: {key, p, what, stop}
+    let started = false; const jobs = []; let job = null; // очередь разбора: {key, p, what, stop}
     function renderList() {
       const box = $('list'); box.textContent = '';
       lib.tracks.forEach((t) => {
@@ -83,7 +83,7 @@
         r.append(b, x, i); box.appendChild(r);
       });
       const q = jobs.length + (job ? 1 : 0); $('qStop').style.display = q ? '' : 'none'; $('qmsg').textContent = q ? 'Осталось разобрать: ' + q : lib.tracks.length ? '' : 'Список пуст';
-      $('empty').style.display = cur || live ? 'none' : '';
+      $('empty').style.display = cur || live ? 'none' : ''; if (started) renderAi();
     }
     function dropJob(key) { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].key === key) jobs.splice(i, 1); if (job && job.key === key) job.stop = true; }
     async function addFiles(files, auto) {
@@ -215,7 +215,8 @@
       const sc = cur.open, q = H();
       sc.parts.forEach((p, i) => { const a = X(p.t), b = X(p.end); if (b < 0 || a > W) return; bx.fillStyle = PARTC[p.kind] || '#444'; bx.globalAlpha = 0.45 + 0.55 * p.energy / 100; bx.fillRect(a + 0.5, 2, b - a - 1, q.part - 4); bx.globalAlpha = 1; if (b - a > 26) { bx.fillStyle = '#fff'; bx.font = '12px system-ui'; bx.save(); bx.beginPath(); bx.rect(a, 0, b - a, q.part); bx.clip(); bx.fillText(Score.PARTS[p.kind] + ' ' + p.label, Math.max(a, 0) + 5, 16); bx.restore(); } if (sel && sel.part === i) { bx.strokeStyle = '#fff'; bx.lineWidth = 2; bx.strokeRect(a + 1, 2, b - a - 2, q.part - 4); } });
       const y1 = q.part + q.heat; if (!laneOf.length) return;
-      // сетка тактов
+      // фразы — отметки под частями; сетка тактов
+      bx.fillStyle = '#ffffff88'; (sc.phrases || []).forEach((i) => { const x = X(sc.beats[sc.bars[i]]); if (x >= 0 && x <= W) bx.fillRect(x, q.part - 2, 1.5, 5); });
       const per = view.b - view.a; bx.fillStyle = '#ffffff10'; if (per < 90000) sc.bars.forEach((b) => { const x = X(sc.beats[b]); if (x >= 0 && x <= W) bx.fillRect(x, y1, 1, h - y1); }); if (per < 16000) { bx.fillStyle = '#ffffff08'; sc.beats.forEach((t) => { const x = X(t); if (x >= 0 && x <= W) bx.fillRect(x, y1, 1, h - y1); }); }
       laneOf.forEach(({ k, y, h: lh }) => {
         const T = Score.TRACKS[k], l = sc.tracks[k] || []; bx.fillStyle = '#ffffff08'; bx.fillRect(0, y + lh - 1, W, 1);
@@ -399,7 +400,9 @@
     let tab = PHONE ? 'simple' : UI.tab;
     function renderOpts() { ['simple', 'full', 'events'].forEach((t) => { $('tab-' + t).style.display = tab === t ? '' : 'none'; }); document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab)); if (tab === 'simple') renderSimple(); if (tab === 'full') { renderRules(); renderStrips(); } if (tab === 'events') { renderEvent(); renderLanes(); } }
     document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => { tab = UI.tab = b.dataset.tab; saveUI(); sel = null; renderOpts(); dirty = true; }; });
-    function renderInfo() { const s = cur && cur.score; $('info').textContent = live ? 'Свет идёт за звуком компьютера: без заглядывания вперёд, поэтому сбросы угадываются хуже, чем в разобранном файле.' : s ? cur.t.name + ' · ' + Math.round(s.bpm) + ' уд/мин, ' + s.meter + '/4' + (s.tonic >= 0 ? ', ' + ['до', 'до♯', 'ре', 'ре♯', 'ми', 'фа', 'фа♯', 'соль', 'соль♯', 'ля', 'ля♯', 'си'][s.tonic] + (s.mode === 'minor' ? ' минор' : ' мажор') : '') + ' · ' + (s.engine === 'ai' ? 'разобрано нейросетью' : 'разобрано без нейросети') : ''; }
+    // темп: один на весь трек или как он меняется
+    function tempoText(s) { const m = root.Grid.tempo(s.beats).map((x) => Math.round(x.bpm)).filter((v, i, a) => !i || Math.abs(v - a[i - 1]) > 1); return m.length < 2 ? Math.round(s.bpm) + ' уд/мин' : m.length < 6 ? 'темп ' + m.join(' → ') : 'темп меняется, ' + Math.min(...m) + '–' + Math.max(...m) + ' уд/мин'; }
+    function renderInfo() { const s = cur && cur.score; $('info').textContent = live ? 'Свет идёт за звуком компьютера: без заглядывания вперёд, поэтому сбросы угадываются хуже, чем в разобранном файле.' : s ? cur.t.name + ' · ' + tempoText(s) + ', ' + s.meter + '/4' + (s.tonic >= 0 ? ', ' + ['до', 'до♯', 'ре', 'ре♯', 'ми', 'фа', 'фа♯', 'соль', 'соль♯', 'ля', 'ля♯', 'си'][s.tonic] + (s.mode === 'minor' ? ' минор' : ' мажор') : '') + ' · ' + 'частей ' + s.parts.length + ', фраз ' + cur.open.phrases.length + ' · ' + (s.engine === 'ai' ? 'разобрано нейросетью' + (s.ev < root.MusicAi.EV ? ' (прежней — можно точнее: кнопка под списком треков)' : '') : 'разобрано без нейросети' + (ai && ai.state.ok ? ' — кнопка «Разобрать точнее» под списком треков' : PHONE ? ' — точнее разберёт компьютер: пакет с него' : '')) : ''; }
 
     // ---------- свет на ленту ----------
     function renderLight() {
@@ -494,7 +497,7 @@
       // список контроллеров поменяли на пульте
       root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks') { lib.reload(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
       whichOut(); renderList(); renderOpts(); renderLight(); requestAnimationFrame(frame);
-      if (ai) ai.ready.then(() => renderAi()).catch(() => {});
+      started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {});
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
       root.__music = { lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
     })();

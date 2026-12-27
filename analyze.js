@@ -419,7 +419,7 @@
 
   // ---------- 6. части ----------
   // ответы сети All-In-One (windows/ai-core.js, parts) по тактам: насколько здесь граница и что это за часть
-  const NN = { wa: 0.35, wl: 0.6, bp: 1, wb: 1, c0: 2, min: 0.5 }; // веса подобраны на настоящей музыке (tests/real-tune.js)
+  const NN = { wa: 1, wl: 0.08, bp: 1, wb: 0.8, c0: 4, min: 0.5, hi: 2, vote: 0.2 }; // веса подобраны на настоящей музыке (tests/real-tune.js)
   function partNet(nn, starts, bEnd) {
     const B = starts.length, K = nn.fn.length, fq = nn.fnFps || nn.fps, sec = new Float32Array(B), lp = Array.from({ length: K }, () => new Float32Array(B));
     for (let i = 0; i < B; i++) {
@@ -433,7 +433,9 @@
     const kinds = { intro: or('start', 'intro'), outro: or('end', 'outro'), break: at('break'), bridge: at('bridge'), solo: or('inst', 'solo'), verse: at('verse'), chorus: at('chorus') }, sum = {};
     Object.keys(kinds).forEach((k) => { const s = sum[k] = new Float64Array(B + 1); for (let i = 0; i < B; i++) s[i + 1] = s[i] + kinds[k][i]; });
     const best = (i, j) => { let v = -1e9, b = 'verse'; for (const k in sum) { const q = sum[k][j] - sum[k][i]; if (q > v) { v = q; b = k; } } return [b, v]; };
-    return { sec, best };
+    // вид части; одинаковая музыка (одна буква) голосует вместе — кроме вступления и финала
+    const kind = (l, m, vote) => { let v = -1e9, b = 'verse'; const of = (k, [i, j]) => (sum[k][j] - sum[k][i]) / (j - i); for (const k in sum) { let q = of(k, l); if (m.length && k !== 'intro' && k !== 'outro') q = (q + vote * m.reduce((s, x) => s + of(k, x), 0)) / (1 + vote * m.length); if (q > v) { v = q; b = k; } } return b; };
+    return { sec, best, kind };
   }
   function structure(o) { // o: {beats, bars, meter, len, cv, CH, ev, nn}
     const { beats, bars, len, cv, CH, ev } = o;
@@ -452,7 +454,7 @@
     const hit = starts.map((t) => (cnt('cym', t - 90, t + 90) > 0.5 ? 0.25 : 0)), bestC = new Float64Array(B + 1).fill(1e18), from = new Int32Array(B + 1); bestC[0] = 0;
     const net = o.nn ? partNet(o.nn, starts, bEnd) : null, W = Object.assign({}, NN, o.w || {});
     if (net) for (let j = 1; j <= B; j++) for (let i = Math.max(0, j - 64); i < j; i++) { // граница там, где её слышит сеть; внутри части — один вид и похожие такты
-      const n = j - i, edge = i === 0 || j === B, q = i ? W.bp - hit[i] - W.wb * clamp(net.sec[i] + W.c0, -4, 4) + (edge ? 0 : n % 4 === 0 ? 0 : n % 2 === 0 ? 0.2 * W.bp : 0.45 * W.bp) + (n < 4 && !edge ? W.min : 0) + (n < 2 ? 1 : 0) : 0, v = bestC[i] + W.wa * cost(i, j) / lam - W.wl * net.best(i, j)[1] + q; if (v < bestC[j]) { bestC[j] = v; from[j] = i; }
+      const n = j - i, edge = i === 0 || j === B, q = i ? W.bp - hit[i] - W.wb * clamp(net.sec[i] + W.c0, -4, W.hi) + (edge ? 0 : n % 4 === 0 ? 0 : n % 2 === 0 ? 0.2 * W.bp : 0.45 * W.bp) + (n < 4 && !edge ? W.min : 0) + (n < 2 ? 1 : 0) : 0, v = bestC[i] + W.wa * cost(i, j) / lam - W.wl * net.best(i, j)[1] + q; if (v < bestC[j]) { bestC[j] = v; from[j] = i; }
     } else for (let j = 1; j <= B; j++) for (let i = Math.max(0, j - 64); i < j; i++) { const n = j - i, edge = i === 0 || j === B, pen = lam * (1 - hit[i] + (edge ? 0 : n % 4 === 0 ? 0 : n % 2 === 0 ? 0.2 : 0.45) + (n < 4 && !edge ? 0.5 : 0) + (n < 2 ? 1 : 0)), v = bestC[i] + cost(i, j) + pen; if (v < bestC[j]) { bestC[j] = v; from[j] = i; } }
     const cuts = []; for (let j = B; j > 0; j = from[j]) cuts.push(from[j]); cuts.reverse();
     // одинаковые места — одна буква: похожи и состав, и порядок тактов
@@ -471,7 +473,7 @@
       if (isRoll(i) || (nx && rel[i + 1] - rel[i] > 0.18 && slope(p.t, p.end) > 0.12 && p.end - p.t < 40000)) p.kind = 'build';
       else if (i && top && loudL[segs[i].l].k / loudL[segs[i].l].n > 0.8 && ((low[i] - low[i - 1] > 0.2 && rel[i] - rel[i - 1] > 0.25) || parts[i - 1].kind === 'build')) p.kind = 'drop';
       else if (top && keys.length > 1) p.kind = 'chorus'; else if (i && rel[i] < 0.45 && nx) p.kind = 'break';
-      if (net) { const k = net.best(segs[i].a, segs[i].b)[0]; p.jump = p.kind === 'drop'; if (p.kind === 'drop' && (k === 'chorus' || k === 'solo' || k === 'break')) { if (cnt('vocal', p.t, p.end) / bars1(i) > 0.5 * md[5]) p.kind = 'chorus'; } else if (p.kind !== 'build' || k === 'chorus') p.kind = k; }
+      if (net) { const k = net.kind([segs[i].a, segs[i].b], segs.filter((q, j) => j !== i && q.l === segs[i].l).map((q) => [q.a, q.b]), W.vote); p.jump = p.kind === 'drop'; if (p.kind === 'drop' && (k === 'chorus' || k === 'solo' || k === 'break')) { if (cnt('vocal', p.t, p.end) / bars1(i) > 0.5 * md[5]) p.kind = 'chorus'; } else if (p.kind !== 'build' || k === 'chorus') p.kind = k; }
     }
     // одинаковая музыка называется одинаково
     parts.forEach((p) => { if (p.kind === 'chorus' && parts.some((q) => q.label === p.label && q.kind === 'drop')) p.kind = 'drop'; });

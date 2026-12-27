@@ -17,9 +17,10 @@ const pool = (a, n, f) => { const o = []; for (let i = 0; i < a.length; i += n) 
       console.log('DUMP ' + g.id + ' ' + pack(out)); console.log(g.id, JSON.stringify(out.sec)); fs.rmSync(g.wav); continue;
     }
     const raw = (x) => x.pt && { sec: q8(pool(x.pt.section, 5, true), 10), fn: x.pt.fn.map((v) => q8(pool(v, 50), 10)) };
-    await run('dsp', () => Dsp.analyze(a, {}));
-    await run('old', async () => { const ai = Old.createAi({ ort, dir: oldModels }); const s = await ai.analyze(a, {}); await ai.dispose(); return s; });
-    for (const [k, sp] of [['sp', true], ['sc', false]]) await run(k, async () => {
+    const ways = (process.env.WAYS || 'dsp,old,sp,sc').split(',');
+    if (ways.includes('dsp')) await run('dsp', () => Dsp.analyze(a, {}));
+    if (ways.includes('old')) await run('old', async () => { const ai = Old.createAi({ ort, dir: oldModels }); const s = await ai.analyze(a, {}); await ai.dispose(); return s; });
+    for (const [k, sp] of [['sp', true], ['sc', false]].filter((x) => ways.includes(x[0]))) await run(k, async () => {
       const ai = New.createAi({ ort, dir: models }); let x = null; const s = await ai.analyze(a, { spleeter: sp, stems: (st, n, r) => { x = r; } }); await ai.dispose(); out['parts_' + k] = raw(x);
       if (sp && x.bt) out.act = { beat: q8(x.bt.raw.beat, 10), down: q8(x.bt.raw.down, 10) }; return s;
     });

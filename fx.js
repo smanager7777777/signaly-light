@@ -29,7 +29,7 @@
 
   // ---------- справочники (их же показывает экран) ----------
   const SOURCES = Object.assign({}, ...Score.ORDER.map((k) => ({ [k]: { name: Score.TRACKS[k].name, kind: 'track', pitch: !!Score.TRACKS[k].pitch } })), {
-    beat: { name: 'Каждая доля', kind: 'grid' }, bar: { name: 'Каждый такт', kind: 'grid' }, part: { name: 'Новая часть', kind: 'grid' },
+    beat: { name: 'Каждая доля', kind: 'grid' }, bar: { name: 'Каждый такт', kind: 'grid' }, phrase: { name: 'Новая фраза', kind: 'grid' }, part: { name: 'Новая часть', kind: 'grid' },
     drop: { name: 'Сброс', kind: 'moment' }, build: { name: 'Нарастание', kind: 'moment' }, stop: { name: 'Пауза в музыке', kind: 'moment' }, crash: { name: 'Крэш (акцент)', kind: 'moment' }, fill: { name: 'Сбивка', kind: 'moment' },
     curve: { name: 'Плавная кривая', kind: 'curve' },
   });
@@ -195,6 +195,7 @@
       if (sc.tracks[s.tr]) return sc.tracks[s.tr];
       if (s.tr === 'beat') return sc.beats.map((t, i) => [t, Math.round((sc.beats[i + 1] || t + 500) - t), sc.inBar[i] === 0 ? 100 : 65, -1, 100]);
       if (s.tr === 'bar') return sc.bars.map((bi, i) => { const t = sc.beats[bi], e = sc.beats[sc.bars[i + 1]]; return [t, Math.round((e || t + 2000) - t), 100, -1, 100]; });
+      if (s.tr === 'phrase') return (sc.phrases || []).map((q, i, l) => { const t = sc.beats[sc.bars[q]], e = i + 1 < l.length ? sc.beats[sc.bars[l[i + 1]]] : sc.len; return [t, Math.round(Math.max(200, (isFinite(e) ? e : t + 8000) - t)), 100, -1, 100]; });
       if (s.tr === 'part') return sc.parts.map((p) => [p.t, p.end - p.t, p.energy, -1, 100]);
       return sc.moments.filter((m) => m.kind === s.tr).map((m) => [m.t, m.dur, m.v, -1, m.conf]);
     }

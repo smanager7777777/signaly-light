@@ -53,5 +53,6 @@ jobs:
           which ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg) > /dev/null; pip install -q remotezip
           git clone -q --depth 1 https://github.com/rwc-music/rwc-annotations /tmp/rwc; git clone -q --depth 1 https://github.com/CPJKU/beat_this_annotations /tmp/bt
           (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null)
+          export PICK=check WAYS=dsp,old,sp # новый разбор менялся — сначала PICK= (подбор: real-tune.js), потом проверка
           RWC_ANN=/tmp/rwc BT_ANN=/tmp/bt python3 tests/real.py ${{ matrix.k }} 16 /tmp/s
           node tests/real.js /tmp/s /tmp/m/new /tmp/m/old old /tmp/m/folds

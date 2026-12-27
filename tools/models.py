@@ -102,33 +102,39 @@ def parts():
     import torch, types
     p = get('https://files.pythonhosted.org/packages/b7/6d/e301dee03fb8b0d72e55ba6022d53cb0fd997437dd4693de34b1c605b90d/allin1-1.1.0-py3-none-any.whl', 'allin1-1.1.0-py3-none-any.whl', '90edc464637ce7f71113f518c320359e9fef3c17e71e4940cb3637c4081f800e'); d = os.path.join(tmp, 'allin1src')
     with zipfile.ZipFile(p) as z: z.extractall(d)
+    import math
     def _n(x, i): return torch._shape_as_tensor(x)[i]
     def win(t, k, dl): # индексы соседей и смещений [T, k]; у краёв окно сдвигается внутрь (natten_cpu_commons.h)
         fl = lambda x: torch.div(x, dl, rounding_mode='floor'); r = k // 2; i = torch.arange(t); m = i - fl(i) * dl; a = fl(t) * dl; b = t - a; lo = (i - r * dl) < 0; hi = (i + r * dl) >= t
         st = torch.where(lo, m, torch.where(hi, torch.where(m < b, a + m - 2 * r * dl, a + m - k * dl), i - r * dl)); pb = torch.where(lo, k - 1 - fl(i), torch.where(hi, fl(t - i - 1), torch.full_like(i, r))); q = torch.arange(k)
         return st[:, None] + q * dl, pb[:, None] + q
-    def qk1(q, k, rpb, ks, dl): w, b = win(_n(q, 2), ks, dl); return (q.unsqueeze(3) * k[:, :, w]).sum(-1) + rpb[:, b]
-    def av1(a, v, ks, dl): w, _ = win(_n(v, 2), ks, dl); return (a.unsqueeze(-1) * v[:, :, w]).sum(3)
-    def nb2(x, ks, dl): wh, ph = win(_n(x, 2), ks, dl); ww, pw = win(_n(x, 3), ks, dl); return x[:, :, wh][:, :, :, :, ww].permute(0, 1, 2, 4, 3, 5, 6).flatten(4, 5), ph, pw
-    def qk2(q, k, rpb, ks, dl): y, ph, pw = nb2(k, ks, dl); return (q.unsqueeze(4) * y).sum(-1) + rpb[:, ph][:, :, :, pw].permute(0, 1, 3, 2, 4).flatten(3, 4)
-    def av2(a, v, ks, dl): y, _, _ = nb2(v, ks, dl); return (a.unsqueeze(-1) * y).sum(4)
-    nat, fn = types.ModuleType('natten'), types.ModuleType('natten.functional'); fn.natten1dqkrpb, fn.natten1dav, fn.natten2dqkrpb, fn.natten2dav = qk1, av1, qk2, av2; nat.functional = fn; sys.modules.update({'natten': nat, 'natten.functional': fn})
+    def att1(q, k, v, rpb, ks, dl): # по времени: q, k, v — [N, H, T, D]
+        D = q.shape[3]; w, p = win(_n(q, 2), ks, dl); kv = torch.cat([k, v], -1)[:, :, w]; a = torch.softmax(torch.matmul(kv[..., :D], q.unsqueeze(-1)).squeeze(-1) + rpb[:, p], -1); return torch.matmul(a.unsqueeze(-2), kv[..., D:]).squeeze(-2)
+    def att2(q, k, v, rpb, ks, dl): # по дорожкам и времени: [N, H, K, T, D], дорожек (с добивкой) ровно ks — окно по ним всегда целиком
+        N, H, K, D = q.shape[0], q.shape[1], q.shape[2], q.shape[4]; w, p = win(_n(q, 3), ks, dl); ph = win(torch.tensor(K), ks, 1)[1]; assert K == ks and dl == 1
+        g = lambda x: x.permute(0, 1, 3, 2, 4).flatten(3)[:, :, w].reshape(N, H, -1, ks, K, D).transpose(3, 4).reshape(N, H, -1, K * ks, D)
+        s = torch.matmul(q.permute(0, 1, 3, 2, 4), g(k).transpose(-1, -2)) + rpb[:, ph][:, :, :, p].permute(0, 3, 1, 2, 4).flatten(3, 4); return torch.matmul(torch.softmax(s, -1), g(v)).permute(0, 1, 3, 2, 4)
+    def fwd(s, h, output_attentions=False):
+        q, k, v = (s.transpose_for_scores(f(h)) for f in (s.query, s.key, s.value)); two = q.dim() > 4; c = (att2 if two else att1)(q / math.sqrt(s.attention_head_size), k, v, s.rpb, s.kernel_size, s.dilation)
+        c = c.permute(*((0, 2, 3, 1, 4) if two else (0, 2, 1, 3))).contiguous(); return (c.view(c.size()[:-2] + (s.all_head_size,)),)
+    nat, fn = types.ModuleType('natten'), types.ModuleType('natten.functional'); fn.natten1dqkrpb = fn.natten1dav = fn.natten2dqkrpb = fn.natten2dav = None; nat.functional = fn; sys.modules.update({'natten': nat, 'natten.functional': fn})
     for n, q in (('allin1', 'allin1'), ('allin1.models', 'allin1/models')): k = types.ModuleType(n); k.__path__ = [os.path.join(d, q)]; sys.modules[n] = k
     from omegaconf import OmegaConf
     from allin1.models.allinone import AllInOne
-    ms = []
-    for n, sha in PARTS_SHA.items():
-        c = torch.load(get('https://huggingface.co/taejunkim/allinone/resolve/main/' + n, n, sha), map_location='cpu', weights_only=False); m = AllInOne(OmegaConf.create(c['config'])); m.load_state_dict(c['state_dict']); ms.append(m)
-    class W(torch.nn.Module):
-        def __init__(s): super().__init__(); s.ms = torch.nn.ModuleList(ms)
-        def forward(s, x):
-            o = [m(x) for m in s.ms]; k = len(o); return sum(a.logits_section for a in o) / k, sum(a.logits_function for a in o) / k, sum(a.logits_beat for a in o) / k, sum(a.logits_downbeat for a in o) / k
-    w = W().eval(); f = os.path.join(out, 'parts.onnx'); r = np.random.RandomState(1); mk = lambda t: torch.from_numpy(np.clip(r.gamma(1.2, 0.6, (1, 4, t, 81)), 0, 3).astype(np.float32))
-    with torch.inference_mode():
-        x = mk(10240); torch.onnx.export(w, (x,), f, input_names=['spec'], output_names=['section', 'function', 'beat', 'downbeat'], opset_version=17, dynamo=False, dynamic_axes={'spec': {2: 't'}, 'section': {1: 't'}, 'function': {2: 't'}, 'beat': {1: 't'}, 'downbeat': {1: 't'}})
-        w.eval(); x = mk(13013); a = w(x)
-    e = max(float(np.abs(p.numpy() - q).max()) for p, q in zip(a, runs(f, {'spec': x.numpy()}))); print('parts: разница с PyTorch', e, flush=True)
-    if e > 0.02: raise SystemExit('parts: перевод в ONNX неточен')
+    from allin1.models import dinat; dinat._NeighborhoodAttentionNd.forward = fwd
+    r = np.random.RandomState(1); mk = lambda t: torch.from_numpy(np.clip(r.gamma(1.2, 0.6, (1, 4, t, 81)), 0, 3).astype(np.float32))
+    for i, (n, sha) in enumerate(PARTS_SHA.items()): # по одной сети в файле: вместе они держат в памяти всё сразу — больше 10 ГБ
+        c = torch.load(get('https://huggingface.co/taejunkim/allinone/resolve/main/' + n, n, sha), map_location='cpu', weights_only=False); m = AllInOne(OmegaConf.create(c['config'])); m.load_state_dict(c['state_dict'])
+        class W(torch.nn.Module):
+            def __init__(s): super().__init__(); s.m = m
+            def forward(s, x): a = s.m(x); return a.logits_section, a.logits_function
+        w = W().eval(); f = os.path.join(out, 'parts%d.onnx' % i)
+        with torch.inference_mode():
+            torch.onnx.export(w, (mk(10240),), f, input_names=['spec'], output_names=['section', 'function'], opset_version=17, dynamo=False, dynamic_axes={'spec': {2: 't'}, 'section': {1: 't'}, 'function': {2: 't'}}); w.eval(); x = mk(13013); a = w(x)
+        q = onnx.load(f)
+        for z in q.graph.node: z.doc_string = ''
+        onnx.save(q, f); e = max(float(np.abs(p.numpy() - q).max()) for p, q in zip(a, runs(f, {'spec': x.numpy()}))); print(f, ': разница с PyTorch', e, flush=True)
+        if e > 0.02: raise SystemExit('parts: перевод в ONNX неточен')
 PARTS_SHA = {'harmonix-fold0-0vra4ys2.pth': '0db596dfb0995f41d62f6267d76a9d54c046f1649bd35e1dbeca0c5f9a7b8acd', 'harmonix-fold1-3ozjhtsj.pth': '607b4864eaabccd4f6951410d5ea6676666ad1cfa6ce2e18bc99f3824b77c3b7', 'harmonix-fold2-gmgo0nsy.pth': '67c28ec7ca612d365e5fcb152f6530eb53e34c4303940afb30fd17a295c958a4', 'harmonix-fold3-i92b7m8p.pth': '446d05672b2669cdb7d9b8bbbc228a4f3592484335a7995cca89a744e3950ddc', 'harmonix-fold4-1bql5qo0.pth': '96327222ab9b33c005388b788ba602f529aa03cc4dde1c859c011f1004490493', 'harmonix-fold5-x4z5zeef.pth': 'c87f162a1090290bcbb863688746784919cf912c56744fb3d81a1a7dba3b114e', 'harmonix-fold6-x7t226rq.pth': '13e7e639bf30fcd3fa049ad863088773a4e57b06d7c68581385b3ef625c60688', 'harmonix-fold7-qwwskhg6.pth': 'b888b7fba95efa3d5a37ca013fe7efe2741621ea9ca335e6b2723e4fd0fade57'}
 
 # ---------- SCNet small (starrytong, код — MIT; обучена на MUSDB18, отдельной строки о весах нет): разделение чище Spleeter ----------

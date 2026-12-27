@@ -11,7 +11,7 @@
   'use strict';
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), median = (a) => { const b = Array.from(a).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
   // числа подобраны на настоящей музыке с разметкой (tests/real.js); менять — с таблицей до и после
-  const K = { top: 6, neg: 0.45, floor: -4, skip: 1, jump: 14, bend: 45, down: 1, dneg: 0.5, meter: 9, odd: 10, prior3: 0.3 };
+  const K = { top: 6, neg: 0.2, floor: -4, skip: 0.4, jump: 20, bend: 80, down: 0.6, dneg: 0.8, meter: 9, odd: 10 };
 
   // доли: лучшая цепочка — на вершинах ответа сети, с шагом, который меняется плавно (резкая смена темпа возможна, но дорога)
   function beatPath(b, fps, k) {

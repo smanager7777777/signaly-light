@@ -11,7 +11,7 @@
     const st = { ok: false, why: '', info: null, last: '' };
     const ready = Host.ai.info().then((i) => { st.info = i; st.ok = !i.missing.length; if (!st.ok) st.why = 'нет файлов: ' + i.missing.join(', '); return st; }, (e) => { st.why = e.message; return st; });
     // почему нейросеть не работает — словами и строкой для отправки
-    const report = () => 'Свет ' + (Host.version || '') + ' · нейросеть: ' + (st.ok ? 'работает' : 'не работает') + (st.info ? ' · движок ' + st.info.engine + (st.info.why ? ' (' + st.info.why + ')' : '') + ' · долей ' + st.info.beats + ' · части ' + (st.info.parts ? 'есть' : 'нет') + ' · ' + st.info.cpu + ', потоков ' + st.info.threads + ', память ' + st.info.mem + ' ГБ' : '') + (st.why ? ' · ' + st.why : '') + (st.last ? ' · последний сбой: ' + st.last : '');
+    const report = () => 'Свет ' + (Host.version || '') + ' · нейросеть: ' + (st.ok ? 'работает' : 'не работает') + (st.info ? ' · движок ' + st.info.engine + (st.info.why ? ' (' + st.info.why + ')' : '') + ' · долей ' + st.info.beats + ' · части ' + st.info.parts + ' · ' + st.info.cpu + ', потоков ' + st.info.threads + ', память ' + st.info.mem + ' ГБ' : '') + (st.why ? ' · ' + st.why : '') + (st.last ? ' · последний сбой: ' + st.last : '');
     return {
       ready, state: st, report,
       async analyze(a, o) {
