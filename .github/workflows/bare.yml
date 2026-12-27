@@ -1,0 +1,27 @@
+name: bare
+on:
+  push:
+    branches: ['bare-*']
+permissions:
+  contents: read
+jobs:
+  # Windows без общих библиотек Visual C++ (их нет на чистом компьютере): прежняя программа и нейросеть
+  bare:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Программа v0.5.18 без MSVCP140.dll
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          npm i --no-save playwright@1
+          gh release download v0.5.18 -p '*.exe' --repo "$GITHUB_REPOSITORY"
+          powershell -Command "Start-Process -Wait -FilePath Svet-setup-0.5.18.exe -ArgumentList '/S'"
+          EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); echo "$EXE"
+          ls -la /c/Windows/System32/ | grep -i 'msvcp140\|vcruntime140'
+          find "/c/Program Files/Microsoft Visual Studio" -ipath '*x64*CRT*' -iname 'msvcp140*.dll' | head
+          node -e "
+            const {execSync}=require('child_process');for(const f of ['msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll']){const p='C:\\\\Windows\\\\System32\\\\'+f;try{execSync('takeown /f '+p+' && icacls '+p+' /grant *S-1-5-32-544:F && ren '+p+' '+f+'.off',{stdio:'pipe'});console.log('убрана',f)}catch(e){console.log('не вышло',f,String(e.stderr||e.message).slice(0,200))}}"
+          N="$(which node)"; PATH="/c/Windows/System32:/c/Windows" "$N" tests/windows-smoke.mjs "$EXE" 2>&1 | "/c/Program Files/Git/usr/bin/head.exe" -40 || true
