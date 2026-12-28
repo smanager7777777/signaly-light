@@ -474,6 +474,23 @@ public class SvetPlugin extends Plugin {
     private VoiceLink link = null;
     private int linkPort = 0;
     private MusicLink music = null;
+    private WifiManager.MulticastLock ear = null; // без него Wi-Fi телефона не слышит, что ноутбук его ищет
+
+    private synchronized void listen(boolean v) {
+        try {
+            if (ear == null) {
+                ear = ((WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE)).createMulticastLock("svet-link");
+                ear.setReferenceCounted(false);
+            }
+            if (v) ear.acquire(); else ear.release();
+        } catch (Exception e) { /* найдёт перебором */ }
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        listen(true);
+    }
     private NsdManager.RegistrationListener linkAdvert = null;
 
     private synchronized ModelPack packs() {
@@ -516,6 +533,7 @@ public class SvetPlugin extends Plugin {
     @Override
     protected void handleOnPause() {
         super.handleOnPause();
+        listen(false);
         if (voice != null) voice.stop(); // в фоне Android микрофон не даёт
     }
 

@@ -14,7 +14,7 @@ public class MusicLinkRun {
         VoiceLink v = new VoiceLink();
         MusicLink m = new MusicLink(Files.createTempDirectory("svet-ml").toFile(), what -> { synchronized (out) { out.println("say\t" + what); } });
         v.music = m;
-        out.println("port\t" + v.start());
+        out.println("port\t" + v.start(0));
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         for (String s; (s = in.readLine()) != null; ) {
             String[] c = s.split("\t", 3);

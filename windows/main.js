@@ -180,6 +180,7 @@ const jobs = require('./jobs.js').create({
     clearTimeout(aiT); if (aiMode().gpu) llm.release(); const id = ++AI.n, s = setInterval(() => { if (h.cancelled() && AI.p) AI.p.postMessage({ cmd: 'stop' }); }, 200), end = (fn) => (x) => { clearInterval(s); earOff(); fn(x); };
     const q = { res: end((r) => res(r.score)), rej: end(rej), what: 'run', a: { key: t.key, name: t.name }, file: f, on: (m) => h.progress(m.p, m.w, m.gpu) }; AI.wait.set(id, q); aiSend(id, q);
   }),
+  met: (ip) => { const l = conf().phoneIps || []; if (l[0] !== ip) setConf('phoneIps', [ip].concat(l.filter((x) => x !== ip)).slice(0, 5)); }, // в следующий раз — сначала сюда
   awake: (v) => { if (v && AI.lock == null) AI.lock = powerSaveBlocker.start('prevent-app-suspension'); if (!v && AI.lock != null) { powerSaveBlocker.stop(AI.lock); AI.lock = null; } }, // экран гаснуть может, компьютер — не засыпает
   change: (s) => { if (wins.music && !wins.music.isDestroyed()) wins.music.webContents.send('svet:phone', s); },
 });
@@ -203,7 +204,7 @@ cmd.models = async (w, what, a) => {
 const VO = { p: null, w: null, n: 0, wait: new Map(), ready: null, asr: '', idle: null }, TalkAi = require('./talk-ai.js'), Talk = require('./talk.js');
 const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () => path.join(app.getPath('userData'), 'llm'), model: () => { const d = packs.dir('golos-noutbuk'); if (!d) return ''; const f = fs.readdirSync(d).find((n) => /\.gguf$/.test(n)); return f ? path.join(d, f) : ''; }, off: aiOff, mark: aiMark, busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), warm: () => TalkAi.body('Привет', {}) });
 const smart = async (q) => { const r = await llm.ask(TalkAi.body(String(q.text || '').slice(0, 300), q.ctx || {}, { prev: (Array.isArray(q.prev) ? q.prev : []).map(Talk.norm).filter(Boolean).slice(-3) })), o = TalkAi.read(r.r, q.ctx || {}); return { order: o, ms: r.ms, card: r.by === 'gpu' ? r.card || 'видеокарта' : '' }; };
-const link = require('./link.js').create({ name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => llm.has(), warm: () => { llm.ready().catch(() => {}); }, think: smart, music: (p) => { jobs.meet(p); } });
+const link = require('./link.js').create({ name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => llm.has(), warm: () => { llm.ready().catch(() => {}); }, think: smart, music: (p) => { jobs.meet(p); }, nets: () => mdns.subnets(), known: () => conf().phoneIps || [], live: () => jobs.live() });
 const vPost = (m) => { if (VO.p) VO.p.postMessage(m); };
 function voiceProc() {
   if (VO.p) return VO.p; const { utilityProcess } = require('electron'), p = VO.p = utilityProcess.fork(path.join(__dirname, 'voice-proc.js'), [], { serviceName: 'Свет — распознавание речи', stdio: 'ignore' }); VO.ready = null;

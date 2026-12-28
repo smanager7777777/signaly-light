@@ -39,10 +39,23 @@ public class VoiceLink {
     private volatile long seen = 0;
     private volatile String pc = "";
 
+    /** Постоянный порт: ноутбук находит телефон и перебором адресов, когда роутер не пропускает mDNS (windows/link.js, PORT). */
+    static final int PORT = 47812;
+
     public synchronized int start() throws IOException {
+        return start(PORT);
+    }
+
+    synchronized int start(int port) throws IOException {
         if (server != null) return server.getLocalPort();
-        final ServerSocket s = new ServerSocket();
-        s.bind(new InetSocketAddress(0), 8);
+        ServerSocket t0 = new ServerSocket();
+        t0.setReuseAddress(true);
+        try { t0.bind(new InetSocketAddress(port), 16); } catch (IOException e) { // занят — любой другой, остаётся mDNS
+            t0.close();
+            t0 = new ServerSocket();
+            t0.bind(new InetSocketAddress(0), 16);
+        }
+        final ServerSocket s = t0;
         server = s;
         Thread t = new Thread(() -> {
             while (server == s) try {

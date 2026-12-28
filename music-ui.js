@@ -617,8 +617,9 @@
     })();
     // компьютер: что он сейчас делает для телефона
     function renderTel() {
-      let n = $('aiTel'); const s = telT, j = s && s.job; if (!s || !(j || s.left)) { if (n) n.remove(); return; } if (!n) { n = el('div'); n.id = 'aiTel'; n.style.marginBottom = '8px'; } if (n.parentNode !== $('aiBox')) $('aiBox').prepend(n);
+      let n = $('aiTel'); const s = telT, j = s && s.job; if (!s) return; if (!n) { n = el('div'); n.id = 'aiTel'; n.style.marginBottom = '8px'; } if (n.parentNode !== $('aiBox')) $('aiBox').prepend(n);
       n.textContent = j ? 'С телефона «' + j.phone + '»: «' + j.name.replace(/\.[a-z0-9]{2,5}$/i, '') + '» — ' + (j.w || 'Разбираю') + '… ' + Math.round(j.p * 100) + ' %' + (s.left ? ', ещё в очереди: ' + s.left : '') + '. В списке треков здесь он не появится.' : 'С телефона в очереди: ' + s.left + (s.own ? ' — после вашего разбора' : '');
+      if (!j && !s.left) n.textContent = s.on ? 'Телефон' + (s.phones[0] ? ' «' + s.phones[0] + '»' : '') + ' на связи: его треки разбирает этот компьютер.' : 'Телефона нет на связи. Откройте на нём «Свет» → «Музыка» в этой же сети Wi-Fi: он найдётся сам, обычно за полминуты.';
     }
     function renderAi() { if (pc) { pc.render($('aiBox')); return; } if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < ai.ev()) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip, changed: renderAi }); renderTel(); }
     root.__back = () => { if (ColorPick.back()) return true; if (voice && voice.back()) return true; if ($('dlg').style.display === 'flex') { closeDlg(); return true; } if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };

@@ -43,7 +43,7 @@ function create(o) {
     let miss = 0, rev = '', ph = null, rest = 0;
     while (!stopped && !leaving && miss < 3) {
       try {
-        await able(); while (c.said !== skill && !leaving && !stopped) { const now = skill, r = await ask(c, 'POST', '/music/state', { body: JSON.stringify(report(null)) }); if (r.s === 404) { rest = T.old; break; } if (r.s === 423) { await sleep(T.gap); await able(); continue; } if (r.s !== 200) throw new Error('ответ ' + r.s); c.said = now; await able(); } if (rest || leaving) break;
+        await able(); while (c.said !== skill && !leaving && !stopped) { const now = skill, r = await ask(c, 'POST', '/music/state', { body: JSON.stringify(report(null)) }); if (r.s === 404) { rest = T.old; break; } if (r.s === 423) { await sleep(T.gap); await able(); continue; } if (r.s !== 200) throw new Error('ответ ' + r.s); if (!c.said && o.met) o.met(c.ip); c.said = now; changed(); await able(); } if (rest || leaving) break;
         const r = await ask(c, 'GET', '/music/next?rev=' + encodeURIComponent(rev), { ms: T.poll }); miss = 0;
         if (r.s === 423) { c.said = false; await sleep(T.gap); continue; }
         if (r.s === 200) {
@@ -56,7 +56,7 @@ function create(o) {
       } catch (e) { miss++; c.said = false; if (!stopped) await sleep(T.lost * miss); }
     }
     if (rest && !stopped) await sleep(rest);
-    conns.delete(k); if (ph && ph.c === c) { ph.c = null; changed(); }
+    conns.delete(k); if (ph && ph.c === c) { ph.c = null; } changed();
   }
 
   // ---------- список телефона → треки ----------
@@ -150,11 +150,11 @@ function create(o) {
   function tell(ph) { // не чаще двух раз в секунду, последнее — всегда
     if (!ph.c || ph.tt || stopped || leaving) return; ph.tt = setTimeout(async () => { ph.tt = 0; const c = ph.c; if (!c || leaving) return; try { await ask(c, 'POST', '/music/state', { body: JSON.stringify(report(ph)), ms: 5000 }); } catch (e) { /* скажет в следующий раз */ } }, T.tell);
   }
-  let ct = 0; const state = () => { const l = [...jobs.values()], who = (j) => ([...phones.values()].find((p) => p.want.has(j.key)) || {}).name || 'телефон'; return { phones: [...phones.values()].filter((p) => p.c).map((p) => p.name), job: cur && !cur.stop ? { name: cur.name, phone: who(cur), p: cur.p, w: cur.w } : null, left: l.filter((j) => j !== cur && /need|load|wait/.test(j.st)).length, own: ownN > 0 }; };
+  let ct = 0; const state = () => { const l = [...jobs.values()], who = (j) => ([...phones.values()].find((p) => p.want.has(j.key)) || {}).name || 'телефон'; return { phones: [...phones.values()].filter((p) => p.c).map((p) => p.name), on: [...conns.values()].filter((c) => c.said).length, job: cur && !cur.stop ? { name: cur.name, phone: who(cur), p: cur.p, w: cur.w } : null, left: l.filter((j) => j !== cur && /need|load|wait/.test(j.st)).length, own: ownN > 0 }; };
   function tellAll() { phones.forEach(tell); if (!ct && o.change) ct = setTimeout(() => { ct = 0; if (!stopped) o.change(state()); }, 300); }
   const changed = tellAll;
   return {
-    meet, own, state,
+    meet, own, state, live: () => [...conns.values()].some((c) => c.said),
     async refresh() { skill = null; await able(); conns.forEach((c) => { if (!c.ph) ask(c, 'POST', '/music/state', { body: JSON.stringify(report(null)) }).catch(() => {}); }); jobs.forEach((j) => { if (j.st === 'bad' || (j.st === 'done' && ![...phones.values()].some((p) => p.sent.has(j.key)))) { j.st = 'look'; j.why = ''; look(j); } }); changed(); },
     async bye() { leaving = true; const l = [...conns.values()].filter((c) => c.said); await Promise.all(l.map((c) => ask(c, 'POST', '/music/bye', { ms: 400 }).catch(() => {}))); return l.length; },
     stop() { stopped = true; clearTimeout(timer); clearTimeout(ct); phones.forEach((p) => clearTimeout(p.tt)); if (cur) cur.stop = true; conns.forEach((c) => c.live.forEach((q) => q.destroy())); try { fs.rmSync(path.join(o.dir(), 'in'), { recursive: true, force: true }); } catch (e) { /* уберёт следующий запуск */ } },
