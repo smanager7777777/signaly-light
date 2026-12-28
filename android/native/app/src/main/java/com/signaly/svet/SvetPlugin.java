@@ -80,6 +80,7 @@ public class SvetPlugin extends Plugin {
             if (l != null) for (File f : l) f.delete();
         }
         take(getActivity().getIntent());
+        main.postDelayed(() -> { try { pool.execute(this::startVoice); } catch (Exception e) { /* уже закрыли */ } }, 3000); // ноутбук успевает подключиться до первой фразы
     }
 
     @Override
@@ -563,6 +564,7 @@ public class SvetPlugin extends Plugin {
             case "end": voice.end(); break;
             case "stop": voice.stop(); break;
             case "warm":
+                if (link.on()) try { link.ask("{\"warm\":true}", 3000); } catch (IOException e) { /* ноутбук отошёл */ } // пусть и ноутбук готовит модель
                 voice.load();
                 if (g != null && !link.on()) llm.ready(g, call.getString("body", ""));
                 break;

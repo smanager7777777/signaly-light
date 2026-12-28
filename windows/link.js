@@ -2,7 +2,8 @@
  * link.js — ноутбук отвечает на фразы с телефона: телефон распознал речь сам и ждёт у себя, ноутбук сам к нему подключается и забирает текст.
  * Подключение исходящее, поэтому Windows ничего не спрашивает про брандмауэр; только домашняя сеть, интернет не нужен.
  * Телефон (VoiceLink.java) виден как служба _svetvoice._tcp: GET /voice/next?pc=имя — висит до 25 с, пока нет фразы; POST /voice/answer {id, a}.
- * create({name(), find(мс) → [{ip, port, name}], has(), think({text, ctx, prev}) → приказ…}) → {start, stop, info}
+ * {q: {warm: true}} — на телефоне открыли голос: приготовить модель заранее, ответ пустой.
+ * create({name(), warm(), find(мс) → [{ip, port, name}], has(), think({text, ctx, prev}) → приказ…}) → {start, stop, info}
  */
 'use strict';
 const http = require('http'), LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
@@ -12,7 +13,7 @@ function create(o) {
   async function talk(p) {
     const k = p.ip + ':' + p.port; if (on.has(k)) return; on.set(k, p); let miss = 0;
     while (!stopped && o.has() && miss < 3) {
-      try { const r = await ask(p, '/voice/next?v=1&pc=' + encodeURIComponent(o.name()), null, 40000); miss = 0; p.seen = Date.now(); if (r.s !== 200) { if (r.s !== 204) throw new Error('ответ ' + r.s); continue; } const m = JSON.parse(r.t); let a; try { a = await o.think(m.q || {}); } catch (e) { a = { err: String(e.message || e) }; } await ask(p, '/voice/answer', { id: m.id, a }, 8000); p.did = (p.did || 0) + 1; } catch (e) { miss++; await new Promise((r) => setTimeout(r, 800 * miss)); }
+      try { const r = await ask(p, '/voice/next?v=1&pc=' + encodeURIComponent(o.name()), null, 40000); miss = 0; p.seen = Date.now(); if (r.s !== 200) { if (r.s !== 204) throw new Error('ответ ' + r.s); continue; } const m = JSON.parse(r.t); let a; try { if (m.q && m.q.warm) { a = {}; if (o.warm) o.warm(); } else a = await o.think(m.q || {}); } catch (e) { a = { err: String(e.message || e) }; } await ask(p, '/voice/answer', { id: m.id, a }, 8000); p.did = (p.did || 0) + 1; } catch (e) { miss++; await new Promise((r) => setTimeout(r, 800 * miss)); }
     }
     on.delete(k);
   }
