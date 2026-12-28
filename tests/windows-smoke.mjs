@@ -14,6 +14,13 @@ const Scene = require('../scene.js'), Pack = require('../pack.js');
 const exe = path.resolve(process.argv[2]), dir = process.argv[3] ? [path.resolve(process.argv[3])] : [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'svet-'));
 const fail = (m) => { console.error('windows: FAIL —', m); process.exitCode = 1; };
+// журнал сети Chromium: что происходило с последними запросами к контроллеру
+const netlog = (f) => { try {
+  const L = fs.readFileSync(f, 'utf8').split('\n'), c = JSON.parse(L[0].replace(/^\{"constants":\s*/, '').replace(/,\s*$/, '')), T = Object.fromEntries(Object.entries(c.logEventTypes).map(([k, v]) => [v, k])), S = Object.fromEntries(Object.entries(c.logSourceType).map(([k, v]) => [v, k])), ev = L.slice(1).map((l) => { try { return JSON.parse(l.replace(/^"events":\s*\[/, '').replace(/,\s*$/, '')); } catch (e) { return null; } }).filter((e) => e && e.source), t1 = +ev[ev.length - 1].time;
+  const ids = new Set(ev.filter((e) => e.params && /json\/state/.test(e.params.url || '') && t1 - e.time < 9000).map((e) => e.source.id)); for (let k = 0; k < 3; k++) ev.forEach((e) => { const d = e.params && e.params.source_dependency; if (d && ids.has(e.source.id)) ids.add(d.id); });
+  console.log('NET событий ' + ev.length + ', источников ' + ids.size); ev.filter((e) => ids.has(e.source.id) && t1 - e.time < 14000).slice(-70).forEach((e) => console.log('NET ' + Math.round(e.time - t1) + ' ' + e.source.id + ' ' + S[e.source.type] + ' ' + T[e.type] + ' ф' + e.phase + ' ' + JSON.stringify(e.params || {}).slice(0, 260)));
+  const by = {}; ev.filter((e) => t1 - e.time < 9000).forEach((e) => { const k = S[e.source.type] + ':' + T[e.type]; by[k] = (by[k] || 0) + 1; }); console.log('NET за 9 с: ' + JSON.stringify(by).slice(0, 1800));
+} catch (e) { console.log('NET журнал не прочитан: ' + e.message); } };
 const until = async (fn, ms, what) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('не дождались: ' + what); await new Promise((r) => setTimeout(r, 100)); } };
 
 const wled = createServer({ udp: true }), addr = await wled.listen();
@@ -31,7 +38,7 @@ const s2 = Scene.create({ name: 'Из второго' });
 fs.writeFileSync(pack2, Pack.build({ name: 'Второй', scenarios: [s2] }));
 
 const data = path.join(tmp, 'data');
-const args = [...dir, '--user-data-dir=' + data, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
+const args = [...dir, '--user-data-dir=' + data, ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(process.env.SVET_NETLOG ? ['--log-net-log=' + path.join(tmp, 'net.json')] : [])];
 const env = Object.assign({ SVET_TEST: '1' }, process.env); delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE;
 const app = await pw._electron.launch({ executablePath: exe, args: [...args, packFile], env, timeout: 60000 });
 try {
@@ -92,7 +99,7 @@ try {
     if (!wled.dev.rt.px.some((x) => x !== '000000')) fail('музыка: лента тёмная');
     if (process.env.SHOT) await mu.screenshot({ path: process.env.SHOT + '-music.png' });
     await page.evaluate(() => document.getElementById('emOn').click()); await mu.waitForFunction(() => !__music.show.wanted, null, { timeout: 5000 }).catch(() => fail('аварийная кнопка пульта не остановила музыку'));
-    await until(() => wled.dev.state.seg[0].col[0].join() === '255,219,186' && !(wled.dev.rt.mode && !wled.dev.state.lor), 8000, 'аварийный свет поверх музыки').catch(async (e) => { console.log('windows: пульт — ' + await page.evaluate(() => (document.getElementById('status') || {}).textContent) + ' · запросы пульта ' + await page.evaluate(() => JSON.stringify(window.__net.slice(-14).map((x) => [x.t - Date.now(), x.m, x.u, x.ms, x.s || x.e]).concat([['окно', document.visibilityState, document.hasFocus()]]))) + ' · сервер ' + JSON.stringify(wled.seen.slice(-14).map((x) => [x.t - Date.now(), x.m, x.u, x.ms, x.s, x.p])) + ' соединений ' + await new Promise((r) => wled.srv.getConnections((e2, n) => r(n))) + ' · контроллер ' + JSON.stringify([wled.dev.rt.mode, wled.dev.rt.until - Date.now(), wled.dev.state.lor, wled.dev.state.on, wled.dev.state.seg[0].col[0]])); throw e; }); await mu.close();
+    await until(() => wled.dev.state.seg[0].col[0].join() === '255,219,186' && !(wled.dev.rt.mode && !wled.dev.state.lor), 8000, 'аварийный свет поверх музыки').catch(async (e) => { if (process.env.SVET_NETLOG) netlog(path.join(tmp, 'net.json')); console.log('windows: пульт — ' + await page.evaluate(() => (document.getElementById('status') || {}).textContent) + ' · запросы пульта ' + await page.evaluate(() => JSON.stringify(window.__net.slice(-14).map((x) => [x.t - Date.now(), x.m, x.u, x.ms, x.s || x.e]).concat([['окно', document.visibilityState, document.hasFocus()]]))) + ' · сервер ' + JSON.stringify(wled.seen.slice(-14).map((x) => [x.t - Date.now(), x.m, x.u, x.ms, x.s, x.p])) + ' соединений ' + await new Promise((r) => wled.srv.getConnections((e2, n) => r(n))) + ' · контроллер ' + JSON.stringify([wled.dev.rt.mode, wled.dev.rt.until - Date.now(), wled.dev.state.lor, wled.dev.state.on, wled.dev.state.seg[0].col[0]])); throw e; }); await mu.close();
   }
   // второй запуск с файлом — открывает его в уже работающей программе
   const p2 = spawn(exe, [...args, pack2], { env, stdio: 'ignore' });

@@ -28,4 +28,4 @@ jobs:
       - run: |
           node tools/build.mjs 0.5.0 && node tools/voice.mjs win; npm i --no-save playwright@1; cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci && node node_modules/electron/install.js; cd ..
           head -c 1000000 /dev/urandom > scnet_a.onnx; python tools/packs.py p muzyka 'Проба' 1 proba scnet_a.onnx
-          for i in 1 2 3 4; do SVET_PACK=p/proba.svetmodel SVET_AI=wasm node tests/windows-smoke.mjs windows/node_modules/electron/dist/electron.exe windows || true; done
+          export SVET_NETLOG=1; for i in 1 2; do SVET_PACK=p/proba.svetmodel SVET_AI=wasm node tests/windows-smoke.mjs windows/node_modules/electron/dist/electron.exe windows || true; done
