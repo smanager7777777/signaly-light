@@ -1,0 +1,57 @@
+// Разбор музыки с телефона на ноутбуке (windows/jobs.js) на заглушке: передача, обрыв, отмена, очередь, повтор, два телефона, старое приложение.
+// node tests/link.js [папка с классами Java] — с папкой вместо заглушки телефона работает настоящая MusicLink.java
+'use strict';
+const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'), { createPhone, page } = require('./fake-phone.js'), Jobs = require('../windows/jobs.js');
+const java = process.argv[2] || '', what = java ? 'link (Java)' : 'link'; let bad = 0; const ok = (v, m) => { if (!v) { bad++; console.error(what + ': FAIL — ' + m); } }, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, m, ms) => { const t = Date.now(); for (;;) { const v = await f(); if (v) return v; if (Date.now() - t > (ms || 8000)) { ok(false, 'не дождались: ' + m); return null; } await sleep(20); } };
+const track = (n, size) => { const b = crypto.createHash('sha512').update(n).digest(), bytes = Buffer.alloc(size || 300000, b); return { name: n + '.mp3', bytes, key: crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 20) }; };
+const score = (key, ev) => ({ key, engine: 'ai', ev: ev || 300, edits: [], n: key });
+
+function laptop(o) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'svet-pc-')), ran = [], aw = []; let hold = null;
+  const j = Jobs.create(Object.assign({ dir: () => dir, id: () => 'pc-1', name: () => 'Ноутбук', skill: async () => ({ ev: 300, fine: true }), find: async () => null, awake: (v) => aw.push(v), times: { gap: 250, tell: 20, lost: 50, old: 300, poll: 9000 },
+    run: async (f, t, h) => { const n = fs.readFileSync(f).length; ran.push(t.name); for (let i = 1; i <= 10; i++) { if (h.cancelled()) throw Object.assign(new Error('отменено'), { cancelled: true }); h.progress(i / 10, 'Разделяю инструменты', i > 5); await sleep(15); if (hold && i === 5) await hold.p; } return Object.assign(score(t.key), { n, edits: [{ чужая: 1 }] }); } }, o));
+  return { j, dir, ran, aw, hold() { let go; hold = { p: new Promise((r) => { go = r; }) }; return () => { hold = null; go(); }; }, files: () => { try { return fs.readdirSync(path.join(dir, 'in')); } catch (e) { return []; } } };
+}
+const keep = (L, ph) => { const t = setInterval(() => L.j.meet({ ip: '127.0.0.1', port: ph.port }), 60); return () => clearInterval(t); };
+
+(async () => {
+  const mk = () => createPhone({ java }), A = track('Первый', 3000000), B = track('Второй'), C = track('Третий'), D = track('Свой');
+  { // передача, проценты, повтор сразу, копии нет
+    const ph = await mk(), L = laptop(), off = keep(L, ph), P = page(ph, 'а'); await until(() => P.st && P.on, 'ноутбук подключился'); ok(P.st.pc.ev === 300 && P.st.pc.name === 'Ноутбук', 'телефон не знает, кто разбирает'); ok((await ph.cmd('info')).on, 'не на связи');
+    await P.want(A); await until(() => P.job(A).s === 'run' && P.job(A).p > 0, 'проценты'); ok(P.job(A).w === 'Разделяю инструменты', 'что делает: ' + JSON.stringify(P.job(A))); await until(() => P.got[A.key], 'партитура'); ok(P.got[A.key] && P.got[A.key].n === A.bytes.length && !P.got[A.key].edits.length, 'пришло не то'); await until(() => !L.files().length, 'копия трека удалена'); ok(L.aw.join() === 'true,false', 'сон компьютера: ' + L.aw);
+    await sleep(100); delete P.got[A.key]; P.log.length = 0; const t = Date.now(); await P.want(A); await until(() => P.got[A.key], 'повтор'); ok(L.ran.length === 1 && Date.now() - t < 1500, 'разобран дважды или долго'); ok(!P.log.includes('load'), 'повтор передал файл'); L.j.stop();
+    const L2 = laptop({ dir: () => L.dir }); off(); const off2 = keep(L2, ph); await sleep(100); delete P.got[A.key]; await P.want(A); await until(() => P.got[A.key], 'после перезапуска программы'); ok(!L2.ran.length, 'перезапуск забыл готовое'); // готовое — и после перезапуска
+    const n = await L2.j.bye(); ok(n === 1 && (await ph.cmd('info')).bye, 'программа закрылась молча'); off2(); L2.j.stop(); P.stop(); ph.close();
+  }
+  { // обрыв посреди файла; обрыв посреди разбора — доделывает и отдаёт
+    const ph = await mk(), L = laptop(), off = keep(L, ph), P = page(ph, 'а'); await until(() => P.st, 'связь'); ph.net.after(1000000); await P.want(A); await until(() => P.job(A).s === 'run', 'после обрыва файла'); ok(L.ran.length === 1, 'запусков ' + L.ran.length);
+    const go = L.hold(); await P.want(B); await P.want(C); await until(() => P.job(B).s === 'wait' && P.job(C).s === 'wait' && P.job(C).n === 2, 'очередь: ' + JSON.stringify(P.st)); ph.net.cut(); go(); await until(() => L.ran.length === 3 && !L.files().length, 'без связи доделал всё'); ok(Object.keys(P.got).length <= 1, 'пришло без связи'); await until(async () => !(await ph.cmd('info')).on, 'телефон заметил обрыв', 12000);
+    ph.net.up(); await until(() => P.got[A.key] && P.got[B.key] && P.got[C.key], 'отдал, когда вернулся'); ok(L.ran.join() === 'Первый.mp3,Второй.mp3,Третий.mp3', 'порядок ' + L.ran); off(); L.j.stop(); P.stop(); ph.close();
+  }
+  { // отмена: в очереди, посреди разбора, посреди файла; без связи — после возвращения
+    const ph = await mk(), L = laptop(), off = keep(L, ph), P = page(ph, 'а'); await until(() => P.st, 'связь'); let go = L.hold(); await P.want(A); await P.want(B); await until(() => P.job(A).s === 'run' && P.job(B).s === 'wait', 'идёт'); await P.cancel(B); await until(() => L.files().length === 1, 'отменённый из очереди убран'); await P.cancel(A); await sleep(100); go(); await until(() => !L.j.state().job && !L.files().length, 'отмена посреди разбора'); await sleep(100); ok(!P.got[A.key] && L.ran.length === 1, 'отменённый пришёл');
+    await P.want(A); await until(() => P.got[A.key], 'снова после отмены'); ok(L.ran.length === 2, 'после отмены разбора нет');
+    go = L.hold(); await P.want(C); await until(() => P.job(C).s === 'run', 'третий идёт'); ph.net.cut(); await P.cancel(C); await sleep(200); ok(L.j.state().job, 'обрыв принят за отмену'); ph.net.up(); await until(() => L.j.state().phones.length && !(L.j.state().job), 'отмена дошла после обрыва').catch(() => {}); go(); await sleep(150); ok(!P.got[C.key], 'отменённый без связи пришёл'); off(); L.j.stop(); P.stop(); ph.close();
+  }
+  { // свой разбор — раньше: телефон в очереди и между своими треками; начатый с телефона доделывается
+    const ph = await mk(), L = laptop(), off = keep(L, ph), P = page(ph, 'а'), seq = []; await until(() => P.st, 'связь'); let end; const own = (n) => L.j.own(async () => { seq.push(n); await new Promise((r) => { end = r; }); seq.push(n + '.'); return n; }, { note: () => {}, cancelled: () => false });
+    const a = own('свой 1'); await P.want(B); await until(() => P.job(B).s === 'wait' && P.st.own, 'телефон ждёт свой разбор'); end(); await a; await sleep(80); ok(!L.ran.length, 'влез между своими'); const b = own('свой 2'); await sleep(400); ok(!L.ran.length, 'пошёл вместе со своим'); end(); await b; await until(() => P.got[B.key], 'после своих'); ok(seq.join() === 'свой 1,свой 1.,свой 2,свой 2.', 'свои ' + seq);
+    const go = L.hold(); await P.want(C); await until(() => P.job(C).s === 'run', 'с телефона идёт'); const notes = []; let x = false; const c = L.j.own(async () => 'готово', { note: (j) => notes.push(j.name), cancelled: () => false }), d = L.j.own(async () => { x = true; }, { note: () => {}, cancelled: () => true }).catch((e) => e.cancelled); ok(await d === true && !x, 'свой, пока ждёт, не отменяется'); await sleep(50); go(); ok(await c === 'готово' && notes[0] === 'Третий.mp3', 'свой не дождался'); await until(() => P.got[C.key], 'начатый доделан'); off(); L.j.stop(); P.stop(); ph.close();
+  }
+  { // уже разобран в библиотеке ноутбука; старый разбор не годится; сбой — телефону; испорченный файл
+    const own = { [A.key]: Object.assign(score(A.key, 305), { edits: [{ моя: 1 }] }), [B.key]: score(B.key, 205) }; const ph = await mk(), L = laptop({ find: async (k) => own[k] || null }), off = keep(L, ph), P = page(ph, 'а'); await until(() => P.st, 'связь'); await P.want(A); await P.want(B); await until(() => P.got[A.key] && P.got[B.key], 'оба'); ok(L.ran.join() === 'Второй.mp3', 'разобрано ' + L.ran); ok(P.got[A.key] && P.got[A.key].ev === 305 && !P.got[A.key].edits.length, 'из библиотеки');
+    await P.want(D, { wrong: C.bytes }); await until(() => P.job(D).s === 'bad', 'испорченный файл'); ok(/ошибкой/.test(P.job(D).why), 'почему: ' + P.job(D).why); await P.cancel(D); await sleep(100); await P.want(D); await until(() => P.got[D.key], 'после сбоя — снова'); off(); L.j.stop();
+    P.stop(); ph.close(); const ph2 = await mk(), P2 = page(ph2, 'а'), M = laptop({ run: async () => { throw new Error('этот формат не читается'); } }), off3 = keep(M, ph2); await P2.want(C); await until(() => P2.job(C).s === 'bad' && /формат/.test(P2.job(C).why), 'сбой разбора виден телефону'); ok(!M.files().length, 'после сбоя осталась копия'); off3(); M.j.stop(); P2.stop(); ph2.close();
+  }
+  { // нейросети нет; модели подключили — сказал сам. Два телефона и один трек; приложение закрыли и открыли; чужой ноутбук
+    let ev = 0; const p1 = await mk(), p2 = await mk(), L = laptop({ skill: async () => ({ ev, fine: false, why: 'нет файлов' }) }), o1 = keep(L, p1), o2 = keep(L, p2), P1 = page(p1, 'а'), P2 = page(p2, 'б'); await until(() => P1.st && P2.st, 'оба телефона'); ok(P1.st.pc.ev === 0 && P1.st.pc.why, 'не сказал, что не умеет'); ev = 200; await L.j.refresh(); await until(() => P1.st.pc.ev === 200, 'обновил, что умеет');
+    ok((await new Promise((r) => { const q = http.get({ host: '127.0.0.1', port: p1.port, path: '/music/next?pc=other&rev=', headers: { 'X-Svet': '1' } }, (s) => { s.resume(); r(s.statusCode); }); q.on('error', () => r(0)); })) === 423, 'второй ноутбук'); if (!java) ok((await new Promise((r) => http.get({ host: '127.0.0.1', port: p1.port, path: '/music/next?pc=other' }, (s) => { s.resume(); r(s.statusCode); }))) === 404, 'без заголовка');
+    const go = L.hold(); await P1.want(A); await P2.want(A); await until(() => P1.job(A).s === 'run' && P2.job(A).s === 'run', 'оба ждут один разбор'); await P1.cancel(A); await sleep(150); ok(L.j.state().job, 'отмена одного остановила другой'); go(); await until(() => P2.got[A.key], 'второму пришло'); ok(L.ran.length === 1 && !P1.got[A.key], 'разборов ' + L.ran.length); o1(); o2(); L.j.stop(); P1.stop(); P2.stop(); p1.close(); p2.close();
+  }
+  { // прежняя версия приложения: 404 — не долбить; телефон закрыли посреди разбора, открыли снова (новая дверь, тот же id)
+    let n = 0; const s = http.createServer((q, a) => { n++; a.writeHead(404); a.end('{}'); }); await new Promise((r) => s.listen(0, '127.0.0.1', r)); const L = laptop(), off = keep(L, { port: s.address().port }); await sleep(700); ok(n >= 1 && n <= 3, 'запросов к старому приложению ' + n); off(); s.close();
+    const p1 = await mk(), P1 = page(p1, 'в'), o1 = keep(L, p1); await until(() => P1.st, 'связь'); const go = L.hold(); await P1.want(B); await until(() => P1.job(B).s === 'run', 'идёт'); P1.stop(); p1.close(); o1(); go(); await until(() => !L.j.state().job, 'доделал'); const p2 = await mk(), o2 = keep(L, p2); await sleep(200); const P2 = page(p2, 'в'); await P2.want(B); await until(() => P2.got[B.key], 'новый запуск приложения'); ok(L.ran.length === 1, 'разобран дважды'); o2(); L.j.stop(); P2.stop(); p2.close();
+  }
+  console.log(bad ? what + ': ошибок ' + bad : what + ': OK'); process.exit(bad ? 1 : 0);
+})();

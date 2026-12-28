@@ -35,6 +35,8 @@
       "voice-proc.js",
       "llm.js",
       "link.js",
+      "jobs.js",
+      "decode.js",
       "talk.js",
       "talk-ai.js",
       "analyze.js",

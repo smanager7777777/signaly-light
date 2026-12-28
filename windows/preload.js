@@ -24,6 +24,10 @@ contextBridge.exposeInMainWorld('SvetNative', {
   open: (page) => call('open', page),
   ai: (cmd, a) => call('ai', cmd, a),
   onAi: on('ai'),
+  phone: () => call('phone'), // треки с телефона (jobs.js)
+  onPhone: on('phone'),
+  onScore: on('score'), // разобран ли трек здесь — знает страница
+  scoreIs: (id, text) => ipcRenderer.send('svet:scoreIs', id, text),
   models: (cmd, a) => call('models', cmd, a),
   onModels: on('models'),
   voice: (cmd, a) => call('voice', cmd, a),

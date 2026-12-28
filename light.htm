@@ -1572,6 +1572,7 @@
   setInterval(() => track.tick(), 100);
 
   // ---------- пакеты .svetpack (С-53, С-63) ----------
+  if (Host.onScore) Host.onScore((key) => music.score(key).then((s) => (s ? Score.toText(s) : null))); // телефон просит разбор: может быть, он уже есть
   const music = MusicLib.createMusicLib({ colors: colorSets, store: { get: LS.get, set: LS.set }, media: Media.createStore({ db: 'svet-music' }), scores: Media.createStore({ db: 'svet-scores' }) });
   const packs = Pack.createPacks({ music, lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => quick, set: (l) => { quick = normQuick(l); LS.set('quick', quick); renderQuick(); } } });
   function packMsg(t, bad) { $('packMsg').textContent = t; $('packMsg').style.color = bad ? 'var(--bad)' : ''; }

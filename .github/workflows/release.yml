@@ -23,14 +23,15 @@ jobs:
         run: node tools/check.mjs
       - name: Модули на заглушке
         run: |
-          for t in unit core plug audio app net colors music modelpack ai-gpu talk; do node tests/$t.js; done
+          for t in unit core plug audio app net colors music modelpack ai-gpu talk link; do node tests/$t.js; done
           javac -d /tmp/ps android/native/app/src/main/java/com/signaly/svet/PackServer.java tests/java/PackServerTest.java && java -cp /tmp/ps PackServerTest
+          javac -d /tmp/ml tests/java/stub/org/json/JSONObject.java android/native/app/src/main/java/com/signaly/svet/{VoiceLink,MusicLink}.java tests/java/com/signaly/svet/MusicLinkRun.java && node tests/link.js /tmp/ml # та же проверка с дверью приложения
       - name: Сборка страниц
         run: node tools/build.mjs "$SVET_VERSION" && node tools/check.mjs
       - name: Собранные страницы в Chrome на заглушке
         run: |
           npm i --no-save playwright@1
-          for t in ui pult editor mini phone sound colors music voice bars; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
+          for t in ui pult editor mini phone sound colors music voice bars pc; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
 
   # модели нейросетевого разбора: из источников авторов → ONNX (tools/models.py); хранятся в кэше сборки
   models:
@@ -159,6 +160,8 @@ jobs:
         with: { name: shots-windows, path: '${{ runner.temp }}/windows-*.png', if-no-files-found: ignore }
 
   android:
+    needs: models # нейросеть программы — для проверки «телефон ↔ ноутбук»; в ветке droid-* — из кэша main
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -176,6 +179,11 @@ jobs:
         run: |
           mkdir -p /tmp/g && cd /tmp/g; G=sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28; curl -sSfL --retry 4 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$G.tar.bz2 | tar -xj
           cd "$GITHUB_WORKSPACE" && python3 tools/packs.py /tmp/vp golos-telefon 'Модели голоса для телефона' 1 golos /tmp/g/$G/{encoder.int8,decoder,joiner}.onnx /tmp/g/$G/tokens.txt
+      - uses: actions/cache/restore@v4
+        with: { path: windows/models, key: "models-${{ hashFiles('tools/models.py') }}", fail-on-cache-miss: true }
+      - name: Программа для компьютера — «ноутбук» для проверки на эмуляторе
+        run: |
+          (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null) && mkdir -p /tmp/el && cd /tmp/el && npm init -y > /dev/null && npm i "electron@$(node -p "require('$GITHUB_WORKSPACE/windows/package.json').devDependencies.electron")" > /dev/null && node node_modules/electron/install.js && ls node_modules/electron/dist/electron
       - name: Включить KVM для эмулятора
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -190,7 +198,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk
+          script: SVET_PC=/tmp/el/node_modules/electron/dist/electron SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android xvfb-run -a node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android, path: 'out/*.apk', if-no-files-found: ignore }

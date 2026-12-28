@@ -27,7 +27,7 @@
     function row(key, i, mine) {
       const t = lib.track(key), c = o.cur(), j = o.jobOf(key), r = el('div', 'tr' + (c === key && !o.live() ? ' cur' : '')), g = el('button', 'g', '⠿'), b = el('button', 'n'), p = el('button', 'x', '＋'), x = el('button', 'x', '✕'), bar = el('i'); r.dataset.key = key;
       b.appendChild(el('span', '', clean(t.name)));
-      const s = t.sum, sub = j ? (j.now ? j.what + '… ' + Math.round((j.p || 0) * 100) + ' %' : 'в очереди') : t.bad ? 'не разобран: ' + t.bad : s ? fmt(t.len) + ' · ' + s.bpm + ' уд/мин · частей ' + s.parts + (t.engine !== 'ai' ? ' · без нейросети' : t.ev < root.MusicAi.EV ? ' · нейросеть, прежний разбор' : ' · нейросеть') : 'не разобран';
+      const s = t.sum, sub = j ? j.text : t.bad ? 'не разобран: ' + t.bad : s ? fmt(t.len) + ' · ' + s.bpm + ' уд/мин · частей ' + s.parts + (t.engine !== 'ai' ? (root.Host.kind === 'android' ? ' · разобрал телефон, грубее' + (o.late(key) ? ' · ноутбук ещё доделывает' : '') : ' · без нейросети') : t.ev < root.MusicAi.EV ? ' · нейросеть, прежний разбор' : ' · нейросеть') : 'не разобран';
       const sp = el('span', 'dim' + (t.bad && !j ? ' bad' : ''), sub); b.appendChild(sp); b.title = t.name; b.onclick = () => play(UI.view, key);
       if (j) { if (j.now) bar.style.width = Math.round((j.p || 0) * 100) + '%'; j.bar = bar; j.txt = sp; }
       g.title = 'Потянуть — изменить порядок (или стрелками вверх и вниз)'; g.setAttribute('aria-label', 'Порядок: ' + clean(t.name));
@@ -44,6 +44,7 @@
       p.title = 'В плейлисты…'; p.setAttribute('aria-label', 'В плейлисты: ' + clean(t.name)); p.onclick = () => into(key);
       if (UI.view) { x.title = 'Убрать из плейлиста (трек останется в программе)'; x.onclick = () => { lib.listDrop(UI.view, key); sync(); render(); tip('Убрано из «' + name(UI.view) + '» — трек остался во «Всей музыке»'); }; }
       else { x.title = 'Удалить трек из программы'; x.onclick = async () => { if (x.dataset.sure !== '1') { x.dataset.sure = '1'; x.textContent = 'Удалить?'; setTimeout(() => { x.dataset.sure = ''; x.textContent = '✕'; }, 3000); return; } await o.remove(key); }; }
+      if (j && o.cancel) { p.className = 'stop'; p.textContent = 'Отменить'; p.title = 'Отменить разбор'; p.setAttribute('aria-label', 'Отменить разбор: ' + clean(t.name)); p.onclick = () => o.cancel(key); x.style.display = 'none'; }
       r.append(g, b, p, x, bar); return r;
     }
     // трек — в какие плейлисты

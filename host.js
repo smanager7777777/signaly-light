@@ -53,7 +53,7 @@
   }
 
   const Host = {
-    kind, app: kind !== 'web', version: '', name: '', native: P, // native — плагин Android (voice-host.js)
+    b64, kind, app: kind !== 'web', version: '', name: '', native: P, // native — плагин Android (voice-host.js)
     canCapture: kind !== 'android', canSend: kind === 'windows', canReceive: kind === 'android',
     ready: Promise.resolve(),
     // запрос мимо ограничений браузера (розетки Tasmota); null — обычный fetch
@@ -110,6 +110,9 @@
     udp: el && el.udp ? (ip, port, bytes) => el.udp(ip, port, bytes) : cap ? (ip, port, bytes) => { P.udp({ ip, port, data: b64(bytes) }); } : null,
     // нейросетевой разбор трека (music-ai.js): отдельный процесс программы
     ai: el && el.ai ? { info: () => el.ai('info'), run: (a, fn) => { aiProgress = fn; return el.ai('run', a).finally(() => { aiProgress = null; }); }, stop: () => el.ai('stop') } : null,
+    // треки с телефона: {state(), on(fn)}; score(fn) — программа спрашивает страницу, разобран ли трек здесь
+    phone: el && el.phone ? { state: () => el.phone(), on: (f) => el.onPhone(f) } : null,
+    onScore(fn) { if (el && el.onScore) el.onScore((x) => { Promise.resolve(fn(x.key)).then((t) => el.scoreIs(x.id, t || null), () => el.scoreIs(x.id, null)); }); },
     // файлы моделей (models-ui.js): подключённые, найденные в «Загрузках», выбрать и подключить
     models: el && el.models ? { list: () => el.models('list'), found: () => el.models('found'), pick: () => el.models('pick'), install: (p) => el.models('install', p), remove: (id) => el.models('remove', id), page: (u) => el.models('page', u), onProgress: (f) => el.onModels(f) }
       : cap ? { list: () => P.models({ cmd: 'list' }).then((r) => r.list || []), pick: () => P.models({ cmd: 'pick' }).then((r) => (r.none ? null : r)), remove: (id) => P.models({ cmd: 'remove', id }), page: (url) => P.models({ cmd: 'page', url }), onProgress: (f) => P.addListener('models', (x) => f(x.v)), onDone: (f) => P.addListener('modelsDone', f) } : null, // onDone — файл открыли прямо из «Загрузок»

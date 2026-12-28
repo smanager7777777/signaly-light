@@ -473,6 +473,7 @@ public class SvetPlugin extends Plugin {
     private Llm llm = null;
     private VoiceLink link = null;
     private int linkPort = 0;
+    private MusicLink music = null;
     private NsdManager.RegistrationListener linkAdvert = null;
 
     private synchronized ModelPack packs() {
@@ -486,6 +487,7 @@ public class SvetPlugin extends Plugin {
         File libs = new File(getContext().getApplicationInfo().nativeLibraryDir);
         llm = new Llm(new File(libs, "libllama-server.so"), libs, new File(getContext().getNoBackupFilesDir(), "llm"));
         link = new VoiceLink();
+        link.music = music = new MusicLink(dir("link"), what -> main.post(() -> notifyListeners("music", new JSObject().put("ev", what))));
         try {
             NsdServiceInfo s = new NsdServiceInfo();
             s.setServiceName("Svet voice " + phoneName());
@@ -582,6 +584,28 @@ public class SvetPlugin extends Plugin {
             default: throw new IOException("?");
         }
         return r;
+    }
+
+    // ---------- музыку разбирает ноутбук (music-pc.js → MusicLink → windows/jobs.js) ----------
+    @PluginMethod
+    public void music(final PluginCall call) {
+        pool.execute(() -> {
+            try {
+                startVoice();
+                JSObject r = new JSObject();
+                String key = call.getString("key", "");
+                switch (call.getString("cmd", "")) {
+                    case "info": break;
+                    case "want": music.want(call.getString("want", "{}")); break;
+                    case "part": music.part(key, Base64.decode(call.getString("data", ""), Base64.DEFAULT), Boolean.TRUE.equals(call.getBoolean("first", false)), Boolean.TRUE.equals(call.getBoolean("last", false))); break;
+                    case "drop": music.drop(key); break;
+                    case "take": r.put("text", music.take(key)); break;
+                    case "used": music.used(key); break;
+                    default: throw new IOException("?");
+                }
+                call.resolve(r.put("on", music.on()).put("bye", music.bye()).put("state", music.state()).put("done", new JSONArray(music.done())).put("port", linkPort));
+            } catch (Throwable e) { call.reject(msg(e)); }
+        });
     }
 
     // ---------- файлы моделей ----------

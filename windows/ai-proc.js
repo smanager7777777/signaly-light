@@ -1,6 +1,7 @@
 /*
  * ai-proc.js — отдельный процесс нейросетевого разбора (utilityProcess): окна и показ не замирают, при сбое падает только он.
  * Сообщения: {id, cmd: 'info'|'run'|'stop', dir, fine, web, gpu, a} → {id, p, w} (ход), {id, ok}|{id, err, cancelled}.
+ * Трек с телефона (jobs.js): звук приходит отдельным каналом (e.ports) прямо из невидимого окна decode.js — мимо главного процесса, показ не вздрагивает.
  * Счётчик моделей — onnxruntime-node; не запустился (нет системных библиотек, антивирус) или web — запасной onnxruntime-web (WebAssembly):
  * ему от Windows ничего не нужно, ответы те же, но считает раза в три дольше; точные модели на нём не запускаются (не хватит памяти).
  * gpu — {try: [номера видеокарт]}: разделение точных моделей считает видеокарта (DirectML), если она проверена и быстрее процессора.
@@ -19,13 +20,14 @@ async function load(m) {
   ai = require('./ai-core.js').createAi({ ort, dir: m.dir, fine: m.fine || '', threads, gpu: engine === 'native' ? m.gpu || null : null, lite: engine !== 'native', free: () => os.freemem() }); ai.engine = engine; key = k;
   return ai;
 }
+const sound = (port) => new Promise((res, rej) => { port.on('message', (e) => { if (e.data.err) rej(new Error(e.data.err)); else res(e.data); port.close(); }); port.on('close', () => rej(new Error('файл не прочитан'))); port.start(); setTimeout(() => rej(new Error('файл читается слишком долго')), 300000).unref(); });
 process.parentPort.on('message', async (e) => {
-  const m = e.data, send = (x) => process.parentPort.postMessage(Object.assign({ id: m.id }, x));
+  const m = e.data, pcm = e.ports && e.ports[0] ? sound(e.ports[0]) : null; if (pcm) pcm.catch(() => {}); const send = (x) => process.parentPort.postMessage(Object.assign({ id: m.id }, x));
   if (m.cmd === 'stop') { stop = true; return; }
   try {
     const x = await load(m), info = () => Object.assign(x.info(), { engine: x.engine, why, threads, cpu: (os.cpus()[0] || {}).model || '', mem: Math.round(os.totalmem() / 1073741824) });
     if (m.cmd === 'info') { send({ ok: info() }); return; }
-    stop = false; let last = 0, card = '';
+    stop = false; let last = 0, card = ''; if (pcm) { Object.assign(m.a, await pcm); if (stop) throw Object.assign(new Error('отменено'), { cancelled: true }); }
     const s = await x.analyze(m.a, { cancelled: () => stop, progress: (p, w) => { const n = Date.now(), c = x.gpu.on ? 'gpu' : ''; if (n - last > 120 || p >= 1 || c !== card) { last = n; card = c; send({ p, w, gpu: !!c }); } } });
     send({ ok: { score: s, info: info() } });
   } catch (err) { send({ err: String(err.message || err), cancelled: !!err.cancelled }); }

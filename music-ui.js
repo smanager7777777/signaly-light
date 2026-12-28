@@ -81,15 +81,21 @@
     // ---------- треки ----------
     let started = false; const jobs = []; let job = null; // очередь разбора: {key, p, what, stop}
     function renderList() {
-      lists.render(); const q = jobs.length + (job ? 1 : 0); $('qStop').style.display = q ? '' : 'none'; $('navQ').textContent = q; $('navQ').classList.toggle('hide', !q);
+      lists.render(); const q = left(); $('qStop').style.display = q ? '' : 'none'; $('navQ').textContent = q; $('navQ').classList.toggle('hide', !q);
       $('empty').style.display = cur || live ? 'none' : ''; if (started) renderAi();
     }
-    async function removeTrack(key) { dropJob(key); if (cur && cur.key === key) { stopAudio(); cur = null; show.set({ score: null }); dirty = true; renderOpts(); renderInfo(); } await lib.remove(key); lists.sync(); renderList(); }
+    async function removeTrack(key) { dropJob(key); if (pc) pc.cancel(key); if (cur && cur.key === key) { stopAudio(); cur = null; show.set({ score: null }); dirty = true; renderOpts(); renderInfo(); } await lib.remove(key); lists.sync(); renderList(); }
     // окошко поверх экрана: заголовок, содержимое, «Готово»
     function dialog(title, build) { const box = $('dlgBody'), again = () => { box.textContent = ''; build(box, again); }; $('dlgT').textContent = title; again(); $('dlg').style.display = 'flex'; const f = box.querySelector('input,button'); if (f && !PHONE) f.focus(); }
     const closeDlg = () => { $('dlg').style.display = 'none'; $('dlgBody').textContent = ''; };
     $('dlgX').onclick = closeDlg; $('dlg').onclick = (e) => { if (e.target === $('dlg')) closeDlg(); };
-    const lists = root.MusicLists.create({ $, el, lib, UI, saveUI, tip, fmt, dialog, open: (k, p) => open(k, p), cur: () => cur && cur.key, live: () => !!live, jobOf: (k) => { const j = job && job.key === k ? job : jobs.find((q) => q.key === k); if (j) j.now = j === job; return j; }, remove: removeTrack, left: () => jobs.length + (job ? 1 : 0) });
+    const lists = root.MusicLists.create({ $, el, lib, UI, saveUI, tip, fmt, dialog, open: (k, p) => open(k, p), cur: () => cur && cur.key, live: () => !!live, jobOf, remove: removeTrack, left, cancel: PHONE ? cancelJob : null, late: (k) => !!pc && pc.late(k) });
+    if (Host.onScore) Host.onScore((key) => lib.score(key).then((s) => (s ? Score.toText(s) : null))); // телефон просит разбор: может быть, он уже есть (jobs.js)
+    // разбирает ноутбук (pc) или эта программа
+    function jobOf(k) { const r = pc && pc.job(k); if (r) return r; const j = job && job.key === k ? job : jobs.find((q) => q.key === k); if (j) { j.now = j === job; j.text = jobText(j); } return j; }
+    const jobText = (j) => (PHONE && APP ? 'Телефон: ' : '') + (j === job ? j.what + '… ' + Math.round((j.p || 0) * 100) + ' %' : 'в очереди');
+    function left() { return jobs.length + (job ? 1 : 0) + (pc ? pc.count : 0); }
+    function cancelJob(key) { dropJob(key); if (pc) pc.cancel(key); renderList(); }
     function dropJob(key) { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].key === key) jobs.splice(i, 1); if (job && job.key === key) job.stop = true; }
     async function addFiles(files, auto) {
       const l = [...files].filter((f) => /^audio\//.test(f.type) || /\.(mp3|wav|ogg|m4a|flac|opus|aac|wma)$/i.test(f.name)).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, 'ru', { numeric: true }));
@@ -98,7 +104,8 @@
       for (const f of l) { try { const t = await lib.add(f); first = first || t; if (!t.sum || t.bad) enqueue(t.key); if (UI.view && sec === 'tracks') lib.listAdd(UI.view, [t.key]); } catch (e) { tip('«' + f.name + '»: ' + (e.message || e), true); } }
       lists.sync(); renderList(); if (first && (!cur || auto)) open(first.key, false);
     }
-    function enqueue(key, o) { o = o || {}; dropJob(key); const j = Object.assign({ key, p: 0, what: 'Жду' }, o); if (o.first) jobs.unshift(j); else jobs.push(j); renderList(); pump(); }
+    // o.here — ноутбук не взял: разобрать здесь
+    function enqueue(key, o) { o = o || {}; dropJob(key); if (pc && !o.here && pc.take(key, o.first)) { renderList(); return; } const j = Object.assign({ key, p: 0, what: 'Жду' }, o); if (o.first) jobs.unshift(j); else jobs.push(j); renderList(); pump(); }
     async function decode(blob, sr) { // весь файл в 44,1 кГц стерео
       const OC = root.OfflineAudioContext || root.webkitOfflineAudioContext, b = await new OC(2, 1, sr || 44100).decodeAudioData(await blob.arrayBuffer());
       return { L: b.getChannelData(0), R: b.numberOfChannels > 1 ? b.getChannelData(1) : null, sr: b.sampleRate, len: Math.round(b.duration * 1000) };
@@ -122,7 +129,7 @@
         w.postMessage({ L: a.L, R: a.R, sr: a.sr, key: a.key, name: a.name });
       });
     }
-    function step(j, p, what) { j.p = p; j.what = what || j.what; if (j.bar) j.bar.style.width = Math.round(p * 100) + '%'; if (j.txt) j.txt.textContent = j.what + '… ' + Math.round(p * 100) + ' %'; if (cur && cur.key === j.key && !cur.score) dirty = true; }
+    function step(j, p, what) { j.p = p; j.what = what || j.what; if (j.bar) j.bar.style.width = Math.round(p * 100) + '%'; if (j.txt) j.txt.textContent = jobText(j); if (cur && cur.key === j.key && !cur.score) dirty = true; }
     async function pump() {
       if (job || !jobs.length) return;
       job = jobs.shift(); const j = job, t = lib.track(j.key); renderList();
@@ -134,11 +141,21 @@
         let s = null;
         if (ai && !long) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); renderAi(); } }
         if (!s) s = await dsp(a, j);
-        await lib.putScore(s, true);
+        if (j.stop) return; await lib.putScore(s, true);
         if (cur && cur.key === j.key) await open(j.key, false, true);
       } catch (e) { if (!e.cancelled && !j.stop) { lib.mark(j.key, { bad: String(e.message || e).slice(0, 120) }); } } finally { job = null; renderList(); pump(); }
     }
     const models = root.ModelsUi ? root.ModelsUi.create(Host) : null; let ai = root.MusicAi ? root.MusicAi.create(Host, models) : null; // нейросеть есть только в программе для Windows
+
+    // телефон: пока ноутбук на связи, разбирает он (music-pc.js)
+    let pcT = 0; const pc = root.MusicPc ? root.MusicPc.create({ Host, lib, LS, lengthOf, tip, cur: () => cur && cur.key, local: (key) => enqueue(key, { here: pc.ready }), // ноутбук на связи, но не взял — здесь; связи нет — заберёт, когда вернётся
+     
+      change: () => { if (!pcT) pcT = setTimeout(() => { pcT = 0; renderList(); renderInfo(); dirty = true; }, 60); },
+      back: () => { const l = jobs.filter((j) => !j.here).concat(job && !job.here && job.p < 0.5 ? [job] : []); l.forEach((j) => { if (pc.take(j.key, j === job)) dropJob(j.key); }); renderList(); },
+      got: async (key) => { dropJob(key); if (cur && cur.key === key) await open(key, false, true); renderList(); },
+    }) : null;
+
+    let telT = null; if (Host.phone) { Host.phone.on((s) => { telT = s; renderTel(); }); Host.phone.state().then((s) => { telT = s; renderTel(); }).catch(() => {}); }
 
     // ---------- открыть трек, играть ----------
     async function open(key, play, keep) {
@@ -148,7 +165,7 @@
       cur = { key, t, score: sc, open: sc ? Score.open(sc) : null, preset: null }; solo = null; if (!same) { mute = {}; sel = null; undo.length = 0; $('onlyThis').checked = hasOwn(key); } lists.queue.at(key);
       LS.set('music.last', key); $('empty').style.display = 'none';
       if (!keep || !aud().src) await load(key);
-      if (cur.open) { if (!same) { view.a = 0; view.b = cur.open.len; } refresh(); } else { show.set({ score: null }); renderOpts(); if (!(job && job.key === key) && !jobs.some((q) => q.key === key)) enqueue(key, { first: true }); }
+      if (cur.open) { if (!same) { view.a = 0; view.b = cur.open.len; } refresh(); } else { show.set({ score: null }); renderOpts(); if (!jobOf(key)) enqueue(key, { first: true }); }
       renderList(); renderInfo(); dirty = true;
       if (play) resume();
     }
@@ -275,7 +292,7 @@
         const p = live.L.score.parts, z = p[p.length - 1]; tx.fillStyle = PARTC[z.kind]; tx.fillRect(0, 2, W, q.part - 4); tx.fillStyle = '#fff'; tx.font = '12px system-ui'; tx.fillText('Звук компьютера · ' + { A: 'тихо', B: 'средне', C: 'громко' }[z.label] + ' · ' + Math.round(live.L.bpm) + ' уд/мин', 6, 16);
         return;
       }
-      if (!cur || !cur.open) { if (cur) { tx.fillStyle = '#9a9ca3'; tx.font = '14px system-ui'; tx.fillText(job && job.key === cur.key ? job.what + '… ' + Math.round((job.p || 0) * 100) + ' %' : 'Трек ещё не разобран', 14, 60); } return; }
+      if (!cur || !cur.open) { if (cur) { tx.fillStyle = '#9a9ca3'; tx.font = '14px system-ui'; { const j = jobOf(cur.key); tx.fillText(j ? j.text : 'Трек ещё не разобран', 14, 60, W - 28); } } return; }
       tx.imageSmoothingEnabled = false; { const hw = heatOld ? heat.width : Math.max(1, heatX); tx.drawImage(heat, 0, 0, hw, heatN, 0, q.part, W * hw / heat.width, q.heat); } tx.drawImage(back, 0, 0, W, h);
       const x = X(clock.heard()); if (x >= 0 && x <= W) { tx.fillStyle = '#fff'; tx.fillRect(x, 0, 1.5, h); }
     }
@@ -456,7 +473,7 @@
     document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => { go('light', b.dataset.tab); dirty = true; }; });
     // темп: один на весь трек или как он меняется
     function tempoText(s) { const m = root.Grid.tempo(s.beats).map((x) => Math.round(x.bpm)).filter((v, i, a) => !i || Math.abs(v - a[i - 1]) > 1); return m.length < 2 ? Math.round(s.bpm) + ' уд/мин' : m.length < 6 ? 'темп ' + m.join(' → ') : 'темп меняется, ' + Math.min(...m) + '–' + Math.max(...m) + ' уд/мин'; }
-    function renderInfo() { const s = cur && cur.score; const nm = amb ? 'Свет без музыки' : live ? 'Звук компьютера' : cur ? cur.t.name.replace(/\.[a-z0-9]{2,5}$/i, '') : 'Трек не выбран'; $('title').textContent = nm; $('miniName').textContent = nm; $('info').textContent = amb ? 'Вид «' + modeName() + '» — вид, цвета и скорость меняются в «Играть» и «Свет».' : live ? 'Свет идёт за звуком компьютера: без заглядывания вперёд, поэтому сбросы угадываются хуже, чем в разобранном файле.' : s ? tempoText(s) + ', ' + s.meter + '/4' + (s.tonic >= 0 ? ', ' + ['до', 'до♯', 'ре', 'ре♯', 'ми', 'фа', 'фа♯', 'соль', 'соль♯', 'ля', 'ля♯', 'си'][s.tonic] + (s.mode === 'minor' ? ' минор' : ' мажор') : '') + ' · частей ' + s.parts.length + (PHONE ? '' : ', фраз ' + cur.open.phrases.length + ' · ' + (s.engine === 'ai' ? 'разобрано нейросетью' + (s.ev < (ai ? ai.ev() : root.MusicAi.EV) ? ' (прежней — можно точнее: «Треки» → «Разобрать точнее»)' : '') : 'разобрано без нейросети' + (ai && ai.state.ok ? ' — «Треки» → «Разобрать точнее»' : PHONE ? ' — точнее разберёт компьютер: пакет с него' : ''))) : ''; }
+    function renderInfo() { const s = cur && cur.score; const nm = amb ? 'Свет без музыки' : live ? 'Звук компьютера' : cur ? cur.t.name.replace(/\.[a-z0-9]{2,5}$/i, '') : 'Трек не выбран'; $('title').textContent = nm; $('miniName').textContent = nm; $('info').textContent = amb ? 'Вид «' + modeName() + '» — вид, цвета и скорость меняются в «Играть» и «Свет».' : live ? 'Свет идёт за звуком компьютера: без заглядывания вперёд, поэтому сбросы угадываются хуже, чем в разобранном файле.' : s ? tempoText(s) + ', ' + s.meter + '/4' + (s.tonic >= 0 ? ', ' + ['до', 'до♯', 'ре', 'ре♯', 'ми', 'фа', 'фа♯', 'соль', 'соль♯', 'ля', 'ля♯', 'си'][s.tonic] + (s.mode === 'minor' ? ' минор' : ' мажор') : '') + ' · частей ' + s.parts.length + (PHONE ? (APP && s.engine !== 'ai' ? ' · разобрал телефон, грубее' : '') : ', фраз ' + cur.open.phrases.length + ' · ' + (s.engine === 'ai' ? 'разобрано нейросетью' + (s.ev < (ai ? ai.ev() : root.MusicAi.EV) ? ' (прежней — можно точнее: «Треки» → «Разобрать точнее»)' : '') : 'разобрано без нейросети' + (ai && ai.state.ok ? ' — «Треки» → «Разобрать точнее»' : PHONE ? ' — точнее разберёт компьютер: пакет с него' : ''))) : ''; }
 
     // ---------- свет на ленту ----------
     function renderLight() {
@@ -553,7 +570,7 @@
     // ---------- кнопки ----------
     $('add').onclick = $('emptyAdd').onclick = () => $('file').click(); $('miniPlay').onclick = () => $('play').click(); $('file').onchange = () => { const f = [...$('file').files]; $('file').value = ''; addFiles(f); }; $('addDir').onclick = () => $('dir').click(); $('dir').onchange = () => { const f = [...$('dir').files]; $('dir').value = ''; addFiles(f); };
     document.addEventListener('dragover', (e) => { e.preventDefault(); }); document.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files, true); });
-    $('qStop').onclick = () => { jobs.length = 0; if (job) job.stop = true; renderList(); };
+    $('qStop').onclick = () => { jobs.length = 0; if (job) job.stop = true; if (pc) pc.cancelAll(); renderList(); };
     $('play').onclick = () => { if (live) { stopLive(); return; } if (amb) stopAmb(true); if (!cur) { if (lib.tracks[0]) lists.play(); else $('file').click(); return; } if (playing()) { aud().pause(); if (xf) decks[1 - dk].a.pause(); } else resume(); };
     $('prev').onclick = () => step1(-1); $('next').onclick = () => step1(1); $('live').onclick = startLive; $('amb').onclick = () => (amb ? stopAmb() : startAmb()); if (!Host.canCapture) $('live').style.display = 'none';
     $('vol').value = UI.vol; $('vol').oninput = () => { UI.vol = +$('vol').value; saveUI(); if (ctx && !xf) decks.forEach((d) => { d.g.gain.value = UI.vol / 100; }); };
@@ -596,9 +613,14 @@
       started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {}); if (ai && models) { models.on(renderAi); models.refresh(); }
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
       if (voice && Date.now() - LS.get('voice.ask', 0) < 15000) { LS.set('voice.ask', 0); voice.press(); } // микрофон нажали на пульте
-      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, get live() { return live; }, get amb() { return amb; }, startAmb, stopAmb, ambSet, voice, voiceApi, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
+      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, pc, enqueue, get live() { return live; }, get amb() { return amb; }, startAmb, stopAmb, ambSet, voice, voiceApi, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
     })();
-    function renderAi() { if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < ai.ev()) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip, changed: renderAi }); }
+    // компьютер: что он сейчас делает для телефона
+    function renderTel() {
+      let n = $('aiTel'); const s = telT, j = s && s.job; if (!s || !(j || s.left)) { if (n) n.remove(); return; } if (!n) { n = el('div'); n.id = 'aiTel'; n.style.marginBottom = '8px'; } if (n.parentNode !== $('aiBox')) $('aiBox').prepend(n);
+      n.textContent = j ? 'С телефона «' + j.phone + '»: «' + j.name.replace(/\.[a-z0-9]{2,5}$/i, '') + '» — ' + (j.w || 'Разбираю') + '… ' + Math.round(j.p * 100) + ' %' + (s.left ? ', ещё в очереди: ' + s.left : '') + '. В списке треков здесь он не появится.' : 'С телефона в очереди: ' + s.left + (s.own ? ' — после вашего разбора' : '');
+    }
+    function renderAi() { if (pc) { pc.render($('aiBox')); return; } if (!ai) return; const old = () => lib.tracks.filter((t) => t.sum && (t.engine !== 'ai' || t.ev < ai.ev()) && !(job && job.key === t.key) && !jobs.some((q) => q.key === t.key)); ai.render($('aiBox'), { again: () => old().forEach((t) => enqueue(t.key)), stale: () => old().length, tip, changed: renderAi }); renderTel(); }
     root.__back = () => { if (ColorPick.back()) return true; if (voice && voice.back()) return true; if ($('dlg').style.display === 'flex') { closeDlg(); return true; } if ($('cal').style.display === 'flex') { $('calX').click(); return true; } return false; };
   }
   root.MusicUi = { start };

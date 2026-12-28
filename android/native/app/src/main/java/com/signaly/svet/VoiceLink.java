@@ -19,8 +19,12 @@ import org.json.JSONObject;
  * Телефон спрашивает ноутбук: текст фразы → приказ свету. Ноутбук сам подключается к телефону (windows/link.js) и ждёт —
  * поэтому Windows ничего не спрашивает про брандмауэр. Только домашняя сеть.
  * GET /voice/next?pc=имя — до 25 с ждёт фразу: 200 {id, q} или 204; POST /voice/answer {id, a}.
+ * Пути /music/… — треки на разбор (MusicLink): та же дверь, от «Моделей голоса» не зависит.
  */
 public class VoiceLink {
+
+    /** Разбор музыки на ноутбуке; null — путей /music/ нет. */
+    volatile MusicLink music = null;
 
     private static class Ask {
         int id;
@@ -113,7 +117,16 @@ public class VoiceLink {
             OutputStream out = s.getOutputStream();
             String[] r = line(in).split(" ");
             int len = 0;
-            for (String h; !(h = line(in)).isEmpty(); ) if (h.toLowerCase().startsWith("content-length:")) len = Integer.parseInt(h.substring(15).trim());
+            boolean ours = false;
+            for (String h; !(h = line(in)).isEmpty(); ) {
+                if (h.toLowerCase().startsWith("content-length:")) len = Integer.parseInt(h.substring(15).trim());
+                if (h.toLowerCase().startsWith("x-svet:")) ours = true; // страница из браузера такой заголовок без спроса не пошлёт
+            }
+            MusicLink m = music;
+            if (m != null && ours && r.length > 1 && r[1].startsWith("/music/")) {
+                m.serve(r[0], r[1], len, in, out);
+                return;
+            }
             if (r.length > 1 && r[0].equals("GET") && r[1].startsWith("/voice/next")) {
                 int i = r[1].indexOf("pc=");
                 if (i > 0) pc = URLDecoder.decode(r[1].substring(i + 3).split("&")[0], "UTF-8");

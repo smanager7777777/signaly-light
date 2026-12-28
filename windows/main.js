@@ -67,7 +67,7 @@ function openPage(page) {
     }
     setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() }));
   });
-  w.on('closed', () => { wins[page] = null; if (page === 'light') { playing = false; ready = false; lightOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
+  w.on('closed', () => { wins[page] = null; if (!Object.values(wins).some(Boolean) && ear && !ear.isDestroyed()) ear.destroy(); if (page === 'light') { playing = false; ready = false; lightOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
   // ссылки между пультом и редактором — другим окном: сценарий на пульте не прерывается
   w.webContents.on('will-navigate', (e, url) => {
     e.preventDefault();
@@ -128,7 +128,7 @@ const cmd = {
   },
   open: (w, page) => { if (page in wins) openPage(page); },
 };
-// ---------- нейросетевой разбор (ai-proc.js): отдельный процесс, один трек за раз ----------
+// ---------- нейросетевой разбор (ai-proc.js): отдельный процесс, один трек за раз; свои треки и треки с телефона — по очереди (jobs.js) ----------
 // упал сам — ещё раз попроще: видеокарта → процессор → запасной движок; что именно не вышло, помнится до следующей версии программы
 const AI = { p: null, n: 0, wait: new Map() }, UNPACK = (d) => path.join(__dirname, d).replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep), MODELS = UNPACK('models');
 const aiOff = (k) => { const x = conf().aiOff || {}; return x.v === app.getVersion() && x[k] ? x[k] : ''; };
@@ -138,7 +138,7 @@ function aiProc() {
   if (AI.p) return AI.p;
   const { utilityProcess } = require('electron');
   const p = AI.p = utilityProcess.fork(path.join(__dirname, 'ai-proc.js'), [], { serviceName: 'Свет — разбор музыки', stdio: 'ignore' }); AI.gpu = false;
-  p.on('message', (m) => { const q = AI.wait.get(m.id); if (!q) return; if ('p' in m) { AI.gpu = !!m.gpu; if (!q.w.isDestroyed()) q.w.webContents.send('svet:ai', { p: m.p, w: m.w, gpu: !!m.gpu }); return; } AI.wait.delete(m.id); AI.gpu = false; if ('ok' in m) q.res(m.ok); else q.rej(Object.assign(new Error(m.err), { cancelled: m.cancelled })); aiIdle(); });
+  p.on('message', (m) => { const q = AI.wait.get(m.id); if (!q) return; if ('p' in m) { AI.gpu = !!m.gpu; if (q.on) q.on(m); else if (!q.w.isDestroyed()) q.w.webContents.send('svet:ai', { p: m.p, w: m.w, gpu: !!m.gpu }); return; } AI.wait.delete(m.id); AI.gpu = false; if ('ok' in m) q.res(m.ok); else q.rej(Object.assign(new Error(m.err), { cancelled: m.cancelled })); aiIdle(); });
   p.on('exit', (code) => {
     if (AI.p === p) AI.p = null; const l = [...AI.wait], mode = AI.mode || {};
     if (l.length && code !== 0 && (mode.gpu || !mode.web)) { if (mode.gpu && l.some(([, q]) => q.what === 'run')) aiMark('gpu', 'разбор на видеокарте остановился'); else if (!mode.web) aiMark('native', 'обычный движок остановился'); l.forEach(([id, q]) => aiSend(id, q)); return; }
@@ -146,19 +146,45 @@ function aiProc() {
   });
   return p;
 }
-function aiSend(id, q) { AI.mode = aiMode(); aiProc().postMessage(Object.assign({ id, cmd: q.what, a: q.a }, AI.mode)); }
+function aiSend(id, q) { AI.mode = aiMode(); const m = Object.assign({ id, cmd: q.what, a: q.a }, AI.mode); if (!q.file) { aiProc().postMessage(m); return; } const { port1, port2 } = new (require('electron').MessageChannelMain)(); aiProc().postMessage(m, [port1]); decode(q.file, port2); }
+// файл с телефона → звук: невидимое окно (decode.js) читает его тем же способом, что и экран «Музыка», и отдаёт процессу разбора напрямую
+let ear = null;
+async function decode(f, port) {
+  try {
+    const bytes = await fs.promises.readFile(f);
+    if (!ear || ear.isDestroyed()) { const w = ear = new BrowserWindow({ show: false, width: 200, height: 100, webPreferences: { preload: path.join(__dirname, 'decode.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } }); w.on('closed', () => { if (ear === w) ear = null; }); w.webContents.on('render-process-gone', () => { if (!w.isDestroyed()) w.destroy(); }); await w.loadURL('about:blank'); }
+    ear.webContents.postMessage('svet:decode', bytes, [port]);
+  } catch (e) { port.postMessage({ err: 'файл не прочитан: ' + (e.message || e) }); setTimeout(() => port.close(), 1000); }
+}
+const earOff = () => { if (ear && !ear.isDestroyed()) ear.destroy(); }; // звук трека — сотни мегабайт: после разбора окно закрывается
 // модели занимают память: после паузы процесс закрывается, понадобится — запустится снова
 let aiT = null; function aiIdle() { clearTimeout(aiT); aiT = setTimeout(() => { if (AI.p && !AI.wait.size) AI.p.kill(); }, 60000); }
 // названия видеокарт — только для подписи и отчёта
 let cards = null; const cardNames = () => cards || (cards = new Promise((res) => { if (process.platform !== 'win32') { res([]); return; } require('child_process').execFile('powershell', ['-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-CimInstance Win32_VideoController).Name'], { windowsHide: true, timeout: 15000 }, (e, t) => res(e ? [] : String(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean))); }));
 cmd.ai = async (w, what, a) => {
-  if (what === 'run' && aiMode().gpu) llm.release(); // видеопамять — по очереди: языковая модель уступает разбору
-  if (what === 'stop') { if (AI.p) AI.p.postMessage({ cmd: 'stop' }); return null; }
+  if (what === 'stop') { if (AI.own) AI.own.off = true; if (AI.own && AI.own.on && AI.p) AI.p.postMessage({ cmd: 'stop' }); return null; }
   if (what !== 'info' && what !== 'run') throw new Error('?');
   clearTimeout(aiT); const id = ++AI.n, extra = async (i) => Object.assign(i, { cards: await cardNames(), gpuOff: aiOff('gpu') });
-  const r = await new Promise((res, rej) => { const q = { res, rej, w, what, a }; AI.wait.set(id, q); aiSend(id, q); });
-  if (what === 'info') return extra(r); await extra(r.info); return r;
-};
+  const go = () => new Promise((res, rej) => { const q = { res, rej, w, what, a }; AI.wait.set(id, q); aiSend(id, q); });
+  if (what === 'info') return extra(await go());
+  const me = AI.own = { on: false, off: false }; // свой разбор — раньше телефона; начатый трек с телефона доделывается
+  try { const r = await jobs.own(() => { me.on = true; if (aiMode().gpu) llm.release(); return go(); }, { cancelled: () => me.off, note: (j) => { if (!w.isDestroyed()) w.webContents.send('svet:ai', { p: j.p, w: 'Жду: идёт трек с телефона', gpu: false }); } }); await extra(r.info); return r; } finally { if (AI.own === me) AI.own = null; }
+}; // видеопамять — по очереди: языковая модель уступает разбору (llm.release)
+// ---------- треки с телефона (jobs.js): телефон ждёт у себя, ноутбук подключается, забирает файл и возвращает партитуру ----------
+const askPage = { n: 0, m: new Map() };
+const jobs = require('./jobs.js').create({
+  dir: () => file('phone'), name: () => require('os').hostname(), id: () => conf().pcId || (setConf('pcId', require('crypto').randomUUID()), conf().pcId),
+  skill: async () => { const i = await cmd.ai(null, 'info'), fine = !!i.fine && i.engine === 'native'; return { ev: i.missing.length ? 0 : fine ? 300 : 200, fine, why: i.missing.length ? 'нет файлов нейросети' : '' }; }, // music-ai.js: EV, FINE
+  find: (key) => new Promise((res) => { const w = [ready && wins.light, wins.music].find((x) => x && !x.isDestroyed()); if (!w) { res(null); return; } const id = ++askPage.n, end = (t) => { if (!askPage.m.delete(id)) return; try { res(t ? JSON.parse(t) : null); } catch (e) { res(null); } }; askPage.m.set(id, end); setTimeout(end, 4000); w.webContents.send('svet:score', { id, key }); }),
+  run: (f, t, h) => new Promise((res, rej) => {
+    clearTimeout(aiT); if (aiMode().gpu) llm.release(); const id = ++AI.n, s = setInterval(() => { if (h.cancelled() && AI.p) AI.p.postMessage({ cmd: 'stop' }); }, 200), end = (fn) => (x) => { clearInterval(s); earOff(); fn(x); };
+    const q = { res: end((r) => res(r.score)), rej: end(rej), what: 'run', a: { key: t.key, name: t.name }, file: f, on: (m) => h.progress(m.p, m.w, m.gpu) }; AI.wait.set(id, q); aiSend(id, q);
+  }),
+  awake: (v) => { if (v && AI.lock == null) AI.lock = powerSaveBlocker.start('prevent-app-suspension'); if (!v && AI.lock != null) { powerSaveBlocker.stop(AI.lock); AI.lock = null; } }, // экран гаснуть может, компьютер — не засыпает
+  change: (s) => { if (wins.music && !wins.music.isDestroyed()) wins.music.webContents.send('svet:phone', s); },
+});
+cmd.phone = () => jobs.state();
+ipcMain.on('svet:scoreIs', (e, id, t) => { const f = mine(e) && askPage.m.get(id); if (f) f(typeof t === 'string' ? t : null); });
 // ---------- файлы моделей (modelpack.js): выбрать скачанное, собрать, проверить ----------
 let packBusy = false;
 // отпустить файлы моделей: Windows не даёт заменить или удалить открытый файл; идущий разбор не трогать
@@ -167,17 +193,17 @@ cmd.models = async (w, what, a) => {
   const found = () => { const l = packs.list(); return packs.heads(app.getPath('downloads')).filter((h) => !l.some((x) => x.id === h.id && x.v >= h.v)); };
   if (what === 'list') return packs.list(); if (what === 'found') return found();
   if (what === 'page') { if (/^https:\/\/github\.com\/smanager7777777\/signaly-light\/releases\//.test(a)) shell.openExternal(a); return null; }
-  if (what === 'remove') { await letGo(true); packs.remove(String(a)); return null; }
+  if (what === 'remove') { await letGo(true); packs.remove(String(a)); jobs.refresh(); return null; }
   if (what !== 'pick' && what !== 'install') throw new Error('?'); if (packBusy) throw new Error('уже подключаю'); let files = a;
   if (what === 'pick') { const r = await dialog.showOpenDialog(w, { title: 'Файлы моделей', defaultPath: app.getPath('downloads'), filters: [{ name: 'Модели «Свет»', extensions: ['svetmodel'] }], properties: ['openFile', 'multiSelections'] }); if (r.canceled) return null; files = r.filePaths; }
   else if (!Array.isArray(a) || !a.every((p) => found().some((h) => h.path === p) || (process.env.SVET_TEST && /\.svetmodel$/.test(p)))) throw new Error('файл не из «Загрузок»');
-  packBusy = true; try { await letGo(); return await packs.install(files, (p) => { if (!w.isDestroyed()) w.webContents.send('svet:models', p); }); } finally { packBusy = false; await letGo(); }
+  packBusy = true; try { await letGo(); return await packs.install(files, (p) => { if (!w.isDestroyed()) w.webContents.send('svet:models', p); }); } finally { packBusy = false; await letGo(); jobs.refresh(); }
 };
 // ---------- голос: распознавание — отдельным процессом (voice-proc.js), свободные фразы — языковая модель (llm.js), телефон — по домашней сети (link.js) ----------
 const VO = { p: null, w: null, n: 0, wait: new Map(), ready: null, asr: '', idle: null }, TalkAi = require('./talk-ai.js'), Talk = require('./talk.js');
 const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () => path.join(app.getPath('userData'), 'llm'), model: () => { const d = packs.dir('golos-noutbuk'); if (!d) return ''; const f = fs.readdirSync(d).find((n) => /\.gguf$/.test(n)); return f ? path.join(d, f) : ''; }, off: aiOff, mark: aiMark, busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), warm: () => TalkAi.body('Привет', {}) });
 const smart = async (q) => { const r = await llm.ask(TalkAi.body(String(q.text || '').slice(0, 300), q.ctx || {}, { prev: (Array.isArray(q.prev) ? q.prev : []).map(Talk.norm).filter(Boolean).slice(-3) })), o = TalkAi.read(r.r, q.ctx || {}); return { order: o, ms: r.ms, card: r.by === 'gpu' ? r.card || 'видеокарта' : '' }; };
-const link = require('./link.js').create({ name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => llm.has(), warm: () => { llm.ready().catch(() => {}); }, think: smart });
+const link = require('./link.js').create({ name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => llm.has(), warm: () => { llm.ready().catch(() => {}); }, think: smart, music: (p) => { jobs.meet(p); } });
 const vPost = (m) => { if (VO.p) VO.p.postMessage(m); };
 function voiceProc() {
   if (VO.p) return VO.p; const { utilityProcess } = require('electron'), p = VO.p = utilityProcess.fork(path.join(__dirname, 'voice-proc.js'), [], { serviceName: 'Свет — распознавание речи', stdio: 'ignore' }); VO.ready = null;
@@ -197,8 +223,8 @@ cmd.voice = async (w, what, a) => {
   if (what === 'think') return smart(a || {}); if (what === 'file' && process.env.SVET_TEST) { await vInit(); return vAsk({ cmd: 'file', x: a }); } throw new Error('?');
 };
 ipcMain.on('svet:voiceAudio', (e, x) => { if (mine(e) && x instanceof Float32Array && x.length <= 16000) vPost({ cmd: 'audio', x }); });
-app.whenReady().then(() => link.start()); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); if (llm.has()) link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
-app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); llm.dispose(); link.stop(); });
+app.whenReady().then(() => link.start()); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); if (llm.has()) link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
+app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); llm.dispose(); link.stop(); jobs.stop(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;
 const LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|4\.3\.2\.1)$/;
@@ -227,7 +253,7 @@ ipcMain.on('svet:libSet', (e, text) => {
   } catch (err) { e.returnValue = err.code === 'ENOSPC' ? 'на диске нет места' : err.message; }
 });
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => { jobs.bye().then(() => app.quit(), () => app.quit()); }); // телефон сразу узнаёт, что ждать нечего
 app.whenReady().then(() => {
   const s = session.defaultSession;
   s.setSpellCheckerEnabled(false);

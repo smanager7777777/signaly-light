@@ -77,6 +77,7 @@
   html.phone { overscroll-behavior: none; scroll-padding: calc(130px + var(--sat)) 0 calc(var(--nav) + 12px + var(--sab)); } html.phone #dlgBody, html.phone #vo, html.phone #cal .card { overscroll-behavior: contain; }
   html.phone #queue { max-height: none; overflow: visible; }
   html.phone button:not(:where(.cpk-gr *, .x)), html.phone select, html.phone input:not([type=checkbox]):not([type=file]) { min-height: 48px !important; } html.phone button:not(:where(.cpk *, .x, #csSw *)) { min-width: 48px; } html.phone button:not(:disabled):active { filter: brightness(1.4); transform: scale(.97); }
+  html.phone .tr button.stop { min-height: 48px; padding: 0 10px; font-size: 14px; }
   html.phone .tr button.x { min-width: 48px; min-height: 48px; font-size: 16px; } html.phone .tr button.g { min-width: 36px; } html.phone label.row { min-height: 48px; } html.phone input[type=checkbox] { width: 24px; height: 24px; }
   html.phone .chips { gap: 6px; } html.phone .chips button { font-size: 14px; padding: 4px 12px; } html.phone .ph-none { margin: 2px calc(8px + var(--sar)) 8px calc(8px + var(--sal)); }
   html.phone #stage:has(#empty:not([style*="none"])) { position: relative !important; top: 0 !important; } html.phone #stage:has(#empty:not([style*="none"])) canvas { position: absolute; visibility: hidden; } html.phone #empty { padding: 18px 16px; }
@@ -246,6 +247,7 @@
 <script src="toscene.js"></script>
 <script src="models-ui.js"></script>
 <script src="music-ai.js"></script>
+<script src="music-pc.js"></script>
 <script src="music-lists.js"></script>
 <script src="music-ui.js"></script>
 <script>MusicUi.start();</script>

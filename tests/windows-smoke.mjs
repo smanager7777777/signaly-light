@@ -9,7 +9,7 @@ import http from 'http';
 import { spawn } from 'child_process';
 const require = createRequire(import.meta.url);
 let pw; try { pw = require('playwright'); } catch { pw = require('/opt/npm-tools/node_modules/playwright'); }
-const { createServer } = require('./fake-wled.js');
+const { createServer } = require('./fake-wled.js'), { createPhone, page: phonePage } = require('./fake-phone.js');
 const Scene = require('../scene.js'), Pack = require('../pack.js');
 const exe = path.resolve(process.argv[2]), dir = process.argv[3] ? [path.resolve(process.argv[3])] : [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'svet-'));
@@ -39,7 +39,8 @@ fs.writeFileSync(pack2, Pack.build({ name: 'Второй', scenarios: [s2] }));
 
 const data = path.join(tmp, 'data');
 const args = [...dir, '--user-data-dir=' + data, ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(process.env.SVET_NETLOG ? ['--log-net-log=' + path.join(tmp, 'net.json')] : [])];
-const env = Object.assign({ SVET_TEST: '1' }, process.env); delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE;
+const tel = await createPhone(), P = phonePage(tel, 'проверка'); // телефон, который просит ноутбук разобрать музыку
+const env = Object.assign({ SVET_TEST: '1', SVET_PHONE: '127.0.0.1:' + tel.port }, process.env); delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE;
 const app = await pw._electron.launch({ executablePath: exe, args: [...args, packFile], env, timeout: 60000 });
 try {
   const page = await app.firstWindow();
@@ -91,11 +92,25 @@ try {
       }
       await mu.click('[data-sec="play"]');
     }
+    // трек с телефона, который уже разобран здесь, — сразу; своих правок с собой не берёт
+    const ai = await mu.evaluate(() => __music.cur.score.engine) === 'ai', asked = { key: await mu.evaluate(() => __music.cur.key), name: 'С телефона.wav', bytes: fs.readFileSync(wv) }, t9 = Date.now();
+    if (ai) {
+      await until(() => P.st && P.st.pc.ev, 30000, 'программа нашла телефон'); const ev = await mu.evaluate(() => __music.cur.score.ev); if (P.st.pc.ev !== (process.env.SVET_PACK && process.env.SVET_AI !== 'wasm' ? 300 : 200)) fail('телефону сказано: ' + JSON.stringify(P.st.pc)); await P.want(asked); await until(() => P.got[asked.key], 20000, 'готовый разбор — телефону');
+      if (P.got[asked.key].ev !== ev || P.log.includes('load')) fail('готовый разбор: ' + P.got[asked.key].ev + ' ' + P.log); console.log('windows: уже разобранный трек отдан телефону за ' + (Date.now() - t9) + ' мс');
+    }
+    // новый трек с телефона: ждёт своего разбора, потом считается, пока здесь играет музыка со светом
+    const fresh = ai && !process.env.SVET_PACK && !process.env.SVET_AI, short = fresh && T.wav(T.render(Object.assign({}, c, { len: 14000, notes: c.notes.map((x) => Object.assign({}, x, { t: x.t - 20000 })).filter((x) => x.t > 0 && x.t < 13000) }), 44100)), B = fresh && { key: await Pack.hash(new Uint8Array(short)), name: 'Телефонный.wav', bytes: short };
     // отмена на ходу и упрощённый разбор без нейросети — рядом
-    await mu.click('[data-sec="light"]'); await mu.click('[data-tab="events"]'); await mu.click('#reAn'); await mu.waitForFunction(() => window.__music.job && window.__music.job.p > 0.02, null, { timeout: 240000 }); await mu.click('[data-sec="tracks"]'); await mu.click('#qStop'); await mu.waitForFunction(() => !window.__music.job, null, { timeout: 60000 }).catch(() => fail('разбор не отменяется')); await mu.click('[data-sec="play"]');
+    await mu.click('[data-sec="light"]'); await mu.click('[data-tab="events"]'); await mu.click('#reAn'); await mu.waitForFunction(() => window.__music.job && window.__music.job.p > 0.02, null, { timeout: 240000 }); await mu.click('[data-sec="tracks"]'); if (fresh) { await P.want(B); await until(() => P.job(B).s === 'wait' && P.st.own, 10000, 'телефон в очереди за своим разбором'); if (!/С телефона в очереди: 1 — после вашего разбора/.test(await until(() => mu.evaluate(() => (document.getElementById('aiTel') || {}).textContent), 5000, 'строка о телефоне'))) fail('строка о телефоне'); } await mu.click('#qStop'); await mu.waitForFunction(() => !window.__music.job, null, { timeout: 60000 }).catch(() => fail('разбор не отменяется')); await mu.click('[data-sec="play"]');
     await mu.waitForFunction(() => window.__music.fleet.selOnline().length === 1, null, { timeout: 10000 }).catch(() => fail('музыка: контроллер не на связи'));
     await mu.click('#lightOn'); await mu.click('#play'); await mu.waitForFunction(() => __music.show.stat()[0] && __music.show.stat()[0].via === 'udp' && __music.aud().currentTime > 1, null, { timeout: 15000 }).catch(async () => fail('музыка: поток ' + await mu.evaluate(() => JSON.stringify(__music.show.stat()))));
     const f0 = wled.dev.rt.frames; await mu.waitForTimeout(3000); const fps = (wled.dev.rt.frames - f0) / 3; console.log('windows: кадров в секунду дошло до контроллера — ' + Math.round(fps)); if (fps < 30) fail('музыка: мало кадров ' + fps);
+    if (fresh) { // показ не вздрагивает: самый длинный промежуток между кадрами, пока идёт чужой трек
+      const lib0 = await mu.evaluate(() => __music.lib.tracks.length); await until(() => /run|bad/.test(P.job(B).s) || P.got[B.key], 40000, 'трек с телефона пошёл').catch((e) => { throw new Error(e.message + ' ' + JSON.stringify(P.st) + P.log); }); const t2 = Date.now(), gaps = []; let n = wled.dev.rt.frames, at = Date.now(), told = '';
+      while (!P.got[B.key] && Date.now() - t2 < 240000) { await new Promise((r) => setTimeout(r, 4)); const k = wled.dev.rt.frames, now = Date.now(); if (k !== n) { gaps.push(now - at); n = k; at = now; } if (!told && now - t2 > 1500) { told = await mu.evaluate(() => (document.getElementById('aiTel') || {}).textContent || ''); at = Date.now(); n = wled.dev.rt.frames; } if (!P.got[B.key] && k === n && now - at > 5000) { await mu.evaluate(() => { __music.aud().currentTime = 0; return __music.aud().play(); }); at = Date.now(); } }
+      if (!P.got[B.key]) fail('трек с телефона не разобран: ' + JSON.stringify(P.st)); else if (P.got[B.key].engine !== 'ai') fail('с телефона разобрано без нейросети'); gaps.sort((a, b) => b - a); console.log('windows: трек с телефона 14 с — за ' + Math.round((Date.now() - t2) / 1000) + ' с; кадров света ' + gaps.length + ', самые длинные промежутки, мс: ' + gaps.slice(0, 5).join(', ') + '; «' + told + '»');
+      if (!/С телефона «Телефон «проверка»»: «Телефонный» — /.test(told)) fail('не сказано, чей трек: ' + told); if (await mu.evaluate(() => __music.lib.tracks.length) !== lib0) fail('трек с телефона попал в список ноутбука'); if (fs.readdirSync(path.join(data, 'phone', 'in')).length) fail('копия трека осталась'); if (gaps[0] > 1500) fail('показ замер на ' + gaps[0] + ' мс');
+    }
     if (!wled.dev.rt.px.some((x) => x !== '000000')) fail('музыка: лента тёмная');
     if (process.env.SHOT) await mu.screenshot({ path: process.env.SHOT + '-music.png' });
     await page.evaluate(() => document.getElementById('emOn').click()); await mu.waitForFunction(() => !__music.show.wanted, null, { timeout: 5000 }).catch(() => fail('аварийная кнопка пульта не остановила музыку'));

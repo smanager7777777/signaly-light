@@ -3,7 +3,8 @@
  * Подключение исходящее, поэтому Windows ничего не спрашивает про брандмауэр; только домашняя сеть, интернет не нужен.
  * Телефон (VoiceLink.java) виден как служба _svetvoice._tcp: GET /voice/next?pc=имя — висит до 25 с, пока нет фразы; POST /voice/answer {id, a}.
  * {q: {warm: true}} — на телефоне открыли голос: приготовить модель заранее, ответ пустой.
- * create({name(), warm(), find(мс) → [{ip, port, name}], has(), think({text, ctx, prev}) → приказ…}) → {start, stop, info}
+ * Тот же поиск — для разбора музыки (jobs.js): он нужен и без «Моделей голоса», поэтому телефон ищется всегда, а фразы — только с ними.
+ * create({name(), warm(), find(мс) → [{ip, port, name}], has(), think({text, ctx, prev}) → приказ…, music({ip, port})}) → {start, stop, info}
  */
 'use strict';
 const http = require('http'), LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
@@ -17,7 +18,7 @@ function create(o) {
     }
     on.delete(k);
   }
-  async function look() { if (o.has()) try { (await o.find(1500)).filter((p) => LAN.test(p.ip) && p.port > 0 && p.port < 65536).forEach((p) => { talk({ ip: p.ip, port: p.port, name: p.name }); }); } catch (e) { /* сети нет */ } if (!stopped) timer = setTimeout(look, on.size ? 30000 : 8000); }
+  async function look() { if (o.has() || o.music) try { (await o.find(1500)).filter((p) => LAN.test(p.ip) && p.port > 0 && p.port < 65536).forEach((p) => { if (o.music) o.music({ ip: p.ip, port: p.port }); if (o.has()) talk({ ip: p.ip, port: p.port, name: p.name }); }); } catch (e) { /* сети нет */ } if (!stopped) timer = setTimeout(look, on.size && !o.music ? 30000 : 8000); }
   return { start() { stopped = false; look(); }, stop() { stopped = true; clearTimeout(timer); on.forEach((p) => { if (p.q) p.q.destroy(); }); }, info: () => null, phones: () => [...on.values()].map((p) => ({ name: p.name, did: p.did || 0 })), talk };
 }
 module.exports = { create };
