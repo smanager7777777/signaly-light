@@ -49,7 +49,7 @@ try {
   await page.waitForFunction(() => window.__pult && window.__pult.lib.list().length === 1, null, { timeout: 15000 });
   // контроллер — скрытым вводом IP (в проверке нет сети с mDNS)
   if (await page.locator('#host').isVisible()) fail('ввод IP должен быть скрыт');
-  await page.locator('#ver').scrollIntoViewIfNeeded(); await page.hover('#ver'); await page.mouse.down(); await page.waitForTimeout(1500); await page.mouse.up();
+  for (let k = 0; k < 5 && !(await page.locator('#host').isVisible()); k++) { await page.locator('#ver').scrollIntoViewIfNeeded(); await page.hover('#ver'); await page.mouse.down(); await page.waitForTimeout(1500); await page.mouse.up(); } // строка «Ищу контроллер…» меняет высоту страницы — надпись уезжает из-под мыши
   await page.fill('#host', addr); await page.click('#connect');
   await page.waitForFunction(() => window.__pult.fleet.selOnline().length === 1, null, { timeout: 8000 });
   // пуск: звук из пакета, свет на контроллере
