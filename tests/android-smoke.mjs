@@ -133,6 +133,12 @@ try {
     // файл моделей: подключить, увидеть, убрать
     const one = path.join(os.tmpdir(), 'модель.onnx'.replace('модель', 'm')), md = path.join(os.tmpdir(), 'mp'); fs.mkdirSync(md, { recursive: true }); fs.writeFileSync(one, Buffer.alloc(3000000, 7)); execFileSync('python3', [new URL('../tools/packs.py', import.meta.url).pathname, md, 'proba', 'Проба', '1', 'proba', one]); adb('push', path.join(md, 'proba.svetmodel'), '/data/local/tmp/proba.svetmodel'); adb('shell', 'run-as', PKG, 'cp', '/data/local/tmp/proba.svetmodel', 'files/proba.svetmodel');
     const mp = await page.evaluate(async () => { const r = await Host.native.models({ cmd: 'file', name: 'proba.svetmodel' }), l = await Host.models.list(); await Host.models.remove('proba'); return { r, l, z: await Host.models.list() }; }); console.log('android: модели ' + JSON.stringify(mp)); if (mp.r.done.length !== 1 || mp.l.length !== 1 || mp.l[0].size !== 3000000 || mp.z.length) fail('файл моделей не подключился');
+    // точная модель распознавания из файла моделей (сборка: GigaAM v4 без языковой модели)
+    if (process.env.SVET_VOICE_PACK) {
+      adb('push', process.env.SVET_VOICE_PACK, '/data/local/tmp/golos.svetmodel'); adb('shell', 'run-as', PKG, 'cp', '/data/local/tmp/golos.svetmodel', 'files/golos.svetmodel'); adb('shell', 'rm', '/data/local/tmp/golos.svetmodel');
+      const big = await page.evaluate(async (d) => { const t = Date.now(), r = await Host.native.models({ cmd: 'file', name: 'golos.svetmodel' }), ms = Date.now() - t, i = await Host.voice.info(), a = await Host.native.voice({ cmd: 'file', data: d }), b = await Host.native.voice({ cmd: 'file', data: d }); return { done: r.done, ms, i, a, b }; }, wav('zavod')); adb('shell', 'run-as', PKG, 'rm', 'files/golos.svetmodel'); console.log('android: точное распознавание ' + JSON.stringify(big)); if (big.i.asr !== 'big' || !/завод/i.test(big.b.text)) fail('точная модель распознавания не работает');
+      await page.evaluate(() => Host.models.remove('golos-telefon')); if (await page.evaluate(async () => (await Host.voice.info()).asr) !== 'small') fail('модель убрали, а распознавание не вернулось к малой');
+    }
     await page.evaluate(() => { const w = document.getElementById('musFrame').contentWindow; w.document.getElementById('emOff').click(); }); await sleep(500); await page.evaluate(() => window.__closeMusic());
   }
   // быстрые пуск-стоп не роняют службу

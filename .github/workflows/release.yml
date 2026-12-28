@@ -172,6 +172,10 @@ jobs:
           cd android && npm ci && npx cap sync android
           cd native && chmod +x gradlew && ./gradlew --no-daemon assembleRelease assembleDebug
           cd ../.. && mkdir out && cp android/native/app/build/outputs/apk/release/app-release.apk "out/Svet-$SVET_VERSION.apk" && ls -la out
+      - name: Точная модель распознавания — для проверки на эмуляторе
+        run: |
+          mkdir -p /tmp/g && cd /tmp/g; G=sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28; curl -sSfL --retry 4 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$G.tar.bz2 | tar -xj
+          cd "$GITHUB_WORKSPACE" && python3 tools/packs.py /tmp/vp golos-telefon 'Модели голоса для телефона' 1 golos /tmp/g/$G/{encoder.int8,decoder,joiner}.onnx /tmp/g/$G/tokens.txt
       - name: Включить KVM для эмулятора
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -186,7 +190,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: SHOT=/tmp/android node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk
+          script: SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android, path: 'out/*.apk', if-no-files-found: ignore }
