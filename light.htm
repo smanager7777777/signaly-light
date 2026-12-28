@@ -153,6 +153,18 @@
   #scnCard select { min-width: 0; }
   #wakeVid { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; opacity: .01; pointer-events: none; }
   a { color: var(--acc); }
+  /* телефон: крупные кнопки, подписи целиком */
+  html.phone button:not(:where(.cpk-gr *, .x)), html.phone select, html.phone input:not([type=checkbox]):not([type=file]) { min-height: 48px !important; } html.phone button:not(:where(.cpk *, .x, #csSw *)) { min-width: 48px; } html.phone button:not(:disabled):active { filter: brightness(1.4); transform: scale(.97); }
+  html.phone #emBar button, html.phone #qsBtns button, html.phone #musBtn, html.phone #voiceBtn, html.phone #sndOn { min-height: 56px !important; } html.phone #power, html.phone #scnPlay, html.phone #scnStop, html.phone #lockHold { min-height: 64px !important; } html.phone #lockNext { min-height: 90px !important; }
+  html.phone #emBar button { padding: 6px 8px; font-size: 16px; } html.phone h1 { margin: 0 0 6px; }
+  html.phone .card .row:has(> label.grow > input[type=checkbox]) label { display: flex; align-items: center; min-height: 48px; }
+  html.phone .presets { flex-wrap: wrap; } html.phone .presets button { flex: 1 1 30%; font-size: 15px; }
+  html.phone #qsBtns button { flex: 1 1 45%; } html.phone #qsCard .row:has(#qsName), html.phone #plugCard .row, html.phone #scnCard .row:has(#lockBtn), html.phone #segForm .row { flex-wrap: wrap; }
+  html.phone #qsName, html.phone #plugHost, html.phone #segName { flex: 1 1 100%; } html.phone #qsAdd, html.phone #plugKind, html.phone #plugAdd, html.phone #plugFind, html.phone #plugsOff, html.phone #segForm button, html.phone #ledCard .row.wrap > button { flex: 1 1 auto; }
+  html.phone #csRow + .row button { flex: 1 1 auto; } html.phone #csRow #csSw { flex: 1 1 100%; } html.phone #csSw button { flex: 1 1 0; width: auto; }
+  html.phone .sl { grid-template-columns: 134px 1fr 52px; } html.phone .chips button { font-size: 15px; padding: 6px 14px; }
+  html.phone .fav { width: 48px; height: 48px; } html.phone .fav .x { width: 32px; height: 32px; top: -12px; right: -12px; font-size: 16px; line-height: 28px; } html.phone #favs { gap: 14px; }
+  html.phone #scnTime:has(+ #scnWait:not(.on)) { font-size: 20px; margin: 0 0 6px; }
   /* программа и приложение: контроллер находится сам, ввод IP скрыт (долгое нажатие на версию — крайний случай, С-61) */
   html.app:not(.manualip) .manual, html.app .web { display: none !important; }
   #scnSnd button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -538,7 +550,7 @@
     renderAll();
     return d;
   }
-  function setStatus(t, bad) { $('status').textContent = t; $('status').classList.toggle('bad', !!bad); }
+  function setStatus(t, bad) { if (window.Phone) Phone.say(t, bad); $('status').textContent = t; $('status').classList.toggle('bad', !!bad); }
 
   function renderDevs(force) {
     if (!force && fleet.devices.some((d) => d.renaming)) return;
@@ -586,7 +598,7 @@
   function renderHead() {
     const on = selOnline(), sel = fleet.selected();
     $('dot').className = 'dot' + (on.length ? ' ok' : fleet.devices.some((d) => d.busy) ? ' wait' : '');
-    $('controls').classList.toggle('lock', !on.length);
+    $('controls').classList.toggle('lock', !on.length); if ($('ctlTop')) $('ctlTop').classList.toggle('lock', !on.length);
     if (!fleet.devices.length) { if (!APP) setStatus('Добавьте контроллер: IP, «Соседи» или «Найти в сети».'); }
     else if (!sel.length) setStatus('Отметьте устройство в списке.');
   }
@@ -1639,6 +1651,7 @@
   function ask(t) {
     if (askDone) askDone(false);
     $('packAskT').textContent = t; $('packAsk').style.display = ''; packMsg('');
+    if (window.Phone) Phone.unfold('packCard');
     if (!document.body.classList.contains('locked')) $('packCard').scrollIntoView({ block: 'center' });
     return new Promise((res) => { askDone = (v) => { askDone = null; $('packAsk').style.display = 'none'; res(v); }; });
   }
@@ -1651,6 +1664,7 @@
         const p = await Pack.parse(x.bytes); setRecv(false);
         if (!await ask('Пришёл пакет с компьютера «' + x.from + '»: сценариев ' + p.scenarios.length + ', звуков ' + p.media.length + '.')) { packMsg('Пакет не открыт'); return; }
       }
+      if (window.Phone) Phone.unfold('packCard');
       await openBytes(x.bytes, x.name);
       $('packCard').scrollIntoView({ block: 'center' });
     } catch (e) { packMsg('Не открыт «' + x.name + '»: ' + e.message, true); }
@@ -1691,6 +1705,7 @@
     });
     $('find').onclick = () => finder.find({ manual: true });
     fleet.on((type, d) => { if (type === 'online') $('findMsg').textContent = ''; if (type === 'online' && d === fleet.selOnline()[0] && !d.synced) { d.synced = true; syncLib(false); } });
+    if (window.Phone) Phone.banner($('musCard'), fleet, finder);
     if (!MOCK) finder.watch();
     media.clean(lib.list().map((s) => s.audio && s.audio.key).filter(Boolean)).catch(() => {});
     $('plugFind').onclick = async () => {
@@ -1701,7 +1716,7 @@
     };
     // скрытый ввод IP: долгое нажатие на версию (С-61) — на крайний случай
     let vt = null;
-    $('ver').addEventListener('pointerdown', () => { clearTimeout(vt); vt = setTimeout(() => { const on = document.documentElement.classList.toggle('manualip'); setStatus(on ? 'Ввод IP вручную открыт — карточка «Устройства»' : 'Ввод IP скрыт'); if (on) $('host').scrollIntoView({ block: 'center' }); }, 1200); });
+    $('ver').addEventListener('pointerdown', () => { clearTimeout(vt); vt = setTimeout(() => { const on = document.documentElement.classList.toggle('manualip'); setStatus(on ? 'Ввод IP вручную открыт — карточка «Устройства»' : 'Ввод IP скрыт'); if (on) { if (window.Phone) Phone.fold($('host').closest('.card'), false); } if (on) $('host').scrollIntoView({ block: 'center' }); }, 1200); });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => $('ver').addEventListener(ev, () => clearTimeout(vt)));
     $('ver').addEventListener('contextmenu', (e) => e.preventDefault());
     Host.autostart().then((v) => { if (v == null) return; $('autoRow').style.display = ''; $('autostart').checked = v; $('autostart').onchange = () => Host.autostart($('autostart').checked).then((r) => { $('autostart').checked = r; }); }).catch(() => {});
@@ -1811,6 +1826,7 @@
 
   // ---------- старт ----------
   function start() {
+    if (window.Phone) Phone.pult();
     drawWheel(); renderPower(); renderBri(); renderColor(true); renderKel(); renderFavs(); segForm();
     if (MOCK && window.WledMock) {
       fleet.setFetch(WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 }, plugs: { '192.168.1.60': { kind: 'shelly2' }, '192.168.1.61': { kind: 'tasmota' } } }));

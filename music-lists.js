@@ -69,10 +69,14 @@
       renderQueue();
     }
     // ---------- раздел «Играть»: плейлист и что дальше ----------
+    let qAll = false;
     function renderQueue() {
       const s = $('plSel'), c = o.cur(); s.textContent = ''; [{ id: '', name: 'Вся музыка' }].concat(lib.lists).forEach((l) => { const p = el('option', '', l.name + ' · ' + lib.keysOf(l.id).length); p.value = l.id; s.appendChild(p); }); s.value = UI.from;
       document.querySelectorAll('#order button').forEach((b) => b.classList.toggle('on', b.dataset.order === UI.order)); const box = $('queue'); box.textContent = ''; const keys = lib.keysOf(UI.from);
-      keys.forEach((k) => { const t = lib.track(k), b = el('button', k === c && !o.live() ? 'cur' : ''); b.append(el('span', '', clean(t.name)), el('small', '', t.len ? fmt(t.len) : '')); b.onclick = () => play(UI.from, k); box.appendChild(b); });
+      // телефон: рядом с играющим — восемь треков, весь список — кнопкой (одна прокрутка на экран)
+      const phone = root.Host.kind === 'android' && !qAll && keys.length > 9, from = phone ? Math.min(Math.max(0, keys.indexOf(c) - 1), keys.length - 8) : 0, show = phone ? keys.slice(from, from + 8) : keys;
+      show.forEach((k) => { const t = lib.track(k), b = el('button', k === c && !o.live() ? 'cur' : ''); b.append(el('span', '', clean(t.name)), el('small', '', t.len ? fmt(t.len) : '')); b.onclick = () => play(UI.from, k); box.appendChild(b); });
+      if (phone) { const b = el('button', '', 'Показать все треки: ' + keys.length); b.onclick = () => { qAll = true; renderQueue(); }; box.appendChild(b); }
       $('qBox').style.display = lib.tracks.length ? '' : 'none'; const at = box.querySelector('.cur'); if (at) box.scrollTop = Math.max(0, at.offsetTop - box.offsetTop - 60); next();
     }
     function next() { const c = o.cur(), k = UI.auto && !o.live() && c ? queue.next() : null, t = k && lib.track(k); $('nextUp').textContent = t ? 'Дальше: ' + clean(t.name) : ''; }

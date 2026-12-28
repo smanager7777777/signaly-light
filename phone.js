@@ -61,4 +61,66 @@
     root.setTimeout(() => { if (t === q) t = null; }, 60);
   };
   root.addEventListener('touchend', end, opt); root.addEventListener('touchcancel', end, opt);
+
+  // ---------- удобство: сворачивание карточек, порядок пульта, «нет контроллера», короткий ответ на нажатие ----------
+  const el = (t, c, x) => { const n = doc.createElement(t); if (c) n.className = c; if (x) n.textContent = x; return n; };
+  const css = el('style'); css.textContent = `
+  .ph-none { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; background: #33260f; border: 1px solid #7a5a22; border-radius: 14px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; }
+  .ph-none[hidden] { display: none; } .ph-none div { flex: 1 1 190px; min-width: 0; } .ph-none b { display: block; font-size: 16px; } .ph-none button { flex: 1 1 130px; font-weight: 600; }
+  .ph-say { position: fixed; left: calc(12px + var(--sal)); right: calc(12px + var(--sar)); bottom: calc(12px + var(--sab)); z-index: 30; margin: auto; max-width: 520px; background: #2a2d33; color: #e9e9ec; border: 1px solid #4a4e57; border-radius: 12px; padding: 11px 14px; pointer-events: none; opacity: 0; transition: opacity .15s; box-shadow: 0 6px 24px #000a; } .ph-say.on { opacity: 1; } .ph-say.bad { border-color: #ff6b6b; }
+  .card > h2.ph-h { display: flex; align-items: center; justify-content: space-between; min-height: 48px; margin: -10px 0 0; cursor: pointer; user-select: none; -webkit-user-select: none; } .card > h2.ph-h::after { content: '▾'; font-size: 18px; transition: transform .15s; } .card.fold > h2.ph-h::after { transform: rotate(-90deg); }
+  .card.fold { padding-bottom: 4px; } .card.fold > :not(h2) { display: none !important; }`;
+  doc.head.appendChild(css);
+
+  const KEY = 'signaly-light.fold'; let folds = {};
+  try { folds = JSON.parse(root.localStorage.getItem(KEY)) || {}; } catch (e) { folds = {}; }
+  const nameOf = (c) => c.id || c.querySelector('h2').textContent;
+  function fold(c, v, keep) {
+    const g = c.querySelector('h2'); c.classList.toggle('fold', v); g.setAttribute('aria-expanded', String(!v));
+    if (keep) { folds[nameOf(c)] = v; try { root.localStorage.setItem(KEY, JSON.stringify(folds)); } catch (e) { /* без памяти — откроется как обычно */ } }
+    if (!v) root.dispatchEvent(new root.Event('resize'));
+  }
+  // открыть карточку, если программа показывает в ней что-то сама (вопрос о пакете); выбор человека не меняется
+  const unfold = (id) => { const c = doc.getElementById(id); if (c && c.classList.contains('fold')) fold(c, false); };
+
+  // пульт: частое — сверху, редкое — ниже и свёрнуто
+  function pult() {
+    const $ = (id) => doc.getElementById(id), body = doc.body, controls = $('controls'), card = (n) => $(n).closest('.card');
+    const top = el('div', 'lock'); top.id = 'ctlTop'; top.append(card('power'), card('bri'));
+    const order = [$('musCard'), $('qsCard'), top, $('scnCard'), controls, $('sndCard'), card('devs'), $('plugCard'), $('packCard'), card('steps')];
+    let at = $('emBar'); order.forEach((n) => { at.after(n); at = n; });
+    const shut = [card('kel'), card('fxSolid'), $('segCard'), $('ledCard'), $('sndCard'), card('devs'), $('plugCard'), $('packCard'), card('steps')];
+    body.querySelectorAll('.card').forEach((c) => {
+      const g = c.querySelector('h2'); if (!g || c.id === 'musCard') return;
+      g.classList.add('ph-h'); g.tabIndex = 0; g.setAttribute('role', 'button');
+      const k = nameOf(c); fold(c, k in folds ? folds[k] : shut.includes(c));
+      const flip = () => fold(c, !c.classList.contains('fold'), true); g.onclick = flip; g.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
+    });
+  }
+
+  // «контроллер не найден»: понятная подсказка и кнопка; короткий обрыв связи (до 4 с) не показывается
+  function banner(before, fleet, finder) {
+    const box = el('div', 'ph-none'), txt = el('div'), head = el('b'), hint = el('span'), btn = el('button'); txt.append(head, hint); box.append(txt, btn); box.hidden = true; box.id = 'noCtl'; before.before(box);
+    let busy = false, pc = 0, gone = root.performance.now(), done = false;
+    const put = (n, t) => { if (n.textContent !== t) n.textContent = t; };
+    function draw() {
+      const on = fleet.devices.filter((d) => d.online), sel = fleet.selOnline().length; if (sel) gone = root.performance.now();
+      const late = root.performance.now() - gone > 4000; box.hidden = !!sel || !late; if (box.hidden) return;
+      if (on.length) { put(head, 'Контроллер не выбран'); put(hint, 'Он на связи, но свет ему не отправляется.'); put(btn, 'Выбрать'); btn.disabled = false; return; }
+      put(head, busy ? 'Ищу контроллер…' + (pc ? ' ' + pc + ' %' : '') : fleet.devices.length ? 'Нет связи с контроллером' : done ? 'Контроллер не найден' : 'Ищу контроллер…');
+      put(hint, 'Проверьте: контроллер включён в розетку, телефон — в той же сети Wi-Fi.'); put(btn, busy ? 'Ищу…' : 'Искать снова'); btn.disabled = busy;
+    }
+    btn.onclick = () => { const on = fleet.devices.filter((d) => d.online); if (on.length) fleet.select(on[0].ip, true); else finder.find({ manual: true }); draw(); };
+    finder.on((type, x) => { if (type === 'start') { busy = true; pc = 0; } if (type === 'progress') pc = Math.round(x.done / x.total * 100); if (type === 'end') { busy = false; done = true; } draw(); });
+    fleet.on(() => draw()); root.setInterval(draw, 1000); draw();
+  }
+
+  // ответ на нажатие виден сразу, где бы ни стояла страница: строка состояния пульта — внизу экрана на три секунды
+  let sayBox = null, sayT = 0, tap = -1e9; root.addEventListener('pointerdown', () => { tap = root.performance.now(); }, true);
+  function say(t, bad) {
+    if (!t || root.performance.now() - tap > (bad ? 40000 : 5000)) return;
+    if (!sayBox) { sayBox = el('div', 'ph-say'); sayBox.setAttribute('role', 'status'); doc.body.appendChild(sayBox); }
+    sayBox.textContent = t; sayBox.className = 'ph-say on' + (bad ? ' bad' : ''); root.clearTimeout(sayT); sayT = root.setTimeout(() => { sayBox.className = 'ph-say'; }, bad ? 6000 : 3000);
+  }
+  root.Phone = { pult, fold, unfold, banner, say };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -76,9 +76,20 @@
   /* телефон: одна прокрутка на экран, окно не двигает страницу под собой, с клавиатурой нижних панелей нет */
   html.phone { overscroll-behavior: none; scroll-padding: calc(130px + var(--sat)) 0 calc(var(--nav) + 12px + var(--sab)); } html.phone #dlgBody, html.phone #vo, html.phone #cal .card { overscroll-behavior: contain; }
   html.phone #queue { max-height: none; overflow: visible; }
+  html.phone button:not(:where(.cpk-gr *, .x)), html.phone select, html.phone input:not([type=checkbox]):not([type=file]) { min-height: 48px !important; } html.phone button:not(:where(.cpk *, .x, #csSw *)) { min-width: 48px; } html.phone button:not(:disabled):active { filter: brightness(1.4); transform: scale(.97); }
+  html.phone .tr button.x { min-width: 48px; min-height: 48px; font-size: 16px; } html.phone .tr button.g { min-width: 36px; } html.phone label.row { min-height: 48px; } html.phone input[type=checkbox] { width: 24px; height: 24px; }
+  html.phone .chips { gap: 6px; } html.phone .chips button { font-size: 14px; padding: 4px 12px; } html.phone .ph-none { margin: 2px calc(8px + var(--sar)) 8px calc(8px + var(--sal)); }
+  html.phone #stage:has(#empty:not([style*="none"])) { position: relative !important; top: 0 !important; } html.phone #stage:has(#empty:not([style*="none"])) canvas { position: absolute; visibility: hidden; } html.phone #empty { padding: 18px 16px; }
+  html.phone #sets small { font-size: 12.5px; } html.phone #devs { max-width: 40vw; }
   html.phone:has(#dlg[style*="flex"]), html.phone:has(#cal[style*="flex"]), html.phone:has(#vo.open), html.phone:has(.cpk-w) { overflow: hidden; }
   html.phone body::after { content: ''; position: fixed; left: 0; right: 0; bottom: 0; height: var(--sab); z-index: 16; background: #17191d; }
   html.kbd #nav, html.kbd #mini, html.kbd #voice { display: none; } html.kbd { --nav: 0px !important; }
+  /* телефон, одна колонка: микрофон — в нижней панели справа, ничего не закрывает; громкость — до списка треков */
+  @media (max-width: 860px) {
+    html.phone #nav { padding-right: calc(72px + var(--sar)); } html.phone #voice, html.phone:has(#main:not([data-sec=play])) #voice { right: calc(10px + var(--sar)); bottom: calc(4px + var(--sab)); width: 54px; height: 54px; min-height: 54px !important; box-shadow: none; }
+    html.phone #nav button { min-height: 54px !important; } html.phone #opts { order: 3; } html.phone #opts > label:first-child { flex: 1 1 100%; } html.phone #tip { right: calc(14px + var(--sar)); }
+  }
+  @media (max-width: 860px) and (max-height: 480px) { html.phone #mini { bottom: calc(57px + var(--sab)); } html.phone #voice, html.phone:has(#main:not([data-sec=play])) #voice { width: 48px; height: 48px; min-height: 48px !important; } html.phone #nav button { min-height: 48px !important; } html.phone { --nav: 110px; } html.phone #emOn, html.phone #emOff, html.phone #back { min-height: 48px !important; } }
 </style>
 </head>
 <body>

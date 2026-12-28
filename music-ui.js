@@ -589,7 +589,7 @@
       show.layout({ strips: UI.strips, mode: UI.stripMode }); fleet.load(); if (MOCK && !fleet.devices.length) fleet.add('192.168.1.50');
       fleet.on((t) => { if (t === 'online' || t === 'offline') { renderLight(); if (sec === 'light' && tab === 'strips') renderStrips(); dirty = true; heatReset(); } });
       fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); fleet.start();
-      if (APP) { finder = Discover.createFinder({ fleet, native: Host, store, retryMs: 45000 }); if (!MOCK) finder.watch(); Host.ready.then(() => { $('ver').textContent = Host.version; }); }
+      if (APP) { finder = Discover.createFinder({ fleet, native: Host, store, retryMs: 45000 }); if (root.Phone) root.Phone.banner($('main'), fleet, finder); if (!MOCK) finder.watch(); Host.ready.then(() => { $('ver').textContent = Host.version; }); }
       // список контроллеров поменяли на пульте
       root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks' || e.key === 'signaly-light.music.lists') { lib.reload(); lists.sync(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key === 'signaly-light.colors.sets') { refresh(); return; } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
       if (!lib.tracks.length) sec = 'play'; whichOut(); lists.sync(); renderList(); renderInfo(); renderOpts(); renderLight(); requestAnimationFrame(frame);

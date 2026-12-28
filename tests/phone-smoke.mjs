@@ -42,6 +42,7 @@ await page.goto('file://' + dir + '/light.htm');
 await W(() => window.__pult && window.__pult.fleet.selOnline().length === 1, null, 8000, 'контроллер не нашёлся сам');
 if (await page.evaluate(() => document.getElementById('ver').textContent) !== '0.5.7') fail('версия приложения');
 for (const id of ['host', 'packSend', 'sndCap']) if (await page.locator('#' + id).isVisible()) fail('лишнее на телефоне: ' + id);
+await page.evaluate(() => document.querySelectorAll('.card.fold').forEach((c) => window.Phone.fold(c, false))); // редкое свёрнуто (С-119) — раскрыть
 // получить с компьютера: вопрос → сценарий и сцена на месте
 await page.click('#packRecv'); await W(() => window.__log.includes('recv'));
 await page.evaluate(() => window.__give('ПК'));

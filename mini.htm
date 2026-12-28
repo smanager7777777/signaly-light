@@ -43,6 +43,9 @@
   .form { padding: 4px 10px 10px; }
   .sl { display: grid; grid-template-columns: 92px 1fr 48px; gap: 6px; align-items: center; }
   .sl .val:last-child { text-align: right; }
+  html.phone button:not(:where(.cpk-gr *, .x)), html.phone select, html.phone input:not([type=checkbox]):not([type=file]) { min-height: 48px !important; } html.phone button:not(:where(.cpk *, .x, #csSw *)) { min-width: 48px; } html.phone button:not(:disabled):active { filter: brightness(1.4); transform: scale(.97); }
+  html.phone label:has(> input[type=checkbox]) { display: flex; gap: 10px; align-items: center; min-height: 48px; }
+  html.phone .form .row, html.phone .row:has(> button.bad) { flex-wrap: wrap; } html.phone .row > button.bad:not(#zDel) { flex: 1 1 auto; }
   #marks .row { margin-bottom: 8px; }
   #status { min-height: 20px; } #status.bad { color: var(--bad); }
 </style>
