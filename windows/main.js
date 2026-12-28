@@ -100,6 +100,11 @@ const cmd = {
   info: () => ({ kind: 'windows', version: app.getVersion(), packaged: app.isPackaged, name: require('os').hostname() }),
   mdns: (w, service, ms) => { if (!/^_[a-z0-9-]+\._(tcp|udp)$/.test(service)) throw new Error('служба?'); return mdns.query(service, Math.max(300, Math.min(10000, ms | 0))); },
   subnets: () => mdns.subnets(),
+  // перебор адресов сети: отвечают единицы из сотен. Из окна так нельзя: у Chromium 256 соединений на всю программу, каждый молчащий адрес держит своё около двадцати секунд — и команды контроллеру, даже аварийный свет, ждут очереди
+  look: (w, url, ms) => new Promise((res) => {
+    const m = /^http:\/\/([\d.]+)(\/\S*)$/.exec(String(url)); if (!m || !LAN.test(m[1])) { res(null); return; }
+    const q = require('http').get({ host: m[1], port: 80, path: m[2], agent: false }, (r) => { let t = ''; r.setEncoding('utf8'); r.on('data', (c) => { t += c; if (t.length > 3e5) q.destroy(); }); r.on('end', () => res({ s: r.statusCode, t })); r.on('error', () => res(null)); }), tm = setTimeout(() => q.destroy(), Math.max(200, Math.min(5000, ms | 0))); q.on('close', () => { clearTimeout(tm); res(null); }); q.on('error', () => res(null));
+  }),
   awake: (w, v, play) => { if (w === wins.music) { musicOn = !!play; awake(musicOn || lightOn); return; } if (w !== wins.light) return; playing = !!play; lightOn = !!v; awake(lightOn || musicOn); },
   packReady: () => { ready = true; givePacks([]); },
   async savePack(w, name, bytes) {

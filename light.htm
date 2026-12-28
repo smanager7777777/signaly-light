@@ -1686,7 +1686,7 @@
     $('plugFind').onclick = async () => {
       $('plugFind').disabled = true;
       let n = 0;
-      await Discover.findPlugs({ native: Host, fetch: Host.fetch || fetchImpl || ((u, i) => fetch(u, i)), onFound: (x) => { n++; plugs.add(x.ip, x); }, onProgress: (a, t) => { $('plugFind').textContent = 'Ищу… ' + Math.round((a / t) * 100) + '%'; } }).catch(() => {});
+      await Discover.findPlugs({ native: Host, mock: !!fetchImpl, fetch: Host.fetch || fetchImpl || ((u, i) => fetch(u, i)), onFound: (x) => { n++; plugs.add(x.ip, x); }, onProgress: (a, t) => { $('plugFind').textContent = 'Ищу… ' + Math.round((a / t) * 100) + '%'; } }).catch(() => {});
       $('plugFind').disabled = false; $('plugFind').textContent = 'Найти розетки'; setStatus('Розеток найдено: ' + n); renderPlugs();
     };
     // скрытый ввод IP: долгое нажатие на версию (С-61) — на крайний случай
@@ -1734,6 +1734,7 @@
   function emRgb() { return C.hexToRgb($('emColor').value) || [255, 219, 186]; }
   async function blast(kind) {
     if (player.state === 'play' || player.state === 'wait') player.pause();
+    if (finder) finder.stop(); // перебор адресов не занимает сеть, пока идёт аварийная команда
     emergency = true; Host.bus({ type: 'stop' }, 'pult');
     const bri = Math.max(1, Math.round(+$('emBri').value * 255 / 100));
     const body = kind === 'on' ? (d, c) => Fleet.emergencyBody(c, emRgb(), bri) : (d, c) => Fleet.blackoutBody(c);

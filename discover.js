@@ -22,6 +22,7 @@
     const listeners = [];
     const emit = (t, d) => listeners.slice().forEach((fn) => { try { fn(t, d); } catch (e) { /* чужая ошибка */ } });
     const hidden = () => { const l = store.get('hidden', []); return Array.isArray(l) ? l : []; };
+    const sopt = () => (native.scanFetch && !o.fetch ? { fetch: native.scanFetch } : fopt()); // перебор — мимо соединений окна
     const fopt = () => (o.fetch ? { fetch: o.fetch } : fleet.fetch ? { fetch: fleet.fetch } : {});
 
     // найден контроллер: → 'moved' | 'added' | 'known' | 'hidden'
@@ -63,9 +64,9 @@
         if (manual || !res.found.length || missing) {
           const nets = (await Promise.resolve(native.subnets()).catch(() => [])) || [];
           await Wled.scan([...new Set(nets)].slice(0, 6).concat('4.3.2.1'), Object.assign({
-            signal: ctl && ctl.signal, concurrency: o.concurrency || 40, timeout: o.scanMs || 1500,
+            signal: ctl && ctl.signal, concurrency: o.concurrency || (native.scanFetch ? 40 : 24), timeout: o.scanMs || 1500, // в окне брошенные соединения копятся: на телефоне — меньше сразу
             onFound: (x) => got(x.ip, x.info), onProgress: (a, n) => emit('progress', { done: a, total: n }),
-          }, fopt()));
+          }, sopt()));
         }
       } finally { last = now(); running = null; ctl = null; }
       misses = allFound() || res.found.length ? 0 : misses + 1;
@@ -95,7 +96,7 @@
 
   // умные розетки в сети: mDNS (_shelly._tcp) и перебор подсети → [{ip, kind, name}]
   async function findPlugs(o) {
-    const fetchFn = o.fetch, out = [], seen = new Set();
+    const fetchFn = o.native.scanFetch && !o.mock ? o.native.scanFetch : o.fetch, wide = o.native.scanFetch ? 40 : 24, out = [], seen = new Set();
     const get = async (ip, path) => {
       const c = new AbortController(), tm = setTimeout(() => c.abort(), o.timeout || 1500);
       try { const r = await fetchFn('http://' + ip + path, { signal: c.signal }); if (!r.ok) return { status: r.status }; try { return { json: await r.json() }; } catch (e) { return { status: r.status }; } }
@@ -120,7 +121,7 @@
     const nets = (await Promise.resolve(o.native.subnets()).catch(() => [])) || [], list = [];
     [...new Set(nets)].slice(0, 6).forEach((n) => { for (let i = 1; i < 255; i++) list.push(n + '.' + i); });
     let k = 0, done = 0;
-    await Promise.all(Array.from({ length: 40 }, async () => { while (k < list.length) { await probe(list[k++]); done++; if (o.onProgress) o.onProgress(done, list.length); } }));
+    await Promise.all(Array.from({ length: wide }, async () => { while (k < list.length) { await probe(list[k++]); done++; if (o.onProgress) o.onProgress(done, list.length); } }));
     return out;
   }
 

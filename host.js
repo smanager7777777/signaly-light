@@ -60,6 +60,8 @@
     fetch: cap ? capHttp : null,
     lan: cap ? lan : null,
     mdns: (service, ms) => (el ? el.mdns(service, ms) : cap ? P.mdns({ service, ms }).then((r) => r.list || []) : Promise.resolve([])),
+    // поиск перебором адресов — мимо соединений окна (windows/main.js, look); null — обычный fetch
+    scanFetch: el && el.look ? async (url, init) => { const s = init && init.signal, gone = new Promise((_, rej) => { if (s) { if (s.aborted) rej(new Error('отменено')); s.addEventListener('abort', () => rej(new Error('время вышло'))); } }), r = await Promise.race([el.look(url, 3000), gone]); if (!r) throw new TypeError('нет ответа'); return { ok: r.s >= 200 && r.s < 300, status: r.s, text: async () => r.t, json: async () => JSON.parse(r.t) }; } : null,
     subnets: () => (el ? el.subnets() : cap ? P.subnets().then((r) => r.list || []) : Promise.resolve([])),
     // хранилище библиотеки: на Windows — файл программы
     storage: el ? {

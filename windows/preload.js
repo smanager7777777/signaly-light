@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('SvetNative', {
   info: () => call('info'),
   mdns: (service, ms) => call('mdns', service, ms),
   subnets: () => call('subnets'),
+  look: (url, ms) => call('look', url, ms),
   // библиотека сценариев — файлом программы (не в памяти браузера): без предела 5 МБ и с ежедневными копиями
   libGet: () => ipcRenderer.sendSync('svet:libGet'),
   libSet: (text) => ipcRenderer.sendSync('svet:libSet', text),
