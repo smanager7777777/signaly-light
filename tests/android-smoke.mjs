@@ -35,6 +35,9 @@ try {
   const info = await page.evaluate(async () => ({ kind: Host.kind, ver: Host.version, name: Host.name, nets: await Host.subnets(), mdns: await Host.mdns('_wled._tcp', 800), ua: navigator.userAgent.replace(/.*(Chrome\/\d+).*/, '$1'), secure: isSecureContext, top: document.querySelector('h1').getBoundingClientRect().top }));
   console.log('android:', JSON.stringify(info));
   if (info.kind !== 'android' || !info.ver || !Array.isArray(info.mdns) || !info.nets.length) fail('мост: ' + JSON.stringify(info));
+  // панели телефона: либо Android сам отодвинул страницу, либо страница знает отступы — кнопки не под часами и не под «домой»
+  const bars = await page.evaluate(() => { const c = document.createElement('div'); c.style.cssText = 'position:fixed;top:0;height:var(--sat);width:var(--sab)'; document.body.appendChild(c); const r = c.getBoundingClientRect(); c.remove(); return { screen: screen.height, page: innerHeight, sat: r.height, sab: r.width, cls: document.documentElement.className, raw: document.documentElement.getAttribute('style') }; });
+  console.log('android: панели', JSON.stringify(bars)); if (bars.screen - bars.page + bars.sat + bars.sab < 40 || !/phone/.test(bars.cls) || !/safe-area-inset-top/.test(bars.raw || '')) fail('панели: страница под часами или кнопками ' + JSON.stringify(bars));
   // Wi-Fi эмулятора поднимается не сразу
   const t0 = Date.now(), kick = setTimeout(() => { try { adb('shell', 'svc wifi disable; sleep 1; svc wifi enable'); console.log('android: Wi-Fi эмулятора перезапущен'); } catch (e) { /* дальше ждём */ } }, 25000), up = await until(() => page.evaluate((a) => Host.fetch('http://' + a + '/json/info').then((x) => x.ok, () => false), addr), 90000, 'сеть эмулятора');
   clearTimeout(kick);
@@ -101,6 +104,11 @@ try {
   await page.waitForFunction(() => !document.getElementById('edFrame'), null, { timeout: 5000 }).catch(async () => fail('«назад» не закрыл редактор: вызовы ' + await page.evaluate(() => JSON.stringify(window.__backs)) + ', впереди ' + focus()));
   if (await page.evaluate(() => window.__pult.player.state) !== 'play') fail('показ прервался');
   shot('pult');
+  await page.evaluate(() => scrollTo(0, 1e6)); await sleep(400); shot('pult-end');
+  // клавиатура: поле остаётся на виду
+  { adb('shell', 'settings put secure show_ime_with_hard_keyboard 1'); await page.evaluate(() => scrollTo(0, 0)); const h0 = await page.evaluate(() => innerHeight); await page.tap('#qsName').catch((e) => console.log('android: касание поля — ' + String(e).split('\n')[0])); await sleep(3000);
+    const k = await page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return { id: document.activeElement.id, h: innerHeight, vis: visualViewport.height, top: r.top, bottom: r.bottom, cls: document.documentElement.className }; }); console.log('android: клавиатура', h0, JSON.stringify(k)); shot('keyboard');
+    if (k.id === 'qsName' && (k.bottom > k.vis + 1 || k.top < 0)) fail('клавиатура закрыла поле ' + JSON.stringify(k)); if (k.h < h0 - 100) { adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); await sleep(800); } await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); }); }
   // «Музыка»: трек с партитурой из пакета, поток по UDP с телефона, свёрнутое приложение не останавливает
   {
     const T = require('./tracks.js'), Analyze = require('../analyze.js'), c = T.compose('house'), au = T.render(Object.assign({}, c, { len: 24000, notes: c.notes.map((x) => Object.assign({}, x, { t: x.t - 50000 })).filter((x) => x.t > 0 && x.t < 23000) }), 22050), wv = new Uint8Array(T.wav(au)), key = await Pack.hash(wv);

@@ -289,10 +289,12 @@
     tl.addEventListener('pointerdown', (e) => {
       if (!cur || !cur.open || live) return; const x = e.offsetX, y = e.offsetY;
       if (inEvents()) { if (y < 24) { const i = cur.open.partAt(Tm(x)); if (i >= 0) { sel = { part: i }; dirty = true; renderEvent(); } } else { const q = hitEv(x, y); if (q && !q.none) { sel = q; drag = { x, y, q, moved: false }; tl.setPointerCapture(e.pointerId); dirty = true; renderEvent(); return; } if (q) { sel = null; dirty = true; renderEvent(); } } }
+      if (e.pointerType === 'touch' && !inEvents()) { drag = { wait: true, x: e.clientX, to: x }; return; } // палец: сначала понять, не прокрутка ли это
       drag = { seek: true }; tl.setPointerCapture(e.pointerId); seek(Tm(x));
     });
-    tl.addEventListener('pointermove', (e) => { if (!drag) return; if (drag.seek) { seek(Tm(e.offsetX)); return; } if (Math.abs(e.offsetX - drag.x) + Math.abs(e.offsetY - drag.y) > 4) drag.moved = true; drag.to = [e.offsetX, e.offsetY]; });
-    tl.addEventListener('pointerup', () => { const d = drag; drag = null; if (!d || d.seek || !d.moved || !d.to) return; const L = laneOf.find((l) => l.k === d.q.tr), dt = Math.round((d.to[0] - d.x) / W * (view.b - view.a)), dp = L && L.r && d.q.p >= 0 ? Math.round(-(d.to[1] - d.y) / (L.h - 9) * (L.r[1] - L.r[0])) : 0; edit({ op: 'set', tr: d.q.tr, t: d.q.t, p0: d.q.p, t1: d.q.t + dt, pitch: d.q.p >= 0 ? d.q.p + dp : -1 }, { t: d.q.t + dt, p: d.q.p >= 0 ? d.q.p + dp : -1 }); });
+    tl.addEventListener('pointermove', (e) => { if (!drag) return; if (drag.wait) { if (Math.abs(e.clientX - drag.x) < 8) return; drag = { seek: true }; tl.setPointerCapture(e.pointerId); } if (drag.seek) { seek(Tm(e.offsetX)); return; } if (Math.abs(e.offsetX - drag.x) + Math.abs(e.offsetY - drag.y) > 4) drag.moved = true; drag.to = [e.offsetX, e.offsetY]; });
+    tl.addEventListener('pointercancel', () => { drag = null; });
+    tl.addEventListener('pointerup', () => { const d = drag; drag = null; if (d && d.wait) seek(Tm(d.to)); if (!d || d.wait || d.seek || !d.moved || !d.to) return; const L = laneOf.find((l) => l.k === d.q.tr), dt = Math.round((d.to[0] - d.x) / W * (view.b - view.a)), dp = L && L.r && d.q.p >= 0 ? Math.round(-(d.to[1] - d.y) / (L.h - 9) * (L.r[1] - L.r[0])) : 0; edit({ op: 'set', tr: d.q.tr, t: d.q.t, p0: d.q.p, t1: d.q.t + dt, pitch: d.q.p >= 0 ? d.q.p + dp : -1 }, { t: d.q.t + dt, p: d.q.p >= 0 ? d.q.p + dp : -1 }); });
     tl.addEventListener('dblclick', (e) => { if (!inEvents() || !cur || !cur.open) return; const q = hitEv(e.offsetX, e.offsetY); if (!q || !q.none) return; const T = Score.TRACKS[q.tr], L = q.L, t = Math.round(Tm(e.offsetX)), p = T.pitch ? Math.round(L.r[0] + (1 - (e.offsetY - L.y - 5) / (L.h - 9)) * (L.r[1] - L.r[0])) : -1; edit({ op: 'add', tr: q.tr, t, dur: T.pitch ? 300 : 60, vel: 80, pitch: p }, { tr: q.tr, t, p }); });
 
     // ---------- правка событий ----------

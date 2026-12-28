@@ -9,11 +9,17 @@
   :root {
     --bg: #111214; --card: #1b1d21; --line: #2b2e34; --text: #e9e9ec; --dim: #9a9ca3;
     --acc: #ffb347; --ok: #4cd08a; --bad: #ff6b6b; --r: 14px;
+    /* телефон: часы сверху и кнопки снизу лежат поверх страницы (phone.js) */
+    --sat: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px)); --sar: max(var(--safe-area-inset-right, 0px), env(safe-area-inset-right, 0px)); --sab: max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px)); --sal: max(var(--safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--text);
     font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  body { padding: 12px 12px 40px; max-width: 560px; margin: 0 auto; }
+  body { padding: calc(12px + var(--sat)) calc(12px + var(--sar)) calc(40px + var(--sab)) calc(12px + var(--sal)); max-width: calc(560px + var(--sal) + var(--sar)); margin: 0 auto; }
+  body::before, body::after { content: ''; position: fixed; left: 0; right: 0; z-index: 6; background: var(--bg); } body::before { top: 0; height: var(--sat); } body::after { bottom: 0; height: var(--sab); }
+  html.phone { overscroll-behavior: none; scroll-padding: calc(84px + var(--sat)) 0 calc(12px + var(--sab)); }
+  /* поверх пульта открыто окно — пульт под ним стоит на месте */
+  html.phone:has(#edFrame), html.phone:has(#musFrame:not([style*="none"])), html.phone:has(.cpk-w), html.phone:has(#lockOv.on) { overflow: hidden; }
   h1 { font-size: 20px; margin: 4px 0 12px; display: flex; align-items: center; gap: 10px; }
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; margin-bottom: 12px; }
@@ -43,8 +49,9 @@
   #power.on { background: var(--acc); color: #1a1205; border-color: var(--acc); }
   input[type=range] { width: 100%; min-width: 0; height: 44px; accent-color: var(--acc); margin: 0; }
   .val { font-variant-numeric: tabular-nums; color: var(--dim); font-size: 14px; }
-  #wheelBox { position: relative; width: 280px; max-width: 100%; aspect-ratio: 1; margin: 4px auto 12px; touch-action: none; }
-  #wheel { width: 100%; height: 100%; border-radius: 50%; display: block; cursor: crosshair; }
+  #wheelBox { position: relative; width: 280px; max-width: 100%; aspect-ratio: 1; margin: 4px auto 12px; }
+  html.phone #wheelBox { width: 240px; } /* по бокам — место для пальца, чтобы прокрутить страницу */
+  #wheel { width: 100%; height: 100%; border-radius: 50%; display: block; cursor: crosshair; touch-action: none; }
   #mark { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
     border: 3px solid #fff; box-shadow: 0 0 0 1px #000, 0 1px 4px #000a; pointer-events: none; }
   #swatch { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--line); flex: none; }
@@ -89,7 +96,7 @@
   #segForm { margin-top: 10px; }
   #segForm label { color: var(--dim); font-size: 14px; }
   /* светодиоды */
-  #ledGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(18px, 1fr)); gap: 3px; touch-action: none; user-select: none; margin-bottom: 8px; }
+  #ledGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(18px, 1fr)); gap: 3px; touch-action: pan-y; user-select: none; margin-bottom: 8px; }
   .led { aspect-ratio: 1; border-radius: 4px; border: 1px solid #0006; }
   .led.none { opacity: .25; }
   .led.on { outline: 2px solid #fff; outline-offset: 0; }
@@ -108,7 +115,7 @@
   .plug label { grid-column: 2 / -1; font-size: 12px; color: var(--dim); }
   .plug label input { width: 18px !important; height: 18px !important; }
   #plugs { display: grid; gap: 6px; margin-bottom: 10px; }
-  #lockOv { display: none; position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.72); flex-direction: column; justify-content: center; align-items: stretch; gap: 16px; padding: 90px 20px 30px; text-align: center; touch-action: none; }
+  #lockOv { display: none; position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.72); flex-direction: column; justify-content: center; align-items: stretch; gap: 16px; padding: calc(90px + var(--sat)) calc(20px + var(--sar)) calc(30px + var(--sab)) calc(20px + var(--sal)); text-align: center; touch-action: none; }
   #lockOv.on { display: flex; }
   #lockInfo { font-size: 22px; font-variant-numeric: tabular-nums; }
   #lockNext { display: none; min-height: 90px; font-size: 24px; }
@@ -128,7 +135,7 @@
   .sl { display: grid; grid-template-columns: 118px 1fr 52px; gap: 6px; align-items: center; }
   .sl label { color: var(--dim); font-size: 14px; }
   .sl .val { text-align: right; }
-  #emBar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; padding: 6px 0 10px; background: var(--bg); }
+  #emBar { position: sticky; top: var(--sat); z-index: 5; display: flex; gap: 8px; padding: 6px 0 10px; background: var(--bg); }
   #emBar button { flex: 1 1 0; min-height: 56px; font-weight: 700; font-size: 17px; }
   #emOn { background: #f4efe2; color: #121212; border-color: #f4efe2; }
   #emOff { background: #3a1214; color: #ffc2c2; border-color: #6b2226; }
@@ -463,6 +470,7 @@
 </div>
 
 <script src="host.js"></script>
+<script src="phone.js"></script>
 <script src="wled.js"></script>
 <script src="colors.js"></script>
 <script src="colorpick.js"></script>
@@ -986,11 +994,12 @@
     return t && t.classList.contains('led') && t.parentNode === $('ledGrid') ? +t.dataset.i : null;
   }
   const grid = $('ledGrid');
+  let selWas = new Set();
   grid.addEventListener('pointerdown', (e) => {
     const g = cellAt(e); if (g == null) return;
     grid.setPointerCapture(e.pointerId);
     selBase = $('ledAddMode').checked ? new Set(ledSel) : new Set();
-    anchor = g; moved = false; selDrag = true;
+    anchor = g; moved = false; selDrag = true; selWas = new Set(ledSel);
     selectRange(g, g);
   });
   grid.addEventListener('pointermove', (e) => {
@@ -1002,6 +1011,7 @@
   ['pointerup', 'pointercancel'].forEach((n) => grid.addEventListener(n, () => {
     if (!selDrag) return;
     selDrag = false;
+    if (n === 'pointercancel') { ledSel = selWas; renderLedSel(); return; } // палец прокручивал страницу
     if (!moved && $('ledAddMode').checked && selBase.has(anchor)) { ledSel.delete(anchor); renderLedSel(); }
     setTarget('leds');
   }));
