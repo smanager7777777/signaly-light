@@ -5,6 +5,7 @@ jobs:
   vk:
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    env: { GGML_VK_VISIBLE_DEVICES: '0' }
     strategy: { fail-fast: false, matrix: { kv: [f16, q8_0] } }
     steps:
       - uses: actions/checkout@v4
@@ -13,6 +14,6 @@ jobs:
           curl -sSfL --retry 3 -o /tmp/m/g.gguf https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF/resolve/main/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf
           S=$(find /tmp/l -name llama-server | head -1); $S --list-devices; free -m
           $S -m /tmp/m/g.gguf --host 127.0.0.1 --port 8099 -c 6144 -np 1 --no-webui --reasoning off --cache-ram 0 --slot-save-path /tmp/w/ --device Vulkan0 -ngl 99 -ctk ${{ matrix.kv }} -ctv ${{ matrix.kv }} > /tmp/s.log 2>&1 &
-          for i in $(seq 200); do curl -sf http://127.0.0.1:8099/health > /dev/null && break; sleep 3; done; grep -iE "buffer size|kv|flash|error|MiB" /tmp/s.log | head -40
+          sleep 5; cat /tmp/s.log | head; for i in $(seq 200); do curl -sf http://127.0.0.1:8099/health > /dev/null && break; sleep 3; done; grep -iE "buffer size|kv|flash|error|MiB" /tmp/s.log | head -40
           for q in 'Как вас зовут? Ответьте одним предложением.' 'Который цвет подходит к морю?'; do timeout 2000 curl -s http://127.0.0.1:8099/v1/chat/completions -d "{\"messages\":[{\"role\":\"user\",\"content\":\"$q\"}],\"max_tokens\":24,\"temperature\":0,\"chat_template_kwargs\":{\"enable_thinking\":false}}" | head -c 900; echo; done
           curl -s "http://127.0.0.1:8099/slots/0?action=save" -d '{"filename":"a.bin"}'; echo; ls -l /tmp/w; curl -s "http://127.0.0.1:8099/slots/0?action=restore" -d '{"filename":"a.bin"}'; echo; tail -5 /tmp/s.log
