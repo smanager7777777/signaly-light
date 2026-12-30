@@ -1,0 +1,21 @@
+name: vk
+on: { push: { branches: ['vk-*'] } }
+permissions: { contents: read }
+jobs:
+  vk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: { GGML_VK_VISIBLE_DEVICES: '0', SVET_LLM_SOFT: '1' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 > /dev/null; mkdir -p /tmp/l /tmp/m; curl -sSfL https://github.com/ggml-org/llama.cpp/releases/download/b13700/llama-b13700-bin-ubuntu-vulkan-x64.tar.gz | tar -xz -C /tmp/l
+          curl -sSfL --retry 3 -o /tmp/m/g.gguf https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF/resolve/main/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf
+          cat > /tmp/t.js <<'X'
+          const path = require('path'), b = (u) => ({ messages: [{ role: 'user', content: 'Отвечай коротко.' }, { role: 'assistant', content: 'Хорошо.' }, { role: 'user', content: u }], max_tokens: 24, temperature: 0, chat_template_kwargs: { enable_thinking: false } });
+          const L = require(process.cwd() + '/windows/llm.js').create({ bin: () => process.argv[2], work: () => '/tmp/w', models: () => ['/tmp/m/g.gguf'], ctx: 6144, slow: 20, off: () => '', mark: (k, w) => console.log('отметка', w), busy: () => false, heads: { chat: () => b('Привет') } });
+          (async () => { for (const q of ['Какого цвета море?', 'Столица Франции?']) { const r = await L.ask(b(q), 'chat', 3e6); console.log('ОТВЕТ', JSON.stringify([q, r.r.choices[0].message.content, r.by, r.n, L.info()])); } L.dispose(); process.exit(0); })().catch((e) => { console.log('СБОЙ', e.message); process.exit(1); });
+          X
+          SVET_LLM_LOG=/tmp/llm.log node /tmp/t.js "$(dirname "$(find /tmp/l -name llama-server | head -1)")"; grep -iE "error|fit|MiB" /tmp/llm.log | head -30
