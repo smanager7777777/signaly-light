@@ -34,6 +34,7 @@ SOFTWARE.
 sherpa-onnx — библиотека распознавания речи. Copyright (c) Xiaomi Corporation and the k2-fsa authors. https://github.com/k2-fsa/sherpa-onnx
 Малая модель распознавания zipformer-ru (vosk-model-small-ru) — Alpha Cephei Inc. https://alphacephei.com/vosk/models ; перевод в ONNX — проект sherpa-onnx.
 CAM++ (3D-Speaker) — отпечаток голоса: насколько похоже. Copyright 3D-Speaker authors, Alibaba. https://github.com/modelscope/3D-Speaker ; перевод в ONNX — проект sherpa-onnx.
+Gemma 4 12B, QAT — языковая модель беседы (файл «Беседа»). Copyright Google DeepMind. https://huggingface.co/google/gemma-4-12B-it ; сжата до 4 бит (GGUF UD-Q4_K_XL) — Unsloth, https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF
 Qwen3.5-4B и Qwen3.5-2B — языковые модели (файлы «Модели голоса»). Copyright Alibaba Cloud. https://huggingface.co/Qwen ; сжаты до 4 бит (GGUF Q4_K_M) — Unsloth, https://huggingface.co/unsloth
 LLVM OpenMP (libomp) — Apache License 2.0 with LLVM Exceptions. https://openmp.llvm.org
 

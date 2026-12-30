@@ -21,10 +21,12 @@ jobs:
       - name: Модель ноутбука на процессоре
         run: |
           lscpu | grep -E 'Model name|^CPU\(s\)'; mkdir -p /tmp/l /tmp/m; curl -sSfL "$LLAMA-ubuntu-x64.tar.gz" | tar -xz -C /tmp/l
-          curl -sSfL --retry 3 -o /tmp/m/Qwen3.5-4B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf; sha256sum /tmp/m/*
-          node tests/talk-models.mjs "$(dirname "$(find /tmp/l -name llama-server | head -1)")" /tmp/m/Qwen3.5-4B-Q4_K_M.gguf 4
+          R=unsloth/Qwen3.5-4B-GGUF F=Qwen3.5-4B-Q4_K_M.gguf; if [[ "$GITHUB_REF_NAME" == *-beseda ]]; then R=unsloth/gemma-4-12B-it-qat-GGUF F=gemma-4-12B-it-qat-UD-Q4_K_XL.gguf; fi # talk-NN-beseda — большая модель
+          curl -sSfL --retry 3 -o /tmp/m/$F https://huggingface.co/$R/resolve/main/$F; sha256sum /tmp/m/*
+          node tests/talk-models.mjs "$(dirname "$(find /tmp/l -name llama-server | head -1)")" /tmp/m/$F 4
   # сборка llama.cpp для Android на процессоре ARM: загрузчик и системные библиотеки Android — из образа Termux
   telefon:
+    if: ${{ !endsWith(github.ref, '-beseda') }}
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
