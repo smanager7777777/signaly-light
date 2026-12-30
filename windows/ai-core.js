@@ -100,7 +100,7 @@ function createAi(o) {
 
   // ---------- точное разделение: SCNet XL (спектр 4096/1024 без окна, куски по 11 с, соседние перекрываются на четверть) ----------
   // сеть — шесть файлов подряд; какие из них считает видеокарта — gpu.js; на видеокарту идут правленые копии (onnx-fix.js), процессор считает по исходным
-  const cards = o.gpu ? Gpu.createGpu({ ort, files: SEP.concat('muq_b.onnx', 'musicfm_b.onnx'), read: (f) => Fix.fix(fs.readFileSync(at(f))).data, cards: o.gpu.cards, saved: o.gpu.saved, skip: o.gpu.skip, note: o.gpu.note, done: o.gpu.done }) : null;
+  const cards = o.gpu ? Gpu.createGpu({ ort, files: SEP.concat('muq_b.onnx', 'musicfm_b.onnx'), read: (f) => { const b = fs.readFileSync(at(f)); try { return Fix.fix(b).data; } catch (e) { return b; } }, cards: o.gpu.cards, saved: o.gpu.saved, skip: o.gpu.skip, note: o.gpu.note, done: o.gpu.done }) : null;
   const gpu = cards ? cards.state : { on: false, last: false, ok: false, ms: 0, cpuMs: 0, why: 'не искала', res: null }, net = (i) => ses(SEP[i]), freeSep = async () => { for (const f of SEP) await free(f); };
   async function gpuCheck(tick) { if (!cards) throw new Error('видеокарта здесь не используется'); if (!SEP.every(have)) throw new Error('сначала подключите «Модели музыки»'); try { return await cards.check(probe(ort.Tensor), net, tick); } finally { await freeSep(); } }
   const sepCpu = cards || Gpu.createGpu({ ort, files: SEP, cards: [] });

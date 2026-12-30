@@ -109,7 +109,7 @@
     // живой поток на ленту (stream.js): пакет UDP контроллеру; null — здесь нельзя (браузер)
     udp: el && el.udp ? (ip, port, bytes) => el.udp(ip, port, bytes) : cap ? (ip, port, bytes) => { P.udp({ ip, port, data: b64(bytes) }); } : null,
     // нейросетевой разбор трека (music-ai.js): отдельный процесс программы
-    ai: el && el.ai ? { info: () => el.ai('info'), run: (a, fn) => { aiProgress = fn; return el.ai('run', a).finally(() => { aiProgress = null; }); }, stop: () => el.ai('stop') } : null,
+    ai: el && el.ai ? { info: () => el.ai('info'), run: (a, fn) => { aiProgress = fn; return el.ai('run', a).finally(() => { aiProgress = null; }); }, stop: () => el.ai('stop'), gpu: (fn) => { aiProgress = fn; return el.ai('gpu').finally(() => { aiProgress = null; }); }, onGpu: (f) => { if (el.onGpu) el.onGpu(f); } } : null,
     // треки с телефона: {state(), on(fn)}; score(fn) — программа спрашивает страницу, разобран ли трек здесь
     phone: el && el.phone ? { state: () => el.phone(), on: (f) => el.onPhone(f) } : null,
     onScore(fn) { if (el && el.onScore) el.onScore((x) => { Promise.resolve(fn(x.key)).then((t) => el.scoreIs(x.id, t || null), () => el.scoreIs(x.id, null)); }); },

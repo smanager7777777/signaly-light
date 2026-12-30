@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('SvetNative', {
   open: (page) => call('open', page),
   ai: (cmd, a) => call('ai', cmd, a),
   onAi: on('ai'),
+  onGpu: on('gpu'), // проверка видеокарты закончена (gpu.js)
   phone: () => call('phone'), // треки с телефона (jobs.js)
   onPhone: on('phone'),
   onScore: on('score'), // разобран ли трек здесь — знает страница

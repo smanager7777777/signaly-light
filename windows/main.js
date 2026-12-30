@@ -133,20 +133,33 @@ const cmd = {
 const AI = { p: null, n: 0, wait: new Map() }, UNPACK = (d) => path.join(__dirname, d).replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep), MODELS = UNPACK('models');
 const aiOff = (k) => { const x = conf().aiOff || {}; return x.v === app.getVersion() && x[k] ? x[k] : ''; };
 const aiMark = (k, why) => { const x = conf().aiOff || {}; setConf('aiOff', Object.assign(x.v === app.getVersion() ? x : { v: app.getVersion() }, { [k]: why })); };
-const aiMode = () => { const env = process.env.SVET_AI || '', web = env === 'wasm' || !!aiOff('native'), fine = packs.dir('muzyka'); return { dir: MODELS, fine, web, gpu: web || !fine || env === 'cpu' || process.platform !== 'win32' || aiOff('gpu') ? null : { try: [0, 1, 2] } }; };
+const aiMode = () => { const env = process.env.SVET_AI || '', web = env === 'wasm' || !!aiOff('native'), fine = packs.dir('muzyka'); return { dir: MODELS, fine, web, gpu: web || !fine || env === 'cpu' || aiOff('gpu') || !(GPU.cards || []).length ? null : { cards: GPU.cards, saved: gpuConf().res || null, skip: gpuConf().skip || {} } }; };
+// видеокарты (gpu.js): список, итог проверки и то, что подвело. Итог помнится, пока не поменялись карты, драйвер или файл моделей
+const GPU = { cards: null, step: null, wait: null };
+const ortV = () => { try { return require('onnxruntime-node/package.json').version; } catch (e) { return ''; } }, gpuKey = () => [require('./gpu.js').V, ortV()].concat((GPU.cards || []).map((c) => c.name + ' ' + c.drv), packs.list().filter((x) => x.id === 'muzyka').map((x) => 'v' + x.v)).join('|');
+const gpuConf = () => { const x = conf().gpu || {}; return x.key === gpuKey() ? x : {}; };
+const gpuSave = (res, skip) => { setConf('gpu', { key: gpuKey(), res, skip: skip || {} }); if (wins.music && !wins.music.isDestroyed()) wins.music.webContents.send('svet:gpu', gpuInfo()); };
+const gpuInfo = () => ({ cards: GPU.cards || [], off: aiOff('gpu') || (GPU.cards && !GPU.cards.length ? 'Windows не видит видеокарты' : ''), res: gpuConf().res || null, skip: gpuConf().skip || {} });
+// номер карты для DirectML — её место в списке Windows (DXGI), в том же порядке их перечисляет Chromium; имя и драйвер — по номеру производителя
+const cardList = () => GPU.wait || (GPU.wait = (async () => {
+  if (process.env.SVET_GPU_TEST) return [{ id: 0, name: process.env.SVET_GPU_TEST, vendor: 0x10de, drv: '' }]; if (process.platform !== 'win32') return [];
+  const names = await new Promise((res) => require('child_process').execFile('powershell', ['-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + "|" + $_.PNPDeviceID + "|" + $_.DriverVersion }'], { windowsHide: true, timeout: 15000 }, (e, t) => res(e ? [] : String(t).split(/\r?\n/).map((x) => x.trim().split('|')).filter((x) => x[0]))));
+  const hex = (v) => v.toString(16).toUpperCase().padStart(4, '0'), dev = await app.getGPUInfo('basic').then((i) => (i.gpuDevice || []).filter((d) => d.vendorId && d.vendorId !== 0x1414), () => []);
+  return dev.map((d, i) => { const n = names.find((x) => (x[1] || '').toUpperCase().includes('VEN_' + hex(d.vendorId) + '&DEV_' + hex(d.deviceId))); return { id: i, vendor: d.vendorId, name: n ? n[0] : 'видеокарта ' + hex(d.vendorId) + ':' + hex(d.deviceId), drv: n ? n[2] || '' : '' }; });
+})().catch(() => []).then((l) => (GPU.cards = l)));
 function aiProc() {
   if (AI.p) return AI.p;
   const { utilityProcess } = require('electron');
   const p = AI.p = utilityProcess.fork(path.join(__dirname, 'ai-proc.js'), [], { serviceName: 'Свет — разбор музыки', stdio: 'ignore' }); AI.gpu = false;
-  p.on('message', (m) => { const q = AI.wait.get(m.id); if (!q) return; if ('p' in m) { AI.gpu = !!m.gpu; if (q.on) q.on(m); else if (!q.w.isDestroyed()) q.w.webContents.send('svet:ai', { p: m.p, w: m.w, gpu: !!m.gpu }); return; } AI.wait.delete(m.id); AI.gpu = false; if ('ok' in m) q.res(m.ok); else q.rej(Object.assign(new Error(m.err), { cancelled: m.cancelled })); aiIdle(); });
+  p.on('message', (m) => { if ('step' in m) { GPU.step = m.step; return; } if ('skip' in m) { gpuSave(m.gpu, m.skip); return; } const q = AI.wait.get(m.id); if (!q) return; if ('p' in m) { AI.gpu = !!m.gpu; if (q.on) q.on(m); else if (!q.w.isDestroyed()) q.w.webContents.send('svet:ai', { p: m.p, w: m.w, gpu: !!m.gpu }); return; } AI.wait.delete(m.id); AI.gpu = false; if ('ok' in m) q.res(m.ok); else q.rej(Object.assign(new Error(m.err), { cancelled: m.cancelled })); aiIdle(); });
   p.on('exit', (code) => {
-    if (AI.p === p) AI.p = null; const l = [...AI.wait], mode = AI.mode || {};
-    if (l.length && code !== 0 && (mode.gpu || !mode.web)) { if (mode.gpu && l.some(([, q]) => q.what === 'run')) aiMark('gpu', 'разбор на видеокарте остановился'); else if (!mode.web) aiMark('native', 'обычный движок остановился'); l.forEach(([id, q]) => aiSend(id, q)); return; }
+    if (AI.p === p) AI.p = null; const l = [...AI.wait], mode = AI.mode || {}, step = GPU.step; GPU.step = null;
+    if (l.length && code !== 0 && (mode.gpu || !mode.web)) { if (mode.gpu && step) { const g = gpuConf(); gpuSave(null, step.keys.reduce((s, k) => Object.assign(s, { [k]: 'программа расчёта остановилась (' + code + ')' }), Object.assign({}, g.skip))); } else if (mode.gpu && l.some(([, q]) => q.what === 'run')) aiMark('gpu', 'разбор на видеокарте остановился'); else if (!mode.web) aiMark('native', 'обычный движок остановился'); l.forEach(([id, q]) => aiSend(id, q)); return; }
     AI.wait.clear(); l.forEach(([, q]) => q.rej(new Error('процесс разбора остановился (' + code + ')' + (require('os').freemem() < 1.5e9 ? ', мало свободной памяти — закройте лишние программы' : ''))));
   });
   return p;
 }
-function aiSend(id, q) { AI.mode = aiMode(); const m = Object.assign({ id, cmd: q.what, a: q.a }, AI.mode); if (!q.file) { aiProc().postMessage(m); return; } const { port1, port2 } = new (require('electron').MessageChannelMain)(); aiProc().postMessage(m, [port1]); decode(q.file, port2); }
+async function aiSend(id, q) { await cardList(); if (!AI.wait.has(id)) return; AI.mode = aiMode(); const m = Object.assign({ id, cmd: q.what, a: q.a }, AI.mode); if (!q.file) { aiProc().postMessage(m); return; } const { port1, port2 } = new (require('electron').MessageChannelMain)(); aiProc().postMessage(m, [port1]); decode(q.file, port2); }
 // файл с телефона → звук: невидимое окно (decode.js) читает его тем же способом, что и экран «Музыка», и отдаёт процессу разбора напрямую
 let ear = null;
 async function decode(f, port) {
@@ -159,16 +172,16 @@ async function decode(f, port) {
 const earOff = () => { if (ear && !ear.isDestroyed()) ear.destroy(); }; // звук трека — сотни мегабайт: после разбора окно закрывается
 // модели занимают память: после паузы процесс закрывается, понадобится — запустится снова
 let aiT = null; function aiIdle() { clearTimeout(aiT); aiT = setTimeout(() => { if (AI.p && !AI.wait.size) AI.p.kill(); }, 60000); }
-// названия видеокарт — только для подписи и отчёта
-let cards = null; const cardNames = () => cards || (cards = new Promise((res) => { if (process.platform !== 'win32') { res([]); return; } require('child_process').execFile('powershell', ['-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-CimInstance Win32_VideoController).Name'], { windowsHide: true, timeout: 15000 }, (e, t) => res(e ? [] : String(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean))); }));
 cmd.ai = async (w, what, a) => {
   if (what === 'stop') { if (AI.own) AI.own.off = true; if (AI.own && AI.own.on && AI.p) AI.p.postMessage({ cmd: 'stop' }); return null; }
-  if (what !== 'info' && what !== 'run') throw new Error('?');
-  clearTimeout(aiT); const id = ++AI.n, extra = async (i) => Object.assign(i, { cards: await cardNames(), gpuOff: aiOff('gpu') });
+  if (what !== 'info' && what !== 'run' && what !== 'gpu') throw new Error('?'); await cardList();
+  if (what === 'gpu') { if (!GPU.cards.length) throw new Error('Windows не видит видеокарты'); const x = conf().aiOff; if (x && x.gpu) setConf('aiOff', Object.assign({}, x, { gpu: '' })); if (!aiMode().gpu) throw new Error(packs.dir('muzyka') ? 'работает запасной движок — видеокарта с ним не считает' : 'сначала подключите «Модели музыки»'); }
+  clearTimeout(aiT); const id = ++AI.n, extra = (i) => Object.assign(i, { card: gpuInfo() });
   const go = () => new Promise((res, rej) => { const q = { res, rej, w, what, a }; AI.wait.set(id, q); aiSend(id, q); });
   if (what === 'info') return extra(await go());
+  if (what === 'gpu') a = null;
   const me = AI.own = { on: false, off: false }; // свой разбор — раньше телефона; начатый трек с телефона доделывается
-  try { const r = await jobs.own(() => { me.on = true; if (aiMode().gpu) llm.release(); return go(); }, { cancelled: () => me.off, note: (j) => { if (!w.isDestroyed()) w.webContents.send('svet:ai', { p: j.p, w: 'Жду: идёт трек с телефона', gpu: false }); } }); await extra(r.info); return r; } finally { if (AI.own === me) AI.own = null; }
+  try { const r = await jobs.own(() => { me.on = true; if (what === 'gpu') gpuSave(null, {}); if (aiMode().gpu) llm.release(); return go(); }, { cancelled: () => me.off, note: (j) => { if (!w.isDestroyed()) w.webContents.send('svet:ai', { p: j.p, w: 'Жду: идёт трек с телефона', gpu: false }); } }); extra(r.info || r); return r; } finally { if (AI.own === me) AI.own = null; }
 }; // видеопамять — по очереди: языковая модель уступает разбору (llm.release)
 // ---------- треки с телефона (jobs.js): телефон ждёт у себя, ноутбук подключается, забирает файл и возвращает партитуру ----------
 const askPage = { n: 0, m: new Map() };
