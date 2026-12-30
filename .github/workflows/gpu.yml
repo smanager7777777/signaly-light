@@ -56,7 +56,14 @@ jobs:
           node -e "require('./windows/modelpack.js').create({ root: () => 'fine' }).install([require('fs').readdirSync('packs').map((n) => 'packs/' + n)[0]], () => {}).then(() => console.log('модели готовы'))"
           cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null && cd ..
           for f in analyze score grid; do cp $f.js windows/; done
+      - name: LSTM на WebGPU
+        if: always()
+        timeout-minutes: 30
+        run: |
+          pip install -q numpy onnx onnxruntime; node tests/gpu/ref.js windows/node_modules/onnxruntime-node fine/muzyka w > /dev/null 2>&1; CUTS=9 python tests/gpu/cuts.py fine/muzyka/scnet_b0.onnx w/x0.bin 1,256,156,476 w/cuts b0 > /dev/null
+          ls w/cuts; node tests/gpu/lstm.js windows/node_modules/onnxruntime-node w/cuts/b0_08.onnx w/cuts/b0_8.bin w/cuts/b0_9.bin 2>&1 | sed 's/^/gpu: /'
       - name: WebGPU на WARP
+        if: contains(github.ref, 'web')
         timeout-minutes: 30
         run: |
           node tests/gpu/check.js windows/node_modules/onnxruntime-node fine/muzyka WARP 2>&1 | sed 's/^/gpu: /'
