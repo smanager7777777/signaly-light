@@ -67,5 +67,9 @@ def crepe():
     m = torchcrepe.Crepe('full'); m.load_state_dict(torch.load(os.path.join(os.path.dirname(torchcrepe.__file__), 'assets', 'full.pth'), map_location='cpu', weights_only=True)); m.eval().requires_grad_(False); x = torch.randn(3, 1024); p = os.path.join(tmp, 'crepe.onnx')
     with torch.no_grad(): torch.onnx.export(m, x, p, input_names=['x'], output_names=['p'], dynamic_axes=dict(x={0: 'n'}, p={0: 'n'}), opset_version=17, dynamo=False); half(p, to('crepe.onnx')); y = torch.randn(5, 1024); same(to('crepe.onnx'), {'x': y.numpy()}, [m(y).numpy()], 2e-2)
 
-for f in (silero, contentvec, rmvpe, crepe):
+# CAM++ — отпечаток голоса: насколько результат похож на запись автора (3D-Speaker, Alibaba, Apache-2.0; перевод в ONNX — sherpa-onnx)
+def who():
+    p = get('https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx', 'who.onnx', '53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b'); open(to('who.onnx'), 'wb').write(open(p, 'rb').read())
+
+for f in (silero, contentvec, rmvpe, crepe, who):
     if os.environ.get('SVET_ONLY', f.__name__).split(',').count(f.__name__): print('—', f.__name__, flush=True); f()
