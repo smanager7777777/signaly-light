@@ -14,11 +14,7 @@
  *   col, bri 0–100, att, dec (мс), follow 0–100 (насколько важна сила удара),
  *   prob 0–100, gap (мс, не чаще), prio 0–9 (выше — поверх), mix: 'add'|'max'|'over', duck 0–100 (насколько приглушить всё ниже)
  * }
- * Набор: {format:'signaly-music', v:1, id, name, note, palette, rules[], simple:{calm, melody, density, bri, dyn}, run:{per, min}}.
- *
- * Бегущие полосы (С-104, С-105): «Комета» и «Волна» от нот (бас, мелодия, голос, аккорды) — не на каждую ноту, а одна на такт,
- * 2 такта или фразу (run.per; 'note' — на каждую ноту, как раньше), не короче run.min мс. Полоса приходит к концу ленты ровно
- * к концу своего отрезка; ноты внутри неё меняют её цвет и дают блик. Удары барабанов и смена цвета от аккордов — как были.
+ * Набор: {format:'signaly-music', v:1, id, name, note, palette, rules[], simple:{calm, melody, density, bri, dyn}}.
  *
  * createScene({score (Score.open), preset, n, loop}) → {render(t, out Float32Array 3n), info}; свет линейный, 0…1.
  */
@@ -50,7 +46,6 @@
   const MIX = { add: 'Сложить', max: 'Ярче из двух', over: 'Закрыть' };
   const PALETTES = Colors.READY; // готовые наборы цветов: фон, главный, второй, акцент, самый яркий
   const DEF_SIMPLE = { calm: 50, melody: 50, density: 50, bri: 100, dyn: 60 };
-  const RUNS = { bar: 'на такт', bar2: 'на 2 такта', phrase: 'на фразу', note: 'по нотам' }, DEF_RUN = { per: 'bar', min: 1000 };
 
   // ---------- проверка набора ----------
   const num = (v, a, b, d) => (isFinite(v) && v !== null && v !== '' ? clamp(+v, a, b) : d);
@@ -83,27 +78,8 @@
       format: FORMAT, v: VERSION, id: String(x.id || 'p' + Math.random().toString(36).slice(2, 10)).slice(0, 40), name: String(x.name || 'Набор').slice(0, 60), note: String(x.note || '').slice(0, 300),
       palette: PALETTES[x.palette] || x.palette === 'auto' || (x.palette === 'custom' && custom) ? x.palette : 'auto', colors: custom, pid: custom && x.palette === 'custom' && /^[\w-]{1,40}$/.test(String(x.pid || '')) ? String(x.pid) : '', // pid — свой набор (colors.js): поменяли его — поменялось и здесь
       simple: { calm: num(sm.calm, 0, 100, 50), melody: num(sm.melody, 0, 100, 50), density: num(sm.density, 0, 100, 50), bri: num(sm.bri, 5, 100, 100), dyn: num(sm.dyn, 0, 100, 60) },
-      run: normRun(x.run), rules, updated: num(x.updated, 0, 1e14, 0), ...(x.amb ? { amb: true } : {}), // amb — вид «без музыки» (ambient.js)
+      rules, updated: num(x.updated, 0, 1e14, 0), ...(x.amb ? { amb: true } : {}), // amb — вид «без музыки» (ambient.js)
     };
-  }
-  function normRun(r) { r = r && typeof r === 'object' ? r : {}; return { per: RUNS[r.per] ? r.per : DEF_RUN.per, min: Math.round(num(r.min, 200, 20000, DEF_RUN.min)) }; }
-  // правило — бегущая полоса от нот?
-  const isRun = (r) => (r.fx === 'comet' || r.fx === 'wave') && !!Score.TRACKS[r.src.tr] && Score.TRACKS[r.src.tr].group === 'notes';
-  // отрезки полос: такты (по одному, по два, фразами), короткие склеены до run.min; счёт — от начала фразы
-  function runSpans(sc, run) {
-    const n = sc.bars.length, len = sc.len, out = []; if (!isFinite(len)) return out;
-    const T = sc.bars.map((b) => sc.beats[b]), bar = n > 1 ? (T[n - 1] - T[0]) / (n - 1) : 2000; if (!n) T.push(0);
-    let pre = 0; while (T[0] > bar * 0.35 && pre < 4000) { T.unshift(Math.max(0, T[0] - bar)); pre++; } // до первого и после последнего такта — такой же шаг
-    while (len - T[T.length - 1] > bar * 1.35 && T.length < 60000) T.push(T[T.length - 1] + bar); T.push(len);
-    const N = T.length - 1, ph = [...new Set([0].concat((sc.phrases || []).map((i) => i + pre)))].filter((i) => i < N).sort((a, b) => a - b);
-    ph.forEach((a, k) => {
-      const b = k + 1 < ph.length ? ph[k + 1] : N, st = run.per === 'phrase' ? b - a : run.per === 'bar2' ? 2 : 1, g = [];
-      for (let i = a; i < b; i += st) { const e = T[Math.min(b, i + st)], q = g[g.length - 1]; if (q && q[1] - q[0] < run.min) q[1] = e; else g.push([T[i], e]); }
-      if (g.length > 1 && g[g.length - 1][1] - g[g.length - 1][0] < run.min) { const q = g.pop(); g[g.length - 1][1] = q[1]; }
-      const w = out[out.length - 1]; if (w && w[1] - w[0] < run.min) { w[1] = g[0][1]; g.shift(); } // целая фраза короче предела
-      out.push(...g);
-    });
-    return out;
   }
 
   // ---------- цвет: sRGB → линейный ----------
@@ -168,38 +144,32 @@
     });
     const pitchPos = (tr, p) => { const r = range[tr]; return p < 0 || !r ? 0.5 : clamp((p - r[0]) / (r[1] - r[0]), 0, 1); };
 
-    const layers = preset.rules.map((r, i) => ({ r, i, seed: seedOf(r.id) & 0xFFFF, gain: Math.pow(r.bri / 100, 1.6) * groupGain(r) /* проценты — на глаз: светодиод на 10 % тока выглядит как треть яркости */, run: preset.run.per !== 'note' && isRun(r), voices: [], maxLife: 0, lastT: -1e9, count: 0, prev: null, a: Math.round(r.where.a * n), b: Math.max(Math.round(r.where.a * n) + 1, Math.round(r.where.b * n)) }))
+    const layers = preset.rules.map((r, i) => ({ r, i, seed: seedOf(r.id) & 0xFFFF, gain: Math.pow(r.bri / 100, 1.6) * groupGain(r) /* проценты — на глаз: светодиод на 10 % тока выглядит как треть яркости */, voices: [], maxLife: 0, lastT: -1e9, count: 0, prev: null, a: Math.round(r.where.a * n), b: Math.max(Math.round(r.where.a * n) + 1, Math.round(r.where.b * n)) }))
       .filter((L) => L.r.on && !(mute && mute[L.r.id]) && (!solo || solo === L.r.id)).sort((x, y) => x.r.prio - y.r.prio || x.i - y.i);
     const partIn = (r, i) => i >= 0 && !!sc.parts[i] && (!r.src.parts.length || r.src.parts.includes(sc.parts[i].kind)) && (!r.src.at.length || r.src.at.includes(i));
     const partOk = (r, t) => (!r.src.parts.length && !r.src.at.length) || partIn(r, sc.partAt(t));
 
-    const tint = (L, t, pitch, k, x) => (L.r.col === 'hue' ? hueLin(pitch >= 0 ? ((pitch * 7) % 12) / 12 : hash(L.seed, k, 3)) : color(L.r.col, t + 1, L.r.where.pos === 'pitch' || pitch >= 0 ? pitchPos(L.r.src.tr, pitch) : hash(L.seed, k, 5), x));
     // одно событие → голос (или null); порядок событий — по времени
-    function pass(L, e) {
-      const r = L.r, s = r.src, [t, , vel, pitch, conf] = e;
-      if (vel < s.vmin || vel > s.vmax || conf < s.cmin + (dens < 0 ? -dens * 30 : -dens * 20)) return false;
-      if (pitch >= 0 && (pitch < s.pmin || pitch > s.pmax)) return false;
-      if (!partOk(r, t + 60)) return false; // удар на самой границе — уже новая часть
-      if (!s.beats.length) return true;
-      const B = sc.beatAt(t + 30); return B.i >= 0 && s.beats.includes(B.inBar); // удар чуть раньше сетки — всё равно эта доля
-    }
-    const force = (L, vel, big) => { const f = L.r.follow / 100; return L.gain * (1 - f + f * Math.pow(vel / 100, 0.8)) * (big ? 1 : kHit); };
     function voice(L, e, extra) {
-      const r = L.r, s = r.src, [t, dur, vel, pitch] = e;
-      if (!(extra && extra.run) && !pass(L, e)) return null; // ноты полосы уже отобраны
-      const B = sc.beatAt(t + 30), k = L.count++;
+      const r = L.r, s = r.src, [t, dur, vel, pitch, conf] = e;
+      if (vel < s.vmin || vel > s.vmax || conf < s.cmin + (dens < 0 ? -dens * 30 : -dens * 20)) return null;
+      if (pitch >= 0 && (pitch < s.pmin || pitch > s.pmax)) return null;
+      if (!partOk(r, t + 60)) return null; // удар на самой границе — уже новая часть
+      const B = sc.beatAt(t + 30); // удар чуть раньше сетки — всё равно эта доля
+      if (s.beats.length && (B.i < 0 || !s.beats.includes(B.inBar))) return null;
+      const k = L.count++;
       if ((k + s.every - (s.off % s.every)) % s.every) return null;
       if (t - L.lastT < r.gap * (dens < 0 ? 1 - 3 * dens : 1)) return null;
       const pr = (r.prob / 100) * (dens < 0 ? 1 + 0.6 * dens : 1);
       if (pr < 1 && hash(L.seed, t, 7) >= pr) return null;
       const gap = t - L.lastT; L.lastT = t;
-      const big = r.src.tr === 'drop' || r.src.tr === 'crash' || r.src.tr === 'stop';
-      const v = { t, dur, pitch: pitchPos(s.tr, pitch), k, per: B.period || 500, seed: (L.seed * 31 + t) | 0, amp: force(L, vel, big), prev: L.prev, gap };
+      const f = r.follow / 100, big = r.src.tr === 'drop' || r.src.tr === 'crash' || r.src.tr === 'stop';
+      const v = { t, dur, pitch: pitchPos(s.tr, pitch), k, per: B.period || 500, seed: (L.seed * 31 + t) | 0, amp: L.gain * (1 - f + f * Math.pow(vel / 100, 0.8)) * (big ? 1 : kHit), prev: L.prev, gap };
       v.att = r.att * kAtt; v.dec = r.dec * kDec; v.span = r.p.time * v.per; // длительность движения — в долях музыки
       const pos = r.where.pos;
       v.x = pos === 'pitch' ? v.pitch : pos === 'center' || pos === 'all' ? 0.5 : pos === 'left' ? 0 : pos === 'right' ? 1 : pos === 'edges' ? 0 : pos === 'step' ? ((k * 0.381966) % 1) : hash(L.seed, t, 9);
       v.dir = r.p.dir === 'back' ? -1 : r.p.dir === 'alt' ? (k % 2 ? -1 : 1) : 1;
-      v.c = tint(L, t, pitch, k, v.x);
+      v.c = r.col === 'hue' ? hueLin(pitch >= 0 ? ((pitch * 7) % 12) / 12 : hash(L.seed, k, 3)) : color(r.col, t + 1, r.where.pos === 'pitch' || pitch >= 0 ? v.pitch : hash(L.seed, k, 5), v.x);
       v.hold = r.p.hold || r.fx === 'fill' ? Math.max(0, dur) : 0;
       if (r.fx === 'dark' || r.fx === 'strobe') v.hold = Math.max(v.hold, dur);
       v.end = t + v.att + v.hold + v.dec * (r.fx === 'sparks' ? 1.5 : 1.35);
@@ -229,31 +199,7 @@
       L.maxLife = Math.max(L.maxLife, v.end - v.t, prev ? prev.end - prev.t : 0);
       return v;
     }
-    // ---------- бегущие полосы ----------
-    const noteOf = (L, v, e) => ({ t: e[0], end: e[0] + Math.max(60, e[1]), k: force(L, e[2]), c: tint(L, e[0], e[3], v.k, v.x) });
-    function addRun(L, t, end, list) { // полоса от t до end; list — ноты, которые звучат в это время
-      const v = voice(L, [t, end - t, Math.max(...list.map((e) => e[2])), list[0][3], 100], { run: true }); if (!v) return null;
-      v.span = Math.max(100, end - t); v.att = 0; v.hold = v.span; v.notes = list.map((e) => noteOf(L, v, e));
-      const mir = L.r.where.mirror || L.r.where.pos === 'edges', far = L.r.fx === 'comet' || mir ? 1 : Math.max(v.x, 1 - v.x) || 1; v.far = far;
-      v.end = t + v.span * (1 + L.r.p.size / far); L.voices.push(v); L.prev = v; L.maxLife = Math.max(L.maxLife, v.end - t); return v;
-    }
-    function fillRuns(L, spans) {
-      const ev = eventsOf(L.r).filter((e) => pass(L, e)), long = ev.reduce((m, e) => Math.max(m, e[1]), 0); if (!ev.length) return;
-      const heard = (a, b) => { const l = []; for (let i = Math.max(0, Score.last(ev, a - long - 1, (e) => e[0])); i < ev.length && ev[i][0] < b; i++) { const e = ev[i], q = Math.min(b, e[0] + e[1]) - Math.max(a, e[0]); if (e[0] >= a ? true : q > Math.min(400, (b - a) * 0.25)) l.push(e); } return l; };
-      for (let i = 0; i < spans.length; i++) {
-        const a = spans[i][0]; let b = spans[i][1], l = heard(a, b); if (!l.length) continue;
-        const t = l[0][0] > a + (b - a) * 0.25 ? l[0][0] : a; // нота вступила посреди такта — полоса с неё
-        while (b - t < preset.run.min && i + 1 < spans.length) { i++; b = spans[i][1]; } // осталось слишком мало — до конца следующего
-        l = heard(t, b); if (l.length) addRun(L, t, b, l);
-      }
-    }
-    // живой звук: конец такта — по нынешнему темпу; новая нота в бегущей полосе — цвет и блик
-    function feedRun(L, e) {
-      if (!pass(L, e)) return null; const p = L.prev, t = e[0]; if (p && t < p.t + p.span * 0.92) { p.notes.push(noteOf(L, p, e)); if (p.notes.length > 60) p.notes.shift(); return null; }
-      const B = sc.beatAt(t), M = sc.score.meter || 4, bar = B.period * M, k = { bar: 1, bar2: 2, phrase: 4 }[preset.run.per] || 1; let d = bar - (B.inBar % M + B.phase) * B.period + (k - 1) * bar; if (!(bar > 200)) d = 2000; while (d < Math.max(preset.run.min, bar * 0.4)) d += Math.max(bar, 200);
-      return addRun(L, t, t + d, [e]);
-    }
-    { let spans = null; layers.forEach((L) => { if (SOURCES[L.r.src.tr].kind === 'curve') return; if (L.run) fillRuns(L, spans || (spans = runSpans(sc, preset.run))); else eventsOf(L.r).forEach((e) => add(L, e)); }); }
+    layers.forEach((L) => { if (SOURCES[L.r.src.tr].kind !== 'curve') eventsOf(L.r).forEach((e) => add(L, e)); });
 
     // ---------- рисование ----------
     const acc = new Float32Array(n * 3), washB = new Float32Array(n * 3), washC = new Float32Array(n);
@@ -276,25 +222,7 @@
     }
     const dist = (u, x, wrap) => { const d = Math.abs(u - x); return wrap ? Math.min(d, 1 - d) : d; };
 
-    // полоса сейчас: цвет и сила звучащей ноты; нота вступает — короткий блик, ноты кончились — тише, но до конца ленты добегает
-    function runLook(v, t) {
-      const l = v.notes, i = Math.max(0, Score.last(l, t, (q) => q.t)), q = l[i], a = Math.max(0, t - q.t), x = i ? smooth(a / 160) : 1, p = i ? l[i - 1] : q;
-      const rest = t > q.end ? 1 - 0.45 * smooth((t - q.end) / 350) : 1;
-      return { c: x < 1 ? mix3(p.c, q.c, x) : q.c, k: (p.k + (q.k - p.k) * x) * rest * smooth((t - v.t + 8) / Math.min(120, v.span * 0.1)) * (1 + 0.3 * Math.exp(-a / 110)) };
-    }
-    function drawRun(L, v, t) {
-      const r = L.r, N = L.b - L.a, mir = r.where.mirror || r.where.pos === 'edges', full = N === n && loop && !mir, size = r.p.size, p = (t - v.t) / v.span, q = runLook(v, t), edge = Math.max(1.2 / N, r.fx === 'wave' ? 0.03 : 0), pw = r.fx === 'wave' ? 1.8 : 2.2;
-      const head = p * v.far, X = mir ? 0 : v.x; if (q.k <= 0) return;
-      for (let i = 0; i < N; i++) {
-        let u = N > 1 ? i / (N - 1) : 0.5; if (mir) u = r.where.pos === 'edges' ? 1 - Math.abs(2 * u - 1) : Math.abs(2 * u - 1);
-        if (r.fx === 'wave') u = dist(u, X, full); else if (v.dir < 0) u = 1 - u;
-        const d = head - u; if (d <= -edge || d >= size) continue;
-        const s = d < 0 ? 1 + d / edge : Math.pow(1 - d / size, pw); put(L.a + i, r.fx === 'comet' && d < size * 0.12 ? mix3(q.c, [1, 1, 1], 0.35) : q.c, q.k * s, r.mix); // передний край мягкий: медленная полоса не дёргается
-      }
-    }
-
     function drawHit(L, v, t) {
-      if (v.run) { drawRun(L, v, t); return; }
       const r = L.r, a = t - v.t, fx = r.fx, m = r.mix, A = L.a, N = L.b - L.a, mir = r.where.mirror || r.where.pos === 'edges', full = N === n && loop && !mir;
       const size = r.p.size;
       // u — место светодиода 0…1; зеркало: 0 — центр, 1 — края (у «от краёв» наоборот)
@@ -420,7 +348,7 @@
       // живой звук: новое событие дорожки (или момент) сразу становится голосом
       feed(tr, e) {
         if (e[3] >= 0) { const q = range[tr] || (range[tr] = [e[3] - 4, e[3] + 4]); q[0] = Math.min(q[0] + 0.02, e[3] - 1); q[1] = Math.max(q[1] - 0.02, e[3] + 1); }
-        layers.forEach((L) => { if (L.r.src.tr === tr) { const v = L.run ? feedRun(L, e) : add(L, e); if (v && L.voices.length > 400) L.voices.splice(0, 200); } });
+        layers.forEach((L) => { if (L.r.src.tr === tr) { const v = add(L, e); if (v && L.voices.length > 400) L.voices.splice(0, 200); } });
       },
       // какие правила сейчас горят: id → сила 0…1 (подсветка на экране)
       active(t) { const o2 = {}; layers.forEach((L) => { if (SOURCES[L.r.src.tr].kind === 'curve') return; const V = L.voices, hi = Score.last(V, t, (v) => v.t); let k = 0; for (let i = hi; i >= 0 && i > hi - 6; i--) k = Math.max(k, env(V[i], t - V[i].t)); if (k > 0.02) o2[L.r.id] = k; }); return o2; },
@@ -428,7 +356,7 @@
     };
   }
 
-  const Fx = { FORMAT, VERSION, SOURCES, EFFECTS, POS, COLS, DIRS, MIX, PALETTES, DEF_SIMPLE, RUNS, DEF_RUN, normRule, normPreset, normRun, isRun, runSpans, createScene, lin, gradLin, autoPalettes };
+  const Fx = { FORMAT, VERSION, SOURCES, EFFECTS, POS, COLS, DIRS, MIX, PALETTES, DEF_SIMPLE, normRule, normPreset, createScene, lin, gradLin, autoPalettes };
   if (typeof module !== 'undefined' && module.exports) module.exports = Fx;
   else root.Fx = Fx;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -5,7 +5,7 @@
  * createMusicLib({store {get(k, d), set(k, v)}, media, scores}) — media: звук (media.js, своя база), scores: то же для партитур.
  *   list() → [{key, name, len, at, sum, bad}]; add(File) → {key, name}; audio(key) → Blob|null; score(key) / putScore(s); remove(key)
  *   presets() — готовые + свои; savePreset(p); removePreset(id); copyPreset(id, имя)
- *   sett(key) → {preset, simple, palette, colors, rules, run} — исключение для трека; setSett(key, x|null); presetFor(key) → набор с исключением
+ *   sett(key) → {preset, simple, palette, colors, rules} — исключение для трека; setSett(key, x|null); presetFor(key) → набор с исключением
  *   lists — плейлисты (С-102): [{id, name, keys[], updated}] поверх общей библиотеки: трек может быть в нескольких, удаление списка треки не трогает;
  *     addList(имя, keys), renameList, removeList, listAdd(id, keys), listDrop(id, key), listMove(id, откуда, куда), keysOf(id) — '' = вся музыка
  *   packPart({keys, list, audio}) → часть пакета (pack.js, o.music); take(часть) → что добавлено
@@ -25,7 +25,6 @@
     if (isObj(x.simple)) o.simple = Fx.normPreset({ simple: Object.assign({}, Fx.DEF_SIMPLE, x.simple) }).simple;
     if (typeof x.palette === 'string') { const p = Fx.normPreset({ palette: x.palette, colors: x.colors, pid: x.pid }); o.palette = p.palette; if (p.colors) o.colors = p.colors; if (p.pid) o.pid = p.pid; }
     if (Array.isArray(x.rules)) o.rules = Fx.normPreset({ rules: x.rules }).rules;
-    if (isObj(x.run)) o.run = Fx.normRun(x.run); // бегущие полосы — свои у трека
     if (isFinite(x.seed)) o.seed = x.seed | 0; // «Другой вариант» режиссёра
     if (x.auto) o.auto = true;
     if (isFinite(x.updated)) o.updated = +x.updated;
@@ -108,7 +107,7 @@
       },
       // ---------- пакет ----------
       async packPart(q) {
-        q = q || {}; const keys = q.keys || api.keysOf(q.list), mine = q.list ? lists().filter((x) => x.id === q.list) : q.keys ? [] : lists(), out = { tracks: [], scores: {}, presets: own(), sett: {}, common: api.common, tune: get('commonTune', null), run: get('run', null), commonAt: get('commonAt', 0), lists: mine, colors: colors ? colors.own() : [], media: [], missing: [] }, s = get('sett', {}) || {};
+        q = q || {}; const keys = q.keys || api.keysOf(q.list), mine = q.list ? lists().filter((x) => x.id === q.list) : q.keys ? [] : lists(), out = { tracks: [], scores: {}, presets: own(), sett: {}, common: api.common, tune: get('commonTune', null), commonAt: get('commonAt', 0), lists: mine, colors: colors ? colors.own() : [], media: [], missing: [] }, s = get('sett', {}) || {};
         for (const k of keys) {
           const t = track(k); if (!t) continue;
           out.tracks.push({ key: k, name: t.name, len: t.len });
@@ -128,8 +127,8 @@
         const l = own(); (m.presets || []).forEach((p) => { if (Presets.get(p.id)) return; const i = l.findIndex((x) => x.id === p.id); if (i < 0) { l.push(p); r.presets++; } else if ((p.updated || 0) > (l[i].updated || 0)) { l[i] = p; r.presets++; } }); set('presets', l);
         const s = get('sett', {}) || {}; Object.keys(m.sett || {}).forEach((k) => { const n = normSett(m.sett[k]); if (n && (!s[k] || (n.updated || 0) >= (s[k].updated || 0))) s[k] = n; }); set('sett', s);
         { const ls = lists(); (m.lists || []).map(normList).filter(Boolean).forEach((x) => { const i = ls.findIndex((q) => q.id === x.id); if (i < 0) { ls.push(x); r.lists++; } else if (x.updated > ls[i].updated && JSON.stringify([x.name, x.keys]) !== JSON.stringify([ls[i].name, ls[i].keys])) { ls[i] = x; r.lists++; } }); set('lists', ls); }
-        // общие настройки (режим, ползунки, палитра, полосы) — у кого меняли позже
-        if (typeof m.common === 'string' && (st.get('music.common', null) == null || (m.commonAt || 0) > (get('commonAt', 0) || 0))) { set('common', m.common); set('commonAt', m.commonAt || 0); if (isObj(m.tune)) { const q = Fx.normPreset({ simple: Object.assign({}, Fx.DEF_SIMPLE, m.tune.simple), palette: m.tune.palette, colors: m.tune.colors, pid: m.tune.pid }); set('commonTune', Object.assign(isObj(m.tune.simple) ? { simple: Object.keys(m.tune.simple).reduce((o2, k) => (k in q.simple ? Object.assign(o2, { [k]: q.simple[k] }) : o2), {}) } : {}, m.tune.palette ? { palette: q.palette, colors: q.colors, pid: q.pid } : {})); } if (isObj(m.run)) set('run', Fx.normRun(m.run)); }
+        // общие настройки (режим, ползунки, палитра) — у кого меняли позже
+        if (typeof m.common === 'string' && (st.get('music.common', null) == null || (m.commonAt || 0) > (get('commonAt', 0) || 0))) { set('common', m.common); set('commonAt', m.commonAt || 0); if (isObj(m.tune)) { const q = Fx.normPreset({ simple: Object.assign({}, Fx.DEF_SIMPLE, m.tune.simple), palette: m.tune.palette, colors: m.tune.colors, pid: m.tune.pid }); set('commonTune', Object.assign(isObj(m.tune.simple) ? { simple: Object.keys(m.tune.simple).reduce((o2, k) => (k in q.simple ? Object.assign(o2, { [k]: q.simple[k] }) : o2), {}) } : {}, m.tune.palette ? { palette: q.palette, colors: q.colors, pid: q.pid } : {})); } }
         emit('tracks', ''); emit('presets', ''); return r;
       },
       // набор отдельным файлом

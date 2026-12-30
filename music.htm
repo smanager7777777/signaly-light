@@ -98,7 +98,7 @@
   <button id="back" style="display:none;flex:none">‹ Пульт</button>
   <nav id="nav" aria-label="Разделы">
     <button data-sec="play" title="Трек, лента, пуск, режим (клавиша 1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg><span>Играть</span></button>
-    <button data-sec="light" title="Ползунки, полосы, цвета, правила (клавиша 2)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v4h-2zM11 19h2v4h-2zM1 11h4v2H1zM19 11h4v2h-4zM3.5 4.9l1.4-1.4 2.8 2.8-1.4 1.4zM16.3 17.7l1.4-1.4 2.8 2.8-1.4 1.4zM3.5 19.1l2.8-2.8 1.4 1.4-2.8 2.8zM16.3 6.3l2.8-2.8 1.4 1.4-2.8 2.8z"/></svg><span>Свет</span></button>
+    <button data-sec="light" title="Ползунки, цвета, правила (клавиша 2)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v4h-2zM11 19h2v4h-2zM1 11h4v2H1zM19 11h4v2h-4zM3.5 4.9l1.4-1.4 2.8 2.8-1.4 1.4zM16.3 17.7l1.4-1.4 2.8 2.8-1.4 1.4zM3.5 19.1l2.8-2.8 1.4 1.4-2.8 2.8zM16.3 6.3l2.8-2.8 1.4 1.4-2.8 2.8z"/></svg><span>Свет</span></button>
     <button data-sec="tracks" title="Музыка, разбор, пакеты (клавиша 3)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11v2H3zM3 10h11v2H3zM3 15h7v2H3zM17 5h4v3h-2.2v9.2A3 3 0 1 1 17 14.4z"/></svg><span>Треки</span><em id="navQ" class="hide"></em></button>
   </nav>
   <span class="row devs grow" title="Контроллеры на связи"><span class="dot none" id="dot"></span><span class="dim" id="devs">Ищу контроллер…</span></span>
@@ -148,13 +148,6 @@
       <div id="tab-tune">
         <div class="row" style="margin-bottom:8px"><span class="grow dim">Режим: <b id="modeNow" style="color:var(--text)"></b></span><button id="modeGo" style="min-height:34px;padding:4px 10px">Сменить</button></div>
         <div id="sl1"></div>
-        <div class="box" id="runBox">
-          <div style="font-weight:600">Бегущие полосы на длинных нотах</div>
-          <div class="dim" style="margin:2px 0 8px">Одна полоса пробегает всю ленту:</div>
-          <div class="seg" id="runPer" role="group" aria-label="Одна полоса — на сколько музыки"></div>
-          <div id="runMinBox"><div class="ends dim" style="margin-top:8px"><span>но не быстрее чем за</span><b id="runMinV" style="color:var(--text);font-weight:500"></b></div><input type="range" id="runMin" min="3" max="80" aria-label="Самая короткая полоса, секунд"></div>
-          <div class="dim" id="runHint"></div>
-        </div>
         <div id="sl2"></div>
       </div>
       <div id="tab-colors">

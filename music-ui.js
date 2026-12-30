@@ -63,11 +63,10 @@
     // общие ползунки и палитра — на все треки; у трека могут быть свои
     const common = () => Object.assign({ simple: null, palette: '', colors: null, pid: '' }, LS.get('music.commonTune', {}));
     const palOf = (x) => { const s = x.pid ? colorSets.get(x.pid) : null; return { palette: x.palette, colors: s && !s.ready ? s.c : x.colors || null, pid: x.pid || '' }; }; // свой набор поменяли — поменялось везде, где он выбран
-    const commonRun = () => Fx.normRun(LS.get('music.run', null)); // бегущие полосы — общие для всех режимов (С-105)
     function presetNow() {
       if (!cur) return null;
       const b = JSON.parse(JSON.stringify(baseFor(cur.key))), c = common(); if (b.pid) Object.assign(b, palOf(b)); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) Object.assign(b, palOf(c));
-      const s = lib.sett(cur.key) || {}; b.run = s.run || commonRun(); if (s.rules) b.rules = s.rules; if (s.simple) b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) Object.assign(b, palOf(s));
+      const s = lib.sett(cur.key) || {}; if (s.rules) b.rules = s.rules; if (s.simple) b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) Object.assign(b, palOf(s));
       return Fx.normPreset(b);
     }
     function refresh(what) { // набор или партитура изменились → картинка, экран
@@ -204,7 +203,7 @@
     decks.forEach((d, i) => { d.a.addEventListener('ended', () => { if (i !== dk || xf) return; renderPlay(); if (UI.auto && !calOn) step1(1, true); else awake(); }); ['play', 'pause'].forEach((e) => d.a.addEventListener(e, () => { if (i === dk) { renderPlay(); awake(); } })); });
 
     // ---------- звук компьютера (живой) ----------
-    const livePreset = () => { const id = lib.common === 'auto' || !lib.preset(lib.common) ? 'uni' : lib.common, b = JSON.parse(JSON.stringify(lib.preset(id))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) Object.assign(b, palOf(c)); b.run = commonRun(); b.rules.forEach((r) => { r.src.cmin = Math.min(r.src.cmin, 40); }); return Fx.normPreset(b); };
+    const livePreset = () => { const id = lib.common === 'auto' || !lib.preset(lib.common) ? 'uni' : lib.common, b = JSON.parse(JSON.stringify(lib.preset(id))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) Object.assign(b, palOf(c)); b.rules.forEach((r) => { r.src.cmin = Math.min(r.src.cmin, 40); }); return Fx.normPreset(b); };
     async function startLive() {
       if (live) { stopLive(); return; } if (amb) stopAmb(true);
       stopAudio(); audio();
@@ -343,29 +342,17 @@
     $('evReset').onclick = async () => { undo.push(JSON.stringify(cur.score.edits)); cur.score.edits = []; await commit(); };
     $('reAn').onclick = () => { if (cur) { enqueue(cur.key, { first: true }); tip('Разбираю заново — правки останутся'); } };
 
-    // ---------- режимы, ползунки, полосы, палитра ----------
+    // ---------- режимы, ползунки, палитра ----------
     const only = () => $('onlyThis').checked && !!cur;
-    const hasOwn = (key) => { const s = lib.sett(key); return !!s && !!(s.preset || s.simple || s.palette || s.rules || s.run); }; // у трека свои настройки
+    const hasOwn = (key) => { const s = lib.sett(key); return !!s && !!(s.preset || s.simple || s.palette || s.rules); }; // у трека свои настройки
     const forTrack = (fn) => { const s = lib.sett(cur.key) || {}; fn(s); lib.setSett(cur.key, s); };
     function setCommon(k, v) { LS.set('music.' + k, v); LS.set('music.commonAt', Date.now()); } // время — для пакета: новее главнее
     function setSimple(k, v) { if (amb) { ambPut({ simple: Object.assign({}, ambSet().simple, { [k]: v }) }); return; } if (only()) forTrack((s) => { s.simple = Object.assign({}, presetNow().simple, s.simple, { [k]: v }); }); else { const c = common(); c.simple = Object.assign({}, c.simple, { [k]: v }); setCommon('commonTune', c); } }
     function setPal(id, colors, pid, what) { const p = { palette: id, colors: colors || null, pid: pid || '' }; if (amb) { ambPut(id === 'auto' ? { palette: '', colors: null, pid: '' } : p); refresh(what); return; } if (only()) forTrack((s) => { Object.assign(s, p); }); else setCommon('commonTune', Object.assign(common(), p)); refresh(what); }
-    function setRun(x) { if (only()) forTrack((s) => { s.run = Object.assign({}, presetNow().run, x); }); else setCommon('run', Object.assign(commonRun(), x)); }
     function chooseSet(id) { if (only()) forTrack((s) => { s.preset = id; delete s.rules; }); else { lib.common = id; setCommon('commonTune', {}); if (cur && lib.sett(cur.key)) forTrack((s) => { delete s.preset; delete s.rules; }); } refresh(); }
     const SL = [['calm', 'спокойно', 'бурно', (v) => 100 - v], ['melody', 'ярче ритм', 'ярче мелодия', (v) => v], ['density', 'реже', 'плотнее', (v) => v], ['dyn', 'ровно', 'тихое — тише', (v) => v], ['bri', 'темнее', 'ярче', (v) => v]];
     SL.forEach(([k, a, b, f], n) => { const e = el('div', 'ends dim'), i = el('input'); e.append(el('span', '', a), el('span', '', b)); i.type = 'range'; i.min = k === 'bri' ? 5 : 0; i.max = 100; i.id = 's_' + k; i.setAttribute('aria-label', a + ' — ' + b); let tm = 0; i.addEventListener('input', () => { setSimple(k, f(+i.value)); clearTimeout(tm); tm = setTimeout(() => refresh('draw'), 90); }); i.addEventListener('change', () => refresh()); $(n < 2 ? 'sl1' : 'sl2').append(e, i); });
-    // бегущие полосы: на сколько музыки одна полоса и самая короткая
-    Object.keys(Fx.RUNS).forEach((k) => { const b = el('button', '', Fx.RUNS[k]); b.dataset.run = k; b.onclick = () => { setRun({ per: k }); refresh(); }; $('runPer').appendChild(b); });
-    { let tm = 0; $('runMin').addEventListener('input', () => { setRun({ min: +$('runMin').value * 100 }); renderRun(); clearTimeout(tm); tm = setTimeout(() => refresh('draw'), 90); }); $('runMin').addEventListener('change', () => refresh()); }
-    const secs = (ms) => (ms / 1000).toFixed(1).replace('.', ',') + ' с', curPreset = () => (live ? live.preset : amb ? amb.preset : cur && cur.preset);
-    function renderRun() {
-      const s = cur && !live ? lib.sett(cur.key) || {} : {}, r = s.run || commonRun(), P = curPreset(); document.querySelectorAll('#runPer button').forEach((b) => b.classList.toggle('on', b.dataset.run === r.per)); $('runMin').value = Math.round(r.min / 100); $('runMinV').textContent = secs(r.min); $('runMinBox').style.display = r.per === 'note' ? 'none' : '';
-      const has = !P || P.rules.some((q) => q.on && Fx.isRun(q)); let t = '';
-      if (!has) t = 'В этом режиме бегущих полос нет: они есть в «Клубном» и, если подходит музыке, в «Режиссёре».';
-      else if (r.per === 'note') t = 'Каждая нота запускает свою полосу — часто и быстро.';
-      else if (cur && cur.open && !live) { const l = Fx.runSpans(cur.open, r).map((q) => q[1] - q[0]).sort((a, b) => a - b), m = l[l.length >> 1]; t = m ? 'В этом треке полоса бежит около ' + secs(m) + ' и приходит к концу ленты вместе с ' + { bar: 'тактом', bar2: 'двумя тактами', phrase: 'фразой' }[r.per] + '.' : ''; }
-      $('runHint').textContent = t;
-    }
+    const curPreset = () => (live ? live.preset : amb ? amb.preset : cur && cur.preset);
     function renderModes() {
       const id = amb ? ambSet().id : live ? lib.common : setId(), box = $('sets'); box.textContent = '';
       const card = (pid, name, note, own) => { const b = el('button', pid === id ? 'on' : ''); b.append(name); if (note) b.appendChild(el('small', '', note)); b.onclick = () => (amb ? (ambPut({ id: pid, simple: {}, palette: '', colors: null, pid: '' }), refresh()) : chooseSet(pid)); b.dataset.set = pid; box.appendChild(b); };
@@ -374,7 +361,7 @@
       $('again').style.display = id === 'auto' && !live ? '' : 'none';
     }
     const modeName = () => { if (amb) return ambBase(ambSet().id).name; const id = live ? lib.common : setId(); return id === 'auto' ? (live ? 'Универсальный (режиссёру нужен разобранный трек)' : 'Режиссёр') : (lib.preset(id) || {}).name || ''; };
-    function renderTune() { const P = curPreset(); ['runBox', 'sl2more'].forEach((k) => { if ($(k)) $(k).style.display = amb ? 'none' : ''; }); $('s_melody').style.display = $('s_melody').previousSibling.style.display = $('s_dyn').style.display = $('s_dyn').previousSibling.style.display = $('s_density').style.display = $('s_density').previousSibling.style.display = amb ? 'none' : ''; $('modeNow').textContent = modeName(); if (P) SL.forEach(([k, , , f]) => { const i = $('s_' + k); if (document.activeElement !== i) i.value = f(P.simple[k]); }); renderRun(); }
+    function renderTune() { const P = curPreset(); ['sl2more'].forEach((k) => { if ($(k)) $(k).style.display = amb ? 'none' : ''; }); $('s_melody').style.display = $('s_melody').previousSibling.style.display = $('s_dyn').style.display = $('s_dyn').previousSibling.style.display = $('s_density').style.display = $('s_density').previousSibling.style.display = amb ? 'none' : ''; $('modeNow').textContent = modeName(); if (P) SL.forEach(([k, , , f]) => { const i = $('s_' + k); if (document.activeElement !== i) i.value = f(P.simple[k]); }); renderRun(); }
     // какой набор цветов сейчас: 'auto', готовый, свой или цвета без набора (настроены раньше)
     function setNow() { const c = amb ? ambSet() : common(), P = curPreset() || (c.palette ? palOf(c) : null); if (!P) return { id: 'auto' }; if (P.palette !== 'custom') return { id: P.palette }; const s = (P.pid && colorSets.get(P.pid)) || colorSets.find(P.colors); return { id: s ? s.id : '', c: P.colors }; }
     let palUi = null, palT = 0;
@@ -431,7 +418,7 @@
       if (cur.open.parts.length > 1 && (editable() === 'track' || r.src.at.length)) chips('Места этого трека (пусто — все)', 'src.at', cur.open.parts.map((p, k) => [k, fmt(p.t) + ' ' + p.label]));
       h('Что делать'); pick('Приём', 'fx', Object.fromEntries(Object.entries(Fx.EFFECTS).filter(([, v]) => (v.kind === 'flow') === flow)));
       if (['flash', 'pulse', 'wave', 'comet', 'note', 'fill', 'sparks', 'bed', 'level'].includes(r.fx)) range(r.fx === 'bed' ? 'Крупность' : 'Размер', 'p.size', 0.01, 1, 0.01, (v) => pc(v * 100));
-      if (Fx.isRun(r) && cur.preset.run.per !== 'note') f.appendChild(el('div', 'dim w', 'Как долго бежит — «Настройка» → «Бегущие полосы»: сейчас одна ' + Fx.RUNS[cur.preset.run.per] + '.')); else if (['wave', 'comet', 'wash', 'breathe'].includes(r.fx)) range('Длится, долей', 'p.time', 0.25, 16, 0.25); if (r.fx === 'bed') range('Медленность', 'p.time', 0.5, 30, 0.5, (v) => v + ' с');
+      if (['wave', 'comet', 'wash', 'breathe'].includes(r.fx)) range('Длится, долей', 'p.time', 0.25, 16, 0.25); if (r.fx === 'bed') range('Медленность', 'p.time', 0.5, 30, 0.5, (v) => v + ' с');
       if (['sparks', 'shimmer'].includes(r.fx)) range('Сколько', 'p.count', 1, 60, 1); if (r.fx === 'strobe') range('Частота', 'p.rate', 1, 30, 1, (v) => v + ' Гц');
       if (['comet', 'wash', 'fill'].includes(r.fx)) pick('Направление', 'p.dir', Fx.DIRS, false); if (['note', 'flash', 'pulse'].includes(r.fx)) check('держать, пока звучит нота', 'p.hold'); if (r.fx === 'note') range('Скольжение между нотами', 'p.glide', 0, 100, 1, pc);
       h('Где'); range('От', 'where.a', 0, 0.98, 0.01, (v) => pc(v * 100)); range('До', 'where.b', 0.02, 1, 0.01, (v) => pc(v * 100)); if (!flow || r.fx === 'level') pick('Точка', 'where.pos', Fx.POS, false); check('зеркально от центра', 'where.mirror');
