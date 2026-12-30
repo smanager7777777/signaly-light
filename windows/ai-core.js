@@ -12,12 +12,13 @@
  *   adtof.onnx              ADTOF (M. Zehren, CC BY-NC-SA 4.0): удары по дорожке барабанов
  *   muq_a, muq_b, musicfm_a, musicfm_b, songformer.onnx   SongFormer (ASLP-lab, CC BY 4.0) поверх MuQ (Tencent, веса CC BY-NC 4.0) и MusicFM (ByteDance, MIT): границы и вид частей
  *
- * createAi({ort, dir, fine, threads, gpu}) → {analyze({L, R, sr, key, name}, {progress, cancelled, stems}) → партитура, info}
- *   gpu: {try: [номера видеокарт]} — считать разделение на видеокарте (DirectML): перед работой сверка с процессором; не вышло, медленнее, мало памяти — процессор
+ * createAi({ort, dir, fine, threads, gpu}) → {analyze({L, R, sr, key, name}, {progress, cancelled, stems}) → партитура, info, gpuCheck}
+ *   gpu: {cards, saved, skip, note, done} — считать разделение на видеокарте (gpu.js): перед работой сверка с процессором; не вышло, медленнее, мало памяти — процессор
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const Gpu = require('./gpu.js'), Fix = require('./onnx-fix.js');
 let Analyze, Grid;
 try { Analyze = require('./analyze.js'); Grid = require('./grid.js'); } catch (e) { Analyze = require('../analyze.js'); Grid = require('../grid.js'); }
 const VERSION = 2, FINE_VERSION = 3; // партитура: ev = версия × 100 + версия analyze.js; с точными моделями — 3
@@ -35,11 +36,31 @@ function fft({ n, rev, cos, sin, re, im }) {
   for (let size = 2; size <= n; size <<= 1) { const half = size >> 1, st = n / size; for (let j = 0, k = 0; j < half; j++, k += st) { const wr = cos[k], wi = sin[k]; for (let a = j; a < n; a += size) { const b = a + half, tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr; re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; } } }
 }
 
+// ---------- кусок трека → спектр для SCNet: 11 секунд, окно 4096 без взвешивания, шаг 1024, края отражением ----------
+const XL = { N: 4096, H: 1024, T: 476, S: 2049, M: 475 * 1024 };
+function specOf(Tensor, L, R, o0) {
+  const { N, H, T, S, M } = XL, half = N / 2, len = L.length, P = specOf.P || (specOf.P = plan(N)), inp = new Float32Array(4 * S * T), at = (x, i) => { const p = o0 + (i < 0 ? -i : i >= M ? 2 * M - 2 - i : i); return p >= 0 && p < len ? x[p] : 0; };
+  for (let f = 0; f < T; f++) {
+    for (let i = 0; i < N; i++) { const p = f * H - half + i; P.re[i] = at(L, p) / 64; P.im[i] = at(R, p) / 64; }
+    fft(P); for (let k = 0; k < S; k++) { const j = (N - k) & (N - 1), q = k * T + f; inp[q] = 0.5 * (P.re[k] + P.re[j]); inp[S * T + q] = 0.5 * (P.im[k] - P.im[j]); inp[2 * S * T + q] = 0.5 * (P.im[k] + P.im[j]); inp[3 * S * T + q] = 0.5 * (P.re[j] - P.re[k]); }
+  }
+  return new Tensor('float32', inp, [1, 4, S, T]);
+}
+// пробный кусок для проверки видеокарты без трека: бочка, малый, хай-хэт, бас, аккорды, голос — всегда один и тот же
+function probe(Tensor) {
+  const sr = 44100, n = XL.M, L = new Float32Array(n), R = new Float32Array(n), W = 2 * Math.PI, bass = [55, 55, 65.4, 49], ch = [[220, 261.6, 329.6], [220, 261.6, 329.6], [196, 261.6, 329.6], [196, 246.9, 293.7]]; let s = 1; const rnd = () => { s = (s * 16807) % 2147483647; return s / 1073741823.5 - 1; };
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, b = t * 2, beat = Math.floor(b), f = b - beat, bar = Math.floor(b / 4) % 4, h = (b * 2) % 1; let x = 0.5 * Math.exp(-f * 14) * Math.sin(W * (25 * f + 8 * (1 - Math.exp(-f * 20)))), c = 0;
+    if (beat % 2) x += 0.35 * Math.exp(-f * 16) * rnd(); const hat = 0.12 * Math.exp(-h * 30) * rnd(); x += 0.25 * Math.sign(Math.sin(W * bass[bar] * t)) * Math.exp(-h); for (const v of ch[bar]) c += 0.09 * (Math.sin(W * v * t) + 0.4 * Math.sin(2 * W * v * t));
+    const v = Math.sin(W * t / 4) > 0 ? 0.12 * Math.sin(W * (440 * t + 0.6 * Math.sin(W * 5 * t))) : 0; L[i] = 0.7 * (x + hat + c * 1.2 + v); R[i] = 0.7 * (x - hat + c * 0.8 + v);
+  }
+  return specOf(Tensor, L, R, 0);
+}
+
 function createAi(o) {
   const ort = o.ort, dir = o.dir, sess = {};
   const at = (f) => (o.fine && fs.existsSync(path.join(o.fine, f)) ? path.join(o.fine, f) : path.join(dir, f)), have = (f) => fs.existsSync(at(f));
   const note = { low: '', fine: false }; // чем разобран последний трек
-  const gpu = { on: false, last: false, ok: false, id: -1, why: o.gpu ? '' : 'не искала', ms: 0, cpuMs: 0 };
   const arena = !!o.arena; // общий запас памяти: быстрее процентов на десять, но памяти вдвое больше (1,3 ГБ против 0,6 на трек в 4 минуты)
   const free = async (f) => { const s = sess[f]; delete sess[f]; if (s) try { await s.release(); } catch (e) { /* уже закрыта */ } }; // модели — по очереди: вместе не нужны, а память занимают
   const ses = async (f) => sess[f] || (sess[f] = await ort.InferenceSession.create(at(f), { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 0, graphOptimizationLevel: 'all', enableCpuMemArena: arena, enableMemPattern: arena })); // запас растёт вдвое кусками до 2 ГБ: в Electron для Linux процесс на этом падает (Свет-10)
@@ -78,46 +99,24 @@ function createAi(o) {
   }
 
   // ---------- точное разделение: SCNet XL (спектр 4096/1024 без окна, куски по 11 с, соседние перекрываются на четверть) ----------
-  // сеть — шесть файлов подряд; на видеокарте — те же файлы, счёт сверяется с процессором
-  async function chain(ss, spec, step) { // step(доля куска) — ход и отмена между частями сети
-    const T3 = (d, dims) => new ort.Tensor('float32', d, dims), r = await ss[0].run({ spec }); let x = r.x;
-    for (let i = 1; i < 5; i++) { if (step) await step(0.05 + (i - 1) * 0.22); const y = await ss[i].run({ x: T3(x.data, x.dims) }); x = y.y; }
-    if (step) await step(0.93); return (await ss[5].run({ x: T3(x.data, x.dims), s0: r.s0, s1: r.s1, s2: r.s2 })).stems.data;
-  }
-  const off = (a, b) => { let d = 0, m = 1e-9; for (let i = 0; i < a.length; i += 7) { d += Math.abs(a[i] - b[i]); m += Math.abs(b[i]); } return d / m; };
-  async function drop(l) { for (const x of l) try { await x.release(); } catch (e) { /* уже закрыта */ } }
-  async function gpuSet(id) { const l = []; try { for (const f of SEP) l.push(await ort.InferenceSession.create(at(f), { executionProviders: [{ name: 'dml', deviceId: id }], graphOptimizationLevel: 'all', enableMemPattern: false, enableCpuMemArena: false, executionMode: 'sequential' })); return l; } catch (e) { await drop(l); throw e; } }
-  // самая быстрая из видеокарт, которая считает верно; сверка — на настоящем куске трека
-  async function pickGpu(spec, cpu) {
-    if (!o.gpu) return null;
-    if (gpu.id >= 0 && gpu.ok) try { const l = await gpuSet(gpu.id); gpu.on = true; return l; } catch (e) { gpu.ok = false; gpu.why = String(e.message || e).split('\n')[0].slice(0, 160); } // в этот раз уже проверена
-    const t0 = Date.now(), want = await chain(await cpu(), spec); gpu.cpuMs = Date.now() - t0; let best = null;
-    for (const id of o.gpu.try || [0]) {
-      let l = null; try { l = await gpuSet(id); await chain(l, spec); const t = Date.now(), y = await chain(l, spec), ms = Date.now() - t, e = off(y, want); if (!(e < 0.03)) { gpu.why = 'считает неверно (' + (100 * e).toFixed(0) + ' %)'; await drop(l); continue; } if (ms > gpu.cpuMs * 0.9) { gpu.why = 'медленнее процессора'; await drop(l); continue; } if (best && best.ms <= ms) { await drop(l); continue; } if (best) await drop(best.l); best = { l, id, ms }; } catch (err) { if (l) await drop(l); gpu.why = gpu.why || String(err.message || err).split('\n')[0].slice(0, 160); }
-    }
-    if (best) { gpu.on = gpu.ok = true; gpu.id = best.id; gpu.ms = best.ms; gpu.why = ''; } return best && best.l;
-  }
+  // сеть — шесть файлов подряд; какие из них считает видеокарта — gpu.js; на видеокарту идут правленые копии (onnx-fix.js), процессор считает по исходным
+  const cards = o.gpu ? Gpu.createGpu({ ort, files: SEP.concat('muq_b.onnx', 'musicfm_b.onnx'), read: (f) => Fix.fix(fs.readFileSync(at(f))).data, cards: o.gpu.cards, saved: o.gpu.saved, skip: o.gpu.skip, note: o.gpu.note, done: o.gpu.done }) : null;
+  const gpu = cards ? cards.state : { on: false, last: false, ok: false, ms: 0, cpuMs: 0, why: 'не искала', res: null }, net = (i) => ses(SEP[i]), freeSep = async () => { for (const f of SEP) await free(f); };
+  async function gpuCheck(tick) { if (!cards) throw new Error('видеокарта здесь не используется'); if (!SEP.every(have)) throw new Error('сначала подключите «Модели музыки»'); try { return await cards.check(probe(ort.Tensor), net, tick); } finally { await freeSep(); } }
+  const sepCpu = cards || Gpu.createGpu({ ort, files: SEP, cards: [] });
   async function separateXl(a, tick) {
-    const N = 4096, H = 1024, T = 476, S = N / 2 + 1, len = a.L.length, L = a.L, R = a.R || a.L, P = plan(N), names = ['drums', 'bass', 'other', 'vocals'], M = (T - 1) * H, pad = M / 4 | 0, st = M - pad, out = {}, W = new Float32Array(len), half = N / 2; let cpu = null, card = null;
-    const main = async () => cpu || (cpu = await (async () => { const l = []; for (const f of SEP) l.push(await ses(f)); return l; })());
+    const { N, H, T, S, M } = XL, len = a.L.length, L = a.L, R = a.R || a.L, P = plan(N), names = ['drums', 'bass', 'other', 'vocals'], pad = M / 4 | 0, st = M - pad, out = {}, W = new Float32Array(len), half = N / 2; let card = null;
     names.forEach((k) => { out[k] = new Float32Array(len); });
     const env = new Float32Array(M), fade = new Float32Array(M); for (let f = 0; f < T; f++) for (let i = 0; i < N; i++) { const p = f * H - half + i; if (p >= 0 && p < M) env[p]++; } for (let i = 0; i < M; i++) fade[i] = Math.min(1, (Math.min(i, M - 1 - i) + 1) / pad);
-    const cnt = Math.max(1, Math.ceil((len + pad) / st)), specOf = (o0) => {
-      const inp = new Float32Array(4 * S * T), at2 = (x, i) => { const p = o0 + (i < 0 ? -i : i >= M ? 2 * M - 2 - i : i); return p >= 0 && p < len ? x[p] : 0; };
-      for (let f = 0; f < T; f++) {
-        for (let i = 0; i < N; i++) { const p = f * H - half + i; P.re[i] = at2(L, p) / 64; P.im[i] = at2(R, p) / 64; }
-        fft(P); for (let k = 0; k < S; k++) { const j = (N - k) & (N - 1), q = k * T + f; inp[q] = 0.5 * (P.re[k] + P.re[j]); inp[S * T + q] = 0.5 * (P.im[k] - P.im[j]); inp[2 * S * T + q] = 0.5 * (P.im[k] + P.im[j]); inp[3 * S * T + q] = 0.5 * (P.re[j] - P.re[k]); }
-      }
-      return new ort.Tensor('float32', inp, [1, 4, S, T]);
-    };
-    if (o.gpu) { // сверка — на самом громком куске: на тишине ошибка не видна
+    const cnt = Math.max(1, Math.ceil((len + pad) / st));
+    if (cards) { // сверка — на самом громком куске: на тишине ошибка не видна
       let bc = 0, bv = -1; for (let c = 0; c < cnt; c++) { let v = 0; for (let i = Math.max(0, c * st - pad); i < Math.min(len, c * st - pad + M); i += 97) v += Math.abs(L[i]); if (v > bv) { bv = v; bc = c; } }
-      await tick(0.001); card = await pickGpu(specOf(bc * st - pad), main); if (card) { for (const f of SEP) await free(f); cpu = null; }
+      await tick(0.001); card = await cards.pick(specOf(ort.Tensor, L, R, bc * st - pad), net, (p, w) => tick(0.001, w && 'Проверяю видеокарту: ' + w)); if (card) for (let i = 0; i < 6; i++) if (card[i]) await free(SEP[i]);
     }
     for (let c = 0; c < cnt; c++) {
-      const o0 = c * st - pad, spec = specOf(o0), step = (p) => tick((c + p) / cnt); let y = null;
-      if (card) try { y = await chain(card, spec, step); } catch (e) { if (e.cancelled) { await drop(card); gpu.on = false; throw e; } gpu.on = gpu.ok = false; gpu.why = 'остановилась: ' + String(e.message || e).split('\n')[0].slice(0, 160); await drop(card); card = null; } // памяти не хватило — дальше процессор
-      if (!y) y = await chain(await main(), spec, step);
+      const o0 = c * st - pad, spec = specOf(ort.Tensor, L, R, o0), step = (p) => tick((c + p) / cnt); let y = null;
+      if (card) try { y = await cards.run(card, spec, net, step); } catch (e) { if (e.cancelled) { await cards.rest(card); throw e; } const p = gpu.res && gpu.res.plan; await cards.rest(card); card = null; if (p) cards.fail(p, new Error('остановилась на треке: ' + String(e.message || e))); } // памяти не хватило, драйвер перезапустился — дальше процессор
+      if (!y) y = await sepCpu.run([], spec, net, step);
       for (let q = 0; q < 4; q += 2) { const A = q * 2 * S * T, B = (q + 1) * 2 * S * T, I = S * T, x = out[names[q]], z = out[names[q + 1]];
         for (let f = 0; f < T; f++) {
           for (let k = 0; k < S; k++) { const g = k * T + f, ar = y[A + g], ai = k && k < half ? y[A + I + g] : 0, br = y[B + g], bi = k && k < half ? y[B + I + g] : 0; P.re[k] = ar - bi; P.im[k] = -(ai + br); if (k && k < half) { P.re[N - k] = ar + bi; P.im[N - k] = -(-ai + br); } }
@@ -126,7 +125,7 @@ function createAi(o) {
       for (let i = 0; i < M; i++) { const w = o0 + i; if (w >= 0 && w < len) W[w] += fade[i]; }
       await tick((c + 1) / cnt);
     }
-    if (card) await drop(card); gpu.last = gpu.on; gpu.on = false; names.forEach((k) => { const x = out[k]; for (let i = 0; i < len; i++) x[i] /= W[i] || 1; });
+    if (card) await cards.rest(card); names.forEach((k) => { const x = out[k]; for (let i = 0; i < len; i++) x[i] /= W[i] || 1; });
     return out;
   }
 
@@ -167,10 +166,10 @@ function createAi(o) {
       let card = null;
       for (let q = 0; q < wins.length; q++) {
         const w = wins[q], e = cat[q], N = e.length / (4 * H), put = (r, n, to, k) => { for (let i = 0; i < n && to + i < N; i++) e.set(r.subarray(i * H, (i + 1) * H), ((to + i) * 4 + k) * H); };
-        const go = async (h, n) => { if (card) try { return await body(h, n, card); } catch (er) { gpu.why = 'части: ' + String(er.message || er).split('\n')[0].slice(0, 120); await drop([card]); card = null; } return body(h, n, Bc); };
+        const go = async (h, n) => { if (card) try { return await body(h, n, card); } catch (er) { await drop([card]); card = null; if (gpu.res) gpu.res.seg = { way: '', why: 'остановилась: ' + String(er.message || er).split('\n')[0].slice(0, 120) }; } return body(h, n, Bc); };
         for (let a = 0; a < w.length; a += SM) { // короткие окна; хвост короче двух секунд дополняется тишиной
           let c = w.subarray(a, Math.min(w.length, a + SM)); if (c.length < 1024) break; const len = c.length; if (len < 2 * R) { const z = new Float32Array(2 * R); z.set(c); c = z; } const { h, n } = await front(c);
-          if (gpu.ok && gpu.id >= 0 && !a && !q && o.gpu) try { const y = await body(h, n, Bc), l = await ort.InferenceSession.create(at(name + '_b.onnx'), { executionProviders: [{ name: 'dml', deviceId: gpu.id }], graphOptimizationLevel: 'all', enableMemPattern: false, enableCpuMemArena: false, executionMode: 'sequential' }); if (off(await body(h, n, l), y) < 0.05) card = l; else await drop([l]); } catch (er) { /* на видеокарте не вышло — процессор */ }
+          if (cards && !a && !q) { const t = Date.now(), y = await body(h, n, Bc); card = await cards.body(name + '_b.onnx', (l) => body(h, n, l), y, Date.now() - t); } // не сошлось или медленнее — процессор
           put(await go(h, n), Math.min(n, Math.ceil(len / 960)), Math.round(a / 960), col); await tick((done + 0.35 * Math.min(1, (a + SM) / w.length)) / all * 0.97);
         }
         const { h, n } = await front(w); put(await go(h, n), n, 0, 2 + col); done++; await tick(done / all * 0.97);
@@ -269,7 +268,7 @@ function createAi(o) {
 
   async function analyze(a, o2) {
     o2 = o2 || {}; let p0 = 0, p1 = 1, what = '';
-    let fit = (x) => x; const stage = (x, y, w) => { p0 = fit(x); p1 = fit(y); what = w; }, tick = async (p) => { if (o2.cancelled && o2.cancelled()) throw Object.assign(new Error('отменено'), { cancelled: true }); if (o2.progress) o2.progress(p0 + (p1 - p0) * p, what); await new Promise((r) => setImmediate(r)); };
+    let fit = (x) => x; const stage = (x, y, w) => { p0 = fit(x); p1 = fit(y); what = w; }, tick = async (p, say) => { if (o2.cancelled && o2.cancelled()) throw Object.assign(new Error('отменено'), { cancelled: true }); if (o2.progress) o2.progress(p0 + (p1 - p0) * p, say || what); await new Promise((r) => setImmediate(r)); };
     if (a.sr !== 44100) { const q = Analyze.resample(a.L, a.sr, 44100); a = Object.assign({}, a, { R: a.R ? Analyze.resample(a.R, a.sr, 44100) : null, L: q, sr: 44100 }); }
     // тихая запись — поднять до обычного уровня: сети учили на обычной громкости
     let pk = 0; for (let i = 0; i < a.L.length; i += 3) pk = Math.max(pk, Math.abs(a.L[i]), a.R ? Math.abs(a.R[i]) : 0); if (pk < 1e-4) return Analyze.analyze(a, o2);
@@ -294,6 +293,6 @@ function createAi(o) {
     return s;
   }
   const missing = () => NEED.filter((f) => !have(f));
-  return { analyze, separate, separateXl, hits, segments, melDb, to24, beats, parts, spec81, notes, missing, gpu, note, info: () => ({ missing: missing(), beats: BEATS.filter(have).length, parts: PARTS.filter(have).length, fine: SEP.every(have) && have(HITS) && SF.every(have), gpu, note, version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
+  return { gpuCheck, analyze, separate, separateXl, hits, segments, melDb, to24, beats, parts, spec81, notes, missing, gpu, note, info: () => ({ missing: missing(), beats: BEATS.filter(have).length, parts: PARTS.filter(have).length, fine: SEP.every(have) && have(HITS) && SF.every(have), gpu, note, version: VERSION }), async dispose() { for (const k of Object.keys(sess)) { try { await sess[k].release(); } catch (e) { /* уже закрыта */ } delete sess[k]; } } };
 }
-module.exports = { createAi, NEED, OPT, SEP, HITS, SF, VERSION, FINE_VERSION };
+module.exports = { createAi, probe, specOf, NEED, OPT, SEP, HITS, SF, VERSION, FINE_VERSION };

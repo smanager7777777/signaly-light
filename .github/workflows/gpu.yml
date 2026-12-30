@@ -1,0 +1,50 @@
+# Видеокарта (Свет-14): DirectML и WebGPU на программной видеокарте Windows (WARP) — настоящей в сборке нет. Ветки gpu-*; строки «gpu:» в журнале.
+name: gpu
+on:
+  push:
+    branches: ['gpu-*']
+permissions:
+  contents: read
+jobs:
+  warp:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Модели, движок, эталоны
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download models-1 --repo $GITHUB_REPOSITORY --pattern '*muzyka*' --dir packs
+          node -e "require('./windows/modelpack.js').create({ root: () => 'fine' }).install([require('fs').readdirSync('packs').map((n) => 'packs/' + n)[0]], () => {}).then(() => console.log('модели готовы'))"
+          cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null && cd ..
+          for f in analyze score grid; do cp $f.js windows/; done
+          node tests/gpu/ref.js windows/node_modules/onnxruntime-node fine/muzyka w
+          pip install -q numpy onnx onnxruntime
+      - name: Сборка warp.exe
+        shell: pwsh
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse --branch v1.31.1 https://github.com/microsoft/onnxruntime ort; git -C ort sparse-checkout set include
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /O2 /utf-8 /std:c++17 /Iort\include\onnxruntime\core\session /Iort\include\onnxruntime\core\providers\dml tests\gpu\warp.cpp /Fe:warp.exe"
+      - name: DirectML на WARP
+        timeout-minutes: 50
+        run: |
+          B=windows/node_modules/onnxruntime-node/bin/napi-v6/win32/x64; X=1,256,156,476; S="s0=w/s0.bin=1,64,867,476;s1=w/s1.bin=1,128,368,476;s2=w/s2.bin=$X"
+          for v in "как есть|fine/muzyka" "правленая|w/fix"; do N="${v%|*}"; D="${v#*|}"
+            echo "a $N|$D/scnet_a.onnx|99|1|spec=w/spec.bin=1,4,2049,476|x=w/x0.bin;s0=w/s0.bin;s1=w/s1.bin;s2=w/s2.bin"
+            echo "b0 $N|$D/scnet_b0.onnx|99|1|x=w/x0.bin=$X|y=w/x1.bin"; done > list.txt
+          echo "c|fine/muzyka/scnet_c.onnx|99|1|x=w/x4.bin=$X;$S|stems=w/stems.bin" >> list.txt
+          echo "a без слияния|fine/muzyka/scnet_a.onnx|0|0|spec=w/spec.bin=1,4,2049,476|x=w/x0.bin" >> list.txt
+          echo "b0 без слияния|fine/muzyka/scnet_b0.onnx|0|0|x=w/x0.bin=$X|y=w/x1.bin" >> list.txt
+          CUTS=24 python tests/gpu/cuts.py fine/muzyka/scnet_b0.onnx w/x0.bin $X w/cuts b0 >> list.txt
+          CUTS=40 python tests/gpu/cuts.py fine/muzyka/scnet_a.onnx w/spec.bin 1,4,2049,476 w/cuts a >> list.txt
+          ./warp.exe "$(cygpath -wa $B)" list.txt | sed 's/^/gpu: /'
+      - name: Проверка программы — WebGPU на WARP
+        if: always()
+        timeout-minutes: 40
+        run: |
+          node tests/gpu/check.js windows/node_modules/onnxruntime-node fine/muzyka WARP 2>&1 | sed 's/^/gpu: /'
