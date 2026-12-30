@@ -20,6 +20,7 @@ import com.k2fsa.sherpa.onnx.SpeechSegment;
 import com.k2fsa.sherpa.onnx.Vad;
 import com.k2fsa.sherpa.onnx.VadModelConfig;
 import java.io.File;
+import java.util.Arrays;
 
 /**
  * Распознавание речи на телефоне: sherpa-onnx, без интернета — то же, что windows/voice-proc.js. Микрофон открыт, только пока слушаем.
@@ -41,6 +42,8 @@ class Voice {
     private String loaded = "";
     private volatile int gen = 0;
     private volatile boolean finish = false;
+    /** Говорит сам помощник: вместо микрофона — тишина, иначе он услышит себя. */
+    volatile boolean mute = false;
 
     Voice(Context c, ModelPack packs, Out out) {
         this.assets = c.getAssets();
@@ -179,6 +182,7 @@ class Voice {
         int cnt = 0;
         while (my == gen) {
             for (int at = 0, n; at < WIN && !finish; at += n) if ((n = r.read(b, at, WIN - at)) <= 0) throw new IllegalStateException("микрофон отключился (" + n + ")");
+            if (mute && !finish) Arrays.fill(b, (short) 0);
             if (finish) vad.flush();
             else {
                 for (int i = 0; i < WIN; i++) {

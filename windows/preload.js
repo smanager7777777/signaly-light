@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('SvetNative', {
   voice: (cmd, a) => call('voice', cmd, a),
   voiceAudio: (x) => ipcRenderer.send('svet:voiceAudio', x),
   onVoice: on('voice'),
+  say: (cmd, a) => call('say', cmd, a), // голос помощника (say.js)
+  onSay: on('say'),
   udp: (ip, port, bytes) => ipcRenderer.send('svet:udp', ip, port, bytes),
   bus: (msg) => ipcRenderer.send('svet:bus', msg),
   onBus: on('bus'),
