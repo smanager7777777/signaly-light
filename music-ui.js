@@ -506,6 +506,8 @@
       const P = curPreset(), id = amb ? ambSet().id : live ? lib.common : cur ? setId() : lib.common; let c = null; if (P) { if (P.palette === 'custom') c = P.colors; else if (P.palette === 'auto') { const l = cur && cur.open && !amb && !live ? Fx.autoPalettes(cur.open) : ['neon'], q = cur && cur.open ? cur.open.parts[Math.max(0, cur.open.partAt(clock.heard()))] : null; c = (Colors.READY[l[(q ? q.label.charCodeAt(0) - 65 : 0) % l.length]] || {}).c; } else c = (Colors.READY[P.palette] || {}).c; }
       return { colors: c && c.length === 5 && c.every(Colors.hex) ? c.slice() : Colors.READY.gold.c.slice(), scene: Talk.SCENES[id] ? id : amb ? 'a-glow' : 'uni', bri: P ? P.simple.bri : 100, speed: P ? 100 - P.simple.calm : 40, melody: P ? P.simple.melody : 50, music: hasMusic() };
     }
+    // громкость трека голосом: плавно, за полсекунды; посреди перехода между треками — после него
+    function setVol(v) { UI.vol = Math.min(100, Math.max(0, Math.round(v))); saveUI(); $('vol').value = UI.vol; if (ctx && !xf) decks.forEach((d) => { d.g.gain.cancelScheduledValues(0); d.g.gain.setTargetAtTime(UI.vol / 100, ctx.currentTime, 0.17); }); }
     const TOMUS = { 'a-glow': 'calm', 'a-waves': 'calm', 'a-breathe': 'calm', 'a-stars': 'melody', 'a-fire': 'uni', 'a-lines': 'melody', 'a-storm': 'club', 'a-still': 'calm' };
     function runLook(o2) {
       const now = lookNow(), hm = hasMusic(), own = o2.mode && lib.preset(o2.mode); let sc = o2.scene || '', music = o2.music === false ? false : own ? !own.amb : sc ? Talk.isMusic(sc) : hm;
@@ -522,11 +524,12 @@
       if (!show.wanted) light(true); return null;
     }
     const voiceApi = {
-      ctx: () => ({ music: hasMusic(), lists: (lib.lists || []).map((l) => l.name), modes: [{ id: 'auto', name: 'Режиссёр' }].concat(lib.presets().map((p) => ({ id: p.id, name: p.name })), Ambient.LIST.map((p) => ({ id: p.id, name: p.name }))), sets: colorSets.list().map((s) => ({ id: s.id, name: s.name })), tracks: lib.tracks.map((t) => clean(t.name)), look: lookNow() }),
+      ctx: () => ({ music: hasMusic(), lists: (lib.lists || []).map((l) => l.name), modes: [{ id: 'auto', name: 'Режиссёр' }].concat(lib.presets().map((p) => ({ id: p.id, name: p.name })), Ambient.LIST.map((p) => ({ id: p.id, name: p.name }))), sets: colorSets.list().map((s) => ({ id: s.id, name: s.name })), tracks: lib.tracks.map((t) => clean(t.name)), look: lookNow(), vol: UI.vol, track: cur && playing() ? clean((lib.track(cur.key) || {}).name) : '' }),
       async run(o2) {
         const d = o2.do; if (d === 'look') return runLook(o2);
         if (d === 'on') { if (show.wanted) return { say: 'Свет уже включён' }; if (hasMusic() || (cur && playing())) light(true); else startAmb(); return null; }
         if (d === 'off') { if (amb) stopAmb(true); await blast('off'); return { say: 'Погасила свет' }; }
+        if (d === 'vol') { if (live) return { bad: 'Сейчас слышен звук другой программы — его громкость меняется в Windows.' }; const was = UI.vol; setVol(o2.to != null ? o2.to : was + o2.by); return UI.vol === was ? { say: was >= 100 ? 'Громче музыку уже не сделать.' : was <= 0 ? 'Музыка и так без звука.' : 'Громкость музыки и так ' + was + ' %.' } : { say: o2.to != null ? Talk.speak({ do: 'vol', to: UI.vol }) : Talk.speak(o2), show: 'Музыка ' + (UI.vol > was ? 'громче' : 'тише') + ': ' + was + ' → ' + UI.vol + ' %' }; }
         if (d === 'next' || d === 'prev') { if (!lib.tracks.length) return { bad: 'Треков пока нет — добавьте музыку.' }; step1(d === 'next' ? 1 : -1); return null; }
         if (d === 'play') { if (!lib.tracks.length) return { bad: 'Треков пока нет — добавьте музыку.' }; if (!cur) lists.play(); else await resume(); return null; }
         if (d === 'pause') { if (live) stopLive(); stopAudio(); return null; }
@@ -534,6 +537,7 @@
         if (d === 'track') { const n = Talk.match(lib.tracks.map((t) => clean(t.name)), o2.name), t = n && lib.tracks.find((x) => clean(x.name) === n); if (!t) return { bad: 'Трека «' + o2.name + '» нет.' }; open(t.key, true); return { say: 'Играет «' + n + '»' }; }
         return { bad: 'Не поняла — свет не меняю.' };
       },
+      vol(v) { if (v != null) setVol(v); return UI.vol; },
       snap: () => ({ tune: LS.get('music.commonTune', {}), mode: lib.common, amb: LS.get('music.amb', {}), on: !!amb, light: show.wanted, key: cur ? cur.key : '', sett: cur ? JSON.parse(JSON.stringify(lib.sett(cur.key) || null)) : null }),
       back(s) { LS.set('music.amb', s.amb); lib.common = s.mode; setCommon('commonTune', s.tune); if (s.key && lib.track(s.key)) lib.setSett(s.key, s.sett); if (s.on) { if (amb) { amb.calm = -1; refresh(); } else startAmb(); } else if (amb) stopAmb(true); refresh(); if (show.wanted !== s.light) light(s.light); },
       save(name) { const P = curPreset(); if (!P || !name) return ''; const l = lib.presets().map((p) => p.name); let n = name, k = 2; while (l.includes(n)) n = name + ' ' + k++; const x = lookNow(), p = lib.savePreset(Object.assign({}, JSON.parse(JSON.stringify(P)), { id: 'my-' + Date.now().toString(36), name: n, note: 'мой режим', palette: 'custom', colors: x.colors, pid: '' }, amb ? { amb: true } : {})); if (amb) { ambPut({ id: p.id, simple: {}, palette: '', colors: null, pid: '' }); refresh(); } else chooseSet(p.id); return n; },
@@ -584,7 +588,7 @@
     $('qStop').onclick = () => { jobs.length = 0; if (job) job.stop = true; if (pc) pc.cancelAll(); renderList(); };
     $('play').onclick = () => { if (live) { stopLive(); return; } if (amb) stopAmb(true); if (!cur) { if (lib.tracks[0]) lists.play(); else $('file').click(); return; } if (playing()) { aud().pause(); if (xf) decks[1 - dk].a.pause(); } else resume(); };
     $('prev').onclick = () => step1(-1); $('next').onclick = () => step1(1); $('live').onclick = startLive; $('amb').onclick = () => (amb ? stopAmb() : startAmb()); if (!Host.canCapture) $('live').style.display = 'none';
-    $('vol').value = UI.vol; $('vol').oninput = () => { UI.vol = +$('vol').value; saveUI(); if (ctx && !xf) decks.forEach((d) => { d.g.gain.value = UI.vol / 100; }); };
+    $('vol').value = UI.vol; $('vol').oninput = () => { UI.vol = +$('vol').value; saveUI(); if (ctx && !xf) decks.forEach((d) => { d.g.gain.cancelScheduledValues(0); d.g.gain.value = UI.vol / 100; }); };
     $('auto').checked = UI.auto; $('auto').onchange = () => { UI.auto = $('auto').checked; saveUI(); lists.next(); }; $('xfade').checked = UI.xfade; $('xfade').onchange = () => { UI.xfade = $('xfade').checked; saveUI(); };
     $('pos').addEventListener('pointerdown', () => { seekHold = true; }); $('pos').addEventListener('change', () => { seekHold = false; }); $('pos').oninput = () => { if (cur) seek((+$('pos').value / 10000) * (aud().duration * 1000 || 0)); };
     document.addEventListener('keydown', (e) => { if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return; if (e.key === 'Escape' && $('dlg').style.display === 'flex') { closeDlg(); return; } if (e.code === 'Space') { e.preventDefault(); $('play').click(); } if (/^[123]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) { go(['play', 'light', 'tracks'][e.key - 1]); return; } if (!inEvents() || !cur) return; if (e.key === 'Delete' && evOf()) edit({ op: 'del', tr: sel.tr, t: sel.t, p0: sel.p }); if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); $('undo').click(); } if (/^Arrow(Left|Right)$/.test(e.key) && evOf()) { e.preventDefault(); const d = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 50 : 10); edit({ op: 'set', tr: sel.tr, t: sel.t, p0: sel.p, t1: sel.t + d }, { t: sel.t + d }); } });

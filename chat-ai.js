@@ -105,6 +105,8 @@ ${tone(c)}
 
   const VOLS = { тише: { do: 'vol', by: -25 }, громче: { do: 'vol', by: 20 }, 'совсем тихо': { do: 'vol', to: 15 }, пауза: { do: 'pause' }, играть: { do: 'play' }, дальше: { do: 'next' } };
   const ChatAi = {
+    // готовые ответы — голос готовит их заранее
+    common: () => [...new Set(Object.values(HELP).flatMap(parts))],
     DEF, CHARS, LIM, HELP, norm, alarm, fit, parts, state, clock, grammar, system, sents,
     messages(q, c) {
       c = norm(c); const you = c.char === 'warm' || c.char === 'witty' ? 7 : 6, m = [{ role: 'system', content: q.care ? CARE : system(c) }];

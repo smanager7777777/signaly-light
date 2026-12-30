@@ -58,7 +58,7 @@ function create(o) {
     has, norm, drop, stamp: () => stamp(), 
     // открыли голос — загрузить модели, пока человек говорит: первая фраза не ждёт
     warm() { if (!has() || p || busy) return; job(async () => { const s = cfg().set, g = s[s.who], v = await open(s); await ask({ cmd: 'say', text: 'Да.', set: { name: g.name, rate: 1, rvc: v ? { pitch: g.pitch, search: g.search, protect: g.protect, env: g.env, f0: g.f0 } : null } }); }, true).catch((e) => { err = e.message; }); }, ready: (t) => !!ready(stamp(), tidy(t)),
-    info() { const c = cfg(), f = own(); return { has: has(), set: c.set, at: c.at, def: norm(null), voices: VOICES, files: { pth: file(f.pth), index: file(f.index) }, me: c.me && { f0: c.me.f0, at: c.me.at, id: !!c.me.id }, like: c.like, common: all().length, left: has() ? left() : all().length, err }; },
+    info() { const c = cfg(), f = own(); return { has: has(), stamp: has() ? stamp() : '', set: c.set, at: c.at, def: norm(null), voices: VOICES, files: { pth: file(f.pth), index: file(f.index) }, me: c.me && { f0: c.me.f0, at: c.me.at, id: !!c.me.id }, like: c.like, common: all().length, left: has() ? left() : all().length, err }; },
     // when — когда поменяли на телефоне: правка старше здешней не затирает её
     set(x, when) { const c = cfg(); if (when && when < c.at) return api.info(); keep({ set: merge(c.set, x), at: when || Date.now(), like: null }); prepare(); return api.info(); },
     common(key, l) { lists[key] = (Array.isArray(l) ? l : []).map(tidy).filter(Boolean).slice(0, 400); prepare(); return api.info(); },
@@ -82,6 +82,7 @@ function create(o) {
     // просьба телефона (link.js): x.here(звук, громкость) — сказать на компьютере, x.hush(мс) — говорит телефон, здешнему микрофону не слушать
     async remote(q, x) {
       if (q.cmd === 'info') return api.info(); if (q.cmd === 'set') return api.set(q.set, q.ago >= 0 ? Date.now() - q.ago : 0); if (q.cmd === 'warm') { api.warm(); return {}; } if (q.cmd !== 'say') throw new Error('?');
+      if (q.quiet) { const t = tidy(q.text); if (!t || !has()) throw oops(NO); const g = await make(t, cfg().set, false, false); return { sr: g.sr, sec: g.sec, pcm: g.pcm.toString('base64') }; } // телефон запасает частые ответы (С-154): никто не говорит, микрофону не мешать
       const r = await api.say(q.text, { look: !!q.look, plain: !!q.plain }), a = Object.assign({}, r, { pcm: undefined }); if (q.here) { x.here(r, Math.min(2, Math.max(0.1, +q.gain || 1))); return a; } x.hush(Math.round(r.sec * 1000) + 900); a.pcm = r.pcm.toString('base64'); return a;
     },
     dispose() { clearTimeout(soon); clearTimeout(idle); if (p) p.kill(); },

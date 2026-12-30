@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('SvetNative', {
   scoreIs: (id, text) => ipcRenderer.send('svet:scoreIs', id, text),
   models: (cmd, a) => call('models', cmd, a),
   onModels: on('models'),
+  // беседа и память помощника — тоже через voice: 'chat', 'mem'
   voice: (cmd, a) => call('voice', cmd, a),
   voiceAudio: (x) => ipcRenderer.send('svet:voiceAudio', x),
   onVoice: on('voice'),

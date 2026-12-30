@@ -76,9 +76,9 @@ public class VoiceLink {
         if (s != null) try { s.close(); } catch (IOException e) { /* уже закрыт */ }
     }
 
-    /** Ноутбук ждёт фразу прямо сейчас (или только что ждал и подключается снова). */
+    /** Ноутбук ждёт фразу прямо сейчас, думает над ней (беседа — до минуты) или только что ждал и подключается снова. */
     public boolean on() {
-        return waiting > 0 || System.currentTimeMillis() - seen < 2500;
+        return waiting > 0 || cur != null || System.currentTimeMillis() - seen < 2500;
     }
 
     public String name() {
