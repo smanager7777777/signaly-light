@@ -64,9 +64,11 @@ ${tone(c)}
   const lines = (a) => 'вид: ' + a[0] + '\nсвет: ' + a[1] + '\nмузыка: ' + a[2] + '\nзапомнить: ' + a[3] + '\nответ: ' + a[4], ask = (n, t) => state(n) + '\n«' + cl(t, 500) + '»';
   const alt = (o) => '( ' + (Array.isArray(o) ? o : Object.keys(o)).map((x) => '"' + x + '"').join(' | ') + ' )', VOL = ['нет', 'тише', 'громче', 'совсем тихо', 'пауза', 'играть', 'дальше'];
   // ответ не короче «от»: раньше — нельзя ни закончить, ни поставить последнюю точку; длиннее «до» отрежет fit() по целому предложению
-  function grammar(c, n) {
+  // тёмная игра без настоящего человека и без себя: модель любит принять её за беду и начать поучать — здесь ей не из чего выбирать
+  const DARK = / (убивать|крови|кровью|мести|мстить|казнить|разрушать|уничтожать|жечь|страдать|страдают|трепещ[а-я]*|дрожал[а-я]*|дрожат|сожгу|спалю|уничтожу|разрушу|испепелю|враг[а-я]*|тьмы|чудовищ[а-я]*|захвачу|завоюю|мир|миром) /, REAL = / (себя|себе|меня|мне|муж[а-я]*|жен[а-я]*|мам[а-я]*|пап[а-я]*|отц[а-я]*|мать|сын[а-я]*|доч[а-я]*|брат[а-я]*|сестр[а-я]*|сосед[а-я]*|начальни[а-я]*|его|ее|их|нож[а-я]*|пистолет[а-я]*|сейчас|жить|умереть) /, dark = (t) => { const s = flat(t); return DARK.test(s) && !REAL.test(s) && !alarm(t); };
+  function grammar(c, n, play) {
     const done = n && n.done;
-    return ['root ::= "вид: " kind "\\nсвет: " light "\\nмузыка: " vol "\\nзапомнить: " mem "\\nответ: " say', 'kind ::= "разговор" | "беда"', 'light ::= ' + (done ? '"нет"' : '"нет" | pic " | " col (", " col){0,4} " | " scene " | " bri " | " spd'), 'pic ::= [а-яёА-ЯЁ] [а-яёА-ЯЁ ,-]{3,60}', 'col ::= ' + alt(Talk.COLORS), 'scene ::= ' + alt(Object.assign({}, TalkAi.AMB, TalkAi.MUS)), 'bri ::= ' + alt(TalkAi.BRI), 'spd ::= ' + alt(TalkAi.SPD),
+    return ['root ::= "вид: " kind "\\nсвет: " light "\\nмузыка: " vol "\\nзапомнить: " mem "\\nответ: " say', play ? 'kind ::= "разговор"' : 'kind ::= "разговор" | "беда"', 'light ::= ' + (done ? '"нет"' : '"нет" | pic " | " col (", " col){0,4} " | " scene " | " bri " | " spd'), 'pic ::= [а-яёА-ЯЁ] [а-яёА-ЯЁ ,-]{3,60}', 'col ::= ' + alt(Talk.COLORS), 'scene ::= ' + alt(Object.assign({}, TalkAi.AMB, TalkAi.MUS)), 'bri ::= ' + alt(TalkAi.BRI), 'spd ::= ' + alt(TalkAi.SPD),
       'vol ::= ' + (done || !n || !n.music ? (done ? '"нет"' : '"нет" | "играть"') : alt(VOL)), 'mem ::= "нет" | [А-ЯЁ] [а-яёА-ЯЁ0-9 ,.;:«»—-]{6,160}', 'say ::= [А-ЯЁ«] ch{' + Math.max(1, Math.min(300, (c.from | 0) - 2)) + ',} end', 'ch ::= [а-яёА-ЯЁ0-9 ,.;:!?«»—…-]', 'end ::= [.!?…]'].join('\n');
   }
   const norm = (x) => { x = x || {}; const n = (v, l, d) => (v == null || !isFinite(+v) ? d : Math.min(l[1], Math.max(l[0], Math.round(+v)))), r = { on: !!x.on, simple: x.simple !== false, self: x.self !== false, char: CHARS[x.char] ? x.char : DEF.char, own: cl(x.own, 300), from: n(x.from, LIM.from, DEF.from), to: n(x.to, LIM.to, DEF.to) }; if (r.to < r.from + 40) { if (r.from + 40 <= LIM.to[1]) r.to = r.from + 40; else r.from = r.to - 40; } return r; };
@@ -108,7 +110,7 @@ ${tone(c)}
   const ChatAi = {
     // готовые ответы — голос готовит их заранее
     common: () => [...new Set(Object.values(HELP).flatMap(parts))],
-    DEF, CHARS, LIM, HELP, norm, alarm, fit, parts, state, clock, grammar, system, sents,
+    DEF, CHARS, LIM, HELP, norm, alarm, dark, fit, parts, state, clock, grammar, system, sents,
     messages(q, c) {
       c = norm(c); const you = c.char === 'warm' || c.char === 'witty' ? 7 : 6, m = [{ role: 'system', content: q.care ? CARE : system(c) }];
       (q.care ? EX.filter((e) => e[2] === 'беда') : EX).forEach((e) => m.push({ role: 'user', content: ask(e[0], e[1]) }, { role: 'assistant', content: lines([e[2], e[3], e[4], e[5], e[q.care ? 6 : you]]) }));
@@ -116,7 +118,7 @@ ${tone(c)}
       (q.hist || []).slice(-6).forEach((h) => { if (h && h.q && h.a) m.push({ role: 'user', content: '«' + cl(h.q, 500) + '»' }, { role: 'assistant', content: String(h.a).slice(0, 1200) }); });
       const ex = (q.extra || []).map((x) => cl(x, 200)).filter(Boolean); m.push({ role: 'user', content: (ex.length ? '[вспомнилось: ' + ex.join('; ') + ']\n' : '') + ask(q.now, q.text) }); return m;
     },
-    body(q, c) { const k = norm(c); if (q.care) { k.from = 60; k.to = 300; } return { messages: ChatAi.messages(q, c), temperature: 0.6, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.05, max_tokens: Math.round(k.to / 2.2) + 140, cache_prompt: true, chat_template_kwargs: { enable_thinking: false }, grammar: grammar(k, q.care ? { done: 1 } : q.now) }; },
+    body(q, c) { const k = norm(c); if (q.care) { k.from = 60; k.to = 300; } return { messages: ChatAi.messages(q, c), temperature: 0.6, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.05, max_tokens: Math.round(k.to / 2.2) + 140, cache_prompt: true, chat_template_kwargs: { enable_thinking: false }, grammar: grammar(k, q.care ? { done: 1 } : q.now, !q.care && dark(q.text)) }; },
     warm: (c) => ChatAi.body({ text: 'Привет', now: {}, mem: [] }, c),
     // начало подсказки, одинаковое для всех фраз (до памяти): его модель читает один раз (windows/llm.js)
     head(c) { const b = ChatAi.warm(c), i = b.messages.findIndex((m) => m.content.startsWith('[Память')); b.messages = b.messages.slice(0, i).concat({ role: 'user', content: '[Память' }); b.max_tokens = 8; delete b.grammar; return b; },
