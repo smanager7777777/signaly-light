@@ -45,7 +45,7 @@
     function note(r) { st.mode = 'idle'; st.who = ''; st.bad = !!r.bad; st.did = r.bad || r.say; st.noted = r.noted || null; if (r.back) push(r.back); if (r.show && chat) { st.view = 'mem'; open(true); chat.memory(ui.mem); } if (sp) { if (r.bad) sp.no(); else sp.ok(); sp.say(st.did, { mood: r.bad ? 'miss' : 'done' }); } draw(); }
     const push = (fn) => { st.undo.push({ fn }); if (st.undo.length > 20) st.undo.shift(); };
     // настоящая беда: без роли, без сигналов, свет и музыку не трогать; говорит, даже если голос выключен в простом режиме
-    function serious(t) { st.mode = 'idle'; st.who = ''; st.bad = false; st.did = t; if (sp) sp.tell(root.ChatAi.parts(t), { lamp: false }); draw(); }
+    function serious(t) { st.mode = 'idle'; st.who = ''; st.bad = false; const k = chat && chat.kin(); st.did = t + (k ? ' ' + k.show : ''); if (sp) sp.tell(root.ChatAi.parts(t).concat(k ? root.ChatAi.parts(k.say) : []), { lamp: false }); draw(); }
     // беседа: → приказ света или {do: 'talk'}; не вышло — false, тогда отвечает словарь и малая модель
     async function converse(text, d, my, t0) {
       const undo = [], s = api.snap(), v0 = api.vol(), did = []; let done = '', look = null;

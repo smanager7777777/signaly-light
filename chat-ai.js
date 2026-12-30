@@ -7,12 +7,13 @@
  *   now: {music, track, vol, look: {colors, scene, bri}, time, done — что программа уже сделала сама}; hist: [{q, a — прежний ответ строкой, say}]; mem: [записи памяти], extra: [вспомнилось к этой фразе]
  * read(ответ, {from, to}) → {kind: 'talk' | 'alarm', light: приказ | null, vol: приказ | null, mem: '' | 'текст', say, raw} или null
  * alarm(текст) → '' | 'life' | 'harm' | 'health' | 'fire' — настоящая беда узнаётся и без модели; HELP[вид] — готовый ответ, без роли
+ * kinLine({name, tel}) → {show, say} — «Кому позвонить: …» после готового ответа в беде
  * fit(текст, от, до) → целые предложения в пределах; parts(текст) → куски для голоса по очереди
  */
 (function (root) {
   'use strict';
   const Talk = root.Talk || (typeof require === 'function' ? require('./talk.js') : null), TalkAi = root.TalkAi || (typeof require === 'function' ? require('./talk-ai.js') : null);
-  const DEF = { on: false, simple: true, from: 40, to: 160, char: 'mem', own: '', self: true }, LIM = { from: [10, 400], to: [40, 800] };
+  const DEF = { on: false, simple: true, from: 40, to: 160, char: 'mem', own: '', self: true, kin: { name: '', tel: '' } }, LIM = { from: [10, 400], to: [40, 800] };
   const CHARS = {
     mem: ['По памяти', 'как говорить — решает память: «со мной на ты», «без шуток». Пока там ничего нет — спокойный и преданный'],
     dark: ['Преданный, мрачноватый', 'на «вы», спокойно, с тёмной торжественностью'],
@@ -74,7 +75,7 @@ ${tone(c)}
     return ['root ::= "вид: " kind "\\nсвет: " light "\\nмузыка: " vol "\\nзапомнить: " mem "\\nответ: " say', play ? 'kind ::= "разговор"' : 'kind ::= "разговор" | "беда"', 'light ::= ' + (done ? '"нет"' : '"нет" | pic " | " col (", " col){0,4} " | " scene " | " bri " | " spd'), 'pic ::= [а-яёА-ЯЁ] [а-яёА-ЯЁ ,-]{3,60}', 'col ::= ' + alt(Talk.COLORS), 'scene ::= ' + alt(Object.assign({}, TalkAi.AMB, TalkAi.MUS)), 'bri ::= ' + alt(TalkAi.BRI), 'spd ::= ' + alt(TalkAi.SPD),
       'vol ::= ' + (done || !n || !n.music ? (done ? '"нет"' : '"нет" | "играть"') : alt(VOL)), 'mem ::= "нет" | [А-ЯЁ] [а-яёА-ЯЁ0-9 ,.;:«»—-]{6,160}', 'say ::= [А-ЯЁ«] ch{' + Math.max(1, Math.min(300, (c.from | 0) - 2)) + ',} end', 'ch ::= [а-яёА-ЯЁ0-9 ,.;:!?«»—…-]', 'end ::= [.!?…]'].join('\n');
   }
-  const norm = (x) => { x = x || {}; const n = (v, l, d) => (v == null || !isFinite(+v) ? d : Math.min(l[1], Math.max(l[0], Math.round(+v)))), r = { on: !!x.on, simple: x.simple !== false, self: x.self !== false, char: CHARS[x.char] ? x.char : DEF.char, own: cl(x.own, 300), from: n(x.from, LIM.from, DEF.from), to: n(x.to, LIM.to, DEF.to) }; if (r.to < r.from + 40) { if (r.from + 40 <= LIM.to[1]) r.to = r.from + 40; else r.from = r.to - 40; } return r; };
+  const norm = (x) => { x = x || {}; const n = (v, l, d) => (v == null || !isFinite(+v) ? d : Math.min(l[1], Math.max(l[0], Math.round(+v)))), r = { on: !!x.on, simple: x.simple !== false, self: x.self !== false, char: CHARS[x.char] ? x.char : DEF.char, own: cl(x.own, 300), kin: { name: cl(x.kin && x.kin.name, 40), tel: String((x.kin && x.kin.tel) || '').replace(/[^\d+() -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) }, from: n(x.from, LIM.from, DEF.from), to: n(x.to, LIM.to, DEF.to) }; if (r.to < r.from + 40) { if (r.from + 40 <= LIM.to[1]) r.to = r.from + 40; else r.from = r.to - 40; } return r; };
 
   // ---------- настоящая беда: узнаётся по словам, без модели ----------
   const flat = (t) => ' ' + String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-яіїєґ0-9]+/g, ' ').trim() + ' ';
@@ -85,6 +86,8 @@ ${tone(c)}
     ['health', /(не могу|трудно|тяжело|нечем) дышать|задыхаюсь|(сердечный )?приступ (сердц|астм|эпилепс)|инфаркт|инсульт|(сильн[а-я]*|страшн[а-я]*|острая|резкая) боль в (груди|сердце)|(давит|жмет|болит|колет) (сильно )?(в груди|сердце)|сердце (останавл|сильно болит|прихватило)|(потерял[а-я]*|теряю|теряет) сознание|без сознания|не (дышит|приходит в себя)|(много|сильно) крови|кровь не останавл|истека[а-я]* кровью|отравил(ась|ся|ись)|вызов[а-я]* скорую|нужна скорая|(проглотил|выпил)[а-я]* (батарейк|уксус|отбеливател|средство)/],
     ['fire', / (у нас|у меня|в доме|в квартире|на кухне|в подъезде|помогите|начался|случился|здесь|тут|настоящий) (настоящий )?пожар |^ (пожар|горим|мы горим) $|пожар (в доме|в квартире|на кухне|в подъезде|у нас)|(кухня|квартира|дом|проводка|розетка|плита|штора|шторы|елка) (горит|загорел[а-я]*|дымит[а-я]*|в огне)|(горит|загорел[а-я]*|дымит[а-я]*) (кухня|квартира|дом|проводка|розетка|плита|шторы|елка)|пахнет газом|запах газа|утечка газа|газом пахнет/],
   ];
+  // свой человек из настроек (В-67): на экране — как записано, вслух — по цифре. Модели его не передают
+  function kinLine(k) { if (!k || !(k.name || k.tel)) return null; const D = ['ноль', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'], tel = String(k.tel || '').replace(/^\s*\+/, 'плюс ').split(/[\s()-]+/).filter(Boolean).map((g) => (/^\d+$/.test(g) ? [...g].map((d) => D[d]).join(' ') : g)).join(', ').replace(/плюс, /, 'плюс '), one = (t) => 'Кому позвонить: ' + [k.name, t].filter(Boolean).join(', ') + '.'; return { show: one(k.tel), say: one(tel) }; }
   const HELP = {
     life: 'Я сейчас говорю серьёзно. Мне очень жаль, что вам так тяжело. Если вы думаете о смерти, пожалуйста, не оставайтесь с этим одна: позвоните близкому человеку прямо сейчас, а если опасность рядом — сто двенадцать. Вы сейчас в безопасности?',
     harm: 'Это серьёзно. Если вам угрожают, уходите туда, где есть люди, и звоните сто двенадцать. Я только программа и сама позвонить не могу. Есть рядом кто-то, кому вы доверяете?',
@@ -114,8 +117,8 @@ ${tone(c)}
   const VOLS = { тише: { do: 'vol', by: -25 }, громче: { do: 'vol', by: 20 }, 'совсем тихо': { do: 'vol', to: 15 }, пауза: { do: 'pause' }, играть: { do: 'play' }, дальше: { do: 'next' } };
   const ChatAi = {
     // готовые ответы — голос готовит их заранее
-    common: () => [...new Set(Object.values(HELP).flatMap(parts))],
-    DEF, CHARS, LIM, HELP, norm, alarm, dark, fit, parts, state, clock, grammar, system, sents,
+    common: (kin) => [...new Set(Object.values(HELP).flatMap(parts).concat(kin && kinLine(kin) ? parts(kinLine(kin).say) : []))],
+    DEF, CHARS, LIM, HELP, kinLine, norm, alarm, dark, fit, parts, state, clock, grammar, system, sents,
     messages(q, c) {
       c = norm(c); const you = c.char === 'warm' || c.char === 'witty' ? 7 : 6, m = [{ role: 'system', content: q.care ? CARE : system(c) }];
       (q.care ? EX.filter((e) => e[2] === 'беда') : EX).forEach((e) => m.push({ role: 'user', content: ask(e[0], e[1]) }, { role: 'assistant', content: lines([e[2], e[3], e[4], e[5], e[q.care ? 6 : you]]) }));

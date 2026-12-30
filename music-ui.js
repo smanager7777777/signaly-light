@@ -550,7 +550,7 @@
       duck(v, ms) { quiet[typeof v === 'number' ? 'say' : 'mic'] = typeof v === 'number' ? v : v ? 0.15 : 1; if (hall) { hall.gain.cancelScheduledValues(0); hall.gain.setTargetAtTime(Math.min(quiet.say, quiet.mic), ctx.currentTime, (ms || 240) / 3000); } },
     };
     const lamp = VoiceLight.create({ store, over, layers, music: () => show.wanted && hasMusic(), lag: () => show.lagMs(), shift: () => (Host.kind === 'android' ? 0 : off()), phone: Host.kind === 'android', example: () => (speak ? speak.example() : lamp.demo()) });
-    const speak = root.Speak && Host.say ? root.Speak.create({ lamp, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)).concat(root.ChatAi.common()) }) : null;
+    const speak = root.Speak && Host.say ? root.Speak.create({ lamp, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)).concat(root.ChatAi.common(root.ChatAi.norm(LS.get('chat', {})).kin)) }) : null;
     const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip, speak }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
 
     // ---------- совпадение: щелчок и вспышка ----------

@@ -3,7 +3,7 @@
  * Подсказка и разбор ответа — chat-ai.js, правила памяти — memory.js; считает и помнит компьютер (Host.voice.chat, Host.mem — voice-host.js).
  *
  * create({Host, store, speak, api — действия экрана «Музыка», tip, models, redraw()}) →
- *   {cfg, takes(текст, разбор словаря) — отвечать беседой?, turn(текст, разбор, done) → {say, light, vol, noted, back, …}, help(вид беды), tune(приказ) → {say, back} | {bad},
+ *   {cfg, takes(текст, разбор словаря) — отвечать беседой?, turn(текст, разбор, done) → {say, light, vol, noted, back, …}, help(вид беды), kin() — «Кому позвонить: …», tune(приказ) → {say, back} | {bad},
  *    confirm(текст) — ответ на «Точно забыть всё?», settings(узел), memory(узел), drop(запись), reset(), common()}
  * На одну фразу отвечает один: простой режим — на ясный приказ («ярче», «закат»), беседа — на остальное; выключен простой — приказ выполняется сразу, а отвечает беседа.
  */
@@ -20,6 +20,7 @@
     const care = () => { fresh(); return !!talk.care; };
     const takes = (text, d) => cfg.on && !(cfg.simple && d.sure && d.order.do !== 'none' && !T.chatty(text) && !care());
     function help(kind, text) { const say = A.HELP[kind] || A.HELP.other; fresh(); talk.care = talk.at = Date.now(); talk.list = talk.list.concat({ q: String(text).slice(0, 500), a: 'вид: беда\nсвет: нет\nмузыка: нет\nзапомнить: нет\nответ: ' + say }).slice(-6); keepTalk(); return say; }
+    const kin = () => A.kinLine(cfg.kin);
     async function turn(text, d, done) {
       fresh(); const x = api.ctx(), serious = !!talk.care, r = await V.chat({ text, now: { time: Date.now(), music: x.music, track: x.track, vol: x.vol, look: x.look, done: done || '' }, hist: talk.list, care: serious, cfg: { from: cfg.from, to: cfg.to, char: cfg.char, own: cfg.own } }); if (!r || !r.say) throw new Error('пустой ответ');
       if (r.kind === 'alarm' && !serious) return Object.assign(r, { say: help(A.alarm(text) || 'other', text), light: null, vol: null, noted: null, alarm: true }); // беду узнала модель — говорим проверенными словами, а не её
@@ -64,6 +65,7 @@
         const g = U.fold('chLen', 'Длина ответа: ' + cfg.from + '–' + cfg.to + ' знаков', b), pc = (v) => num(v, 'знак', 'знака', 'знаков'); U.slide(g, 'chFrom', 'От', [A.LIM.from[0], A.LIM.from[1], 10], cfg.from, A.DEF.from, pc, 'Короче не ответит.', (v) => put({ from: v, to: Math.max(cfg.to, v + 40) })); U.slide(g, 'chTo', 'До', [A.LIM.to[0], A.LIM.to[1], 10], cfg.to, A.DEF.to, pc, 'Сто знаков — около семи секунд речи. Фраза не обрывается: последнее предложение может быть чуть длиннее.', (v) => put({ to: v, from: Math.min(cfg.from, v - 40) }));
         U.tick(b, 'chSelf', cfg.self, 'Сама меняет громкость трека, если это к месту', (v) => put({ self: v })); if (talk.list.length) U.btn(b, 'chReset', 'Начать разговор заново', () => { reset(); tip('Разговор начат заново. Память осталась'); settings(null, i); });
       }
+      { const f = U.fold('chKin', 'Кому позвонить в беде' + (cfg.kin.name || cfg.kin.tel ? ': ' + (cfg.kin.name || cfg.kin.tel) : ''), b), inp = (id, k, ph, max, type) => { const t = el('input'); t.type = 'text'; if (type) t.inputMode = type; t.id = id; t.maxLength = max; t.value = cfg.kin[k]; t.placeholder = ph; t.setAttribute('aria-label', ph); t.onchange = () => { t.blur(); put({ kin: Object.assign({}, cfg.kin, { [k]: t.value }) }); if (speak.names) speak.names(); }; f.appendChild(t); }; U.note(f, 'Близкий человек. Если случится настоящая беда, помощник назовёт и покажет его вместе со 112. Хранится только на этом устройстве, модели не передаётся.'); inp('chKinName', 'name', 'Имя', 40); inp('chKinTel', 'tel', 'Телефон', 24, 'tel'); }
       if (!phone && o.models) { const w = el('div'); b.appendChild(w); o.models.row(w, 'beseda', { tip, changed: () => o.redraw(true) }); }
     }
     const day = (t) => { const d = new Date(t); return d.getDate() + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + d.getFullYear(); };
@@ -88,7 +90,7 @@
       }); if (L.length > 300) l.appendChild(el('div', 'dim', 'Показаны 300 из ' + L.length + ' — ищите словами.'));
     }
     if (M && M.on) M.on(() => { if (memBox && memBox.isConnected && memBox.style.display !== 'none') load(); });
-    return { cfg, state: st, talk, takes, turn, help, care, tune, confirm, settings, reset, put, load, op, drop: (x) => del(x), memory(b) { memBox = b; st.edit = ''; st.gone = null; drawMem(); return load(); } };
+    return { cfg, state: st, talk, takes, turn, help, kin, care, tune, confirm, settings, reset, put, load, op, drop: (x) => del(x), memory(b) { memBox = b; st.edit = ''; st.gone = null; drawMem(); return load(); } };
   }
   root.Chat = { create };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
