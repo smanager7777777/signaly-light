@@ -34,8 +34,9 @@ function create(o) {
   async function pump() { if (busy || !line.length) return; const j = busy = line.shift(); clearTimeout(idle); try { j.res(await j.fn()); } catch (e) { j.rej(e); } busy = null; clearTimeout(idle); idle = setTimeout(() => { if (p && !busy) p.kill(); }, 8 * 60000); pump(); }
   // ---------- готовые фразы ----------
   const fileOf = (st, t) => path.join(at('ready'), st, hash(t) + '.pcm'), tidy = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim().slice(0, 600);
-  function ready(st, t) { try { const b = fs.readFileSync(fileOf(st, t)), sr = b.readUInt32LE(0); return b.length > 200 ? { pcm: b.subarray(4), sr, sec: (b.length - 4) / 2 / sr, ready: true } : null; } catch (e) { return null; } }
-  function store(st, t, pcm, sr) { try { const f = fileOf(st, t), h = Buffer.alloc(4); h.writeUInt32LE(sr); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', Buffer.concat([h, pcm])); fs.renameSync(f + '.tmp', f); } catch (e) { /* диск полон — фраза просто не сохранится */ } }
+  function ready(st, t) { try { const b = fs.readFileSync(fileOf(st, t)), sr = b.readUInt32LE(0), n = b.readUInt32LE(4); return n && b.length === 8 + n * 2 ? { pcm: b.subarray(8), sr, sec: n / sr, ready: true } : null; } catch (e) { return null; } }
+  // без переименования: антивирус Windows держит новый файл; недописанный узнаётся по длине
+  function store(st, t, pcm, sr) { try { const f = fileOf(st, t), h = Buffer.alloc(8); h.writeUInt32LE(sr); h.writeUInt32LE(pcm.length >> 1, 4); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Buffer.concat([h, pcm])); } catch (e) { /* диск полон — фраза просто не сохранится */ } }
   function make(t, set, look, first) {
     const st = stamp(set), old = !look && ready(st, t); if (old) return Promise.resolve(old);
     return job(async () => {
@@ -65,7 +66,7 @@ function create(o) {
     async attach(paths) {
       const by = {}; for (const q of paths) { const e = path.extname(q).toLowerCase().slice(1); if (e !== 'pth' && e !== 'index') throw oops('«' + path.basename(q) + '» — не .pth и не .index'); by[e] = q; } const old = own(); if (!by.pth && !by.index) throw oops('Файлы не выбраны'); if (!by.pth && !old.pth) throw oops('Сначала подключите файл .pth: .index работает только вместе с ним');
       const r = await job(() => ask({ cmd: 'look', pth: by.pth, index: by.index }), true), v = r.pth || old.pth; if (r.index && r.index.d !== v.dim) throw oops('Файл .index от другого голоса или другой версии RVC: у него ' + r.index.d + ' черт, а у .pth — ' + v.dim);
-      await drop(); fs.mkdirSync(o.root, { recursive: true }); const files = r.pth ? {} : Object.assign({}, old); for (const k of ['pth', 'index']) if (r[k]) { const to = 'moy-golos.' + k; await fs.promises.copyFile(by[k], at(to + '.tmp')); fs.rmSync(at(to), { force: true }); fs.renameSync(at(to + '.tmp'), at(to)); files[k] = Object.assign({ name: path.basename(by[k]), file: to }, r[k]); }
+      await drop(); fs.mkdirSync(o.root, { recursive: true }); const files = r.pth ? {} : Object.assign({}, old); for (const k of ['pth', 'index']) if (r[k]) { const to = 'moy-golos.' + k; if (path.resolve(by[k]) !== at(to)) { fs.rmSync(at(to), { force: true, maxRetries: 5, retryDelay: 200 }); await fs.promises.copyFile(by[k], at(to)); } files[k] = Object.assign({ name: path.basename(by[k]), file: to }, r[k]); }
       if (!files.index) fs.rmSync(at('moy-golos.index'), { force: true }); keep({ files, like: null }); prepare(); return api.info();
     },
     async detach(what) { await drop(); const f = Object.assign({}, cfg().files); for (const k of what === 'index' ? ['index'] : ['pth', 'index']) { fs.rmSync(at('moy-golos.' + k), { force: true }); delete f[k]; } keep({ files: f, like: null }); prepare(); return api.info(); },
