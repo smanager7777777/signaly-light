@@ -259,8 +259,8 @@
   }
   // то же — вслух: коротко, название темы или режима вперёд цифр
   function speak(o) {
-    const up = (s) => s.charAt(0).toUpperCase() + s.slice(1), and = (l) => (l.length > 1 ? l.slice(0, -1).join(', ') + ' и ' + l[l.length - 1] : l[0]), uniq = (l) => l.map(nameOf).filter((x, i, q) => q.indexOf(x) === i); if (!o || o.do !== 'look') return tell(o) + '.'; if (o.name || o.pic) return up(String(o.name || o.pic).replace(/ \+ /g, ' и ')) + '.';
-    const p = []; if (o.colors) p.push(and(uniq(o.colors))); if (o.add) p.push('добавляю ' + and(uniq(o.add))); if (o.drop) p.push('убираю ' + and(uniq(o.drop))); if (o.shift) p.push({ warm: 'теплее', cool: 'холоднее', soft: 'нежнее', vivid: 'насыщеннее' }[o.shift]); if (o.mode && o.modeName) p.push('режим «' + o.modeName + '»'); else if (o.scene) p.push('режим «' + SCENES[o.scene][0] + '»'); else if (o.music != null) p.push(o.music ? 'под музыку' : 'без музыки');
+    const up = (s) => s.charAt(0).toUpperCase() + s.slice(1), and = (l) => (l.length > 1 ? l.slice(0, -1).join(', ') + ' и ' + l[l.length - 1] : l[0]), uniq = (l) => l.map(nameOf).filter((x, i, q) => q.indexOf(x) === i); if (!o || o.do !== 'look') return tell(o) + '.'; if (o.mode && o.name) return 'Режим «' + o.name + '».'; if (o.name || o.pic) return up(String(o.name || o.pic).replace(/ \+ /g, ' и ')) + '.';
+    const p = []; if (o.colors) p.push(and(uniq(o.colors))); if (o.add) p.push('добавляю ' + and(uniq(o.add))); if (o.drop) p.push('убираю ' + and(uniq(o.drop))); if (o.shift) p.push({ warm: 'теплее', cool: 'холоднее', soft: 'нежнее', vivid: 'насыщеннее' }[o.shift]); if (o.scene) p.push('режим «' + SCENES[o.scene][0] + '»'); else if (o.music != null) p.push(o.music ? 'под музыку' : 'без музыки');
     if (o.bri != null) p.push('яркость ' + o.bri + ' %'); if (o.briBy) p.push(o.briBy > 0 ? 'ярче' : 'темнее'); if (o.speed != null) p.push(o.speed < 30 ? 'медленно' : o.speed > 65 ? 'быстро' : 'не спеша'); if (o.speedBy) p.push(o.speedBy > 0 ? 'быстрее' : 'медленнее'); return up(p.join(', ') || 'готово') + '.';
   }
   // частые ответы — их голос готовит заранее (windows/say.js); names — свои режимы

@@ -40,6 +40,8 @@
 
 **Голос** (микрофон на пульте и на экране «Музыка»): «сделай как в лесу на рассвете», «ярче», «следующий трек», «включи плейлист Вечерний», «сохрани как Мой закат» — подробнее ниже.
 
+**Голос помощника:** короткий звук «поняла» / «не поняла» и ответ вслух — что сделано. Говорит готовый русский голос или ваш собственный: файлы RVC (`.pth` и `.index` из Applio) подключаются на компьютере и никуда не отправляются. Высота, сила черт, защита согласных и остальное — ползунками с пояснением и «По умолчанию»; «Послушать» даёт отчёт, «Подобрать под мой голос» сверяется с вашей записью. На телефоне те же настройки: считает ноутбук, звучит динамик, колонка Bluetooth или ноутбук.
+
 **Пакеты `.svetpack`** — один файл для компьютера и телефона: сценарии, их звук, розетки, быстрые сцены. Открывается двойным щелчком (Windows) или «Открыть в…» (Android). С компьютера на телефон по Wi-Fi: на телефоне «Получить с компьютера», на компьютере «Раздать на телефон…».
 
 **Только Windows:** автозапуск (выключается в «Настройках»), ежедневные копии библиотеки за 14 дней — `%APPDATA%\Свет\backup`.
@@ -63,6 +65,7 @@
 | `fx.js`, `presets.js`, `director.js` | движок реакций, готовые наборы, режиссёр |
 | `stream.js`, `musicplay.js` | поток на светодиоды (DRGB/DDP), часы звука и показ |
 | `musiclib.js`, `toscene.js` | треки, плейлисты, порядок, наборы и пакет; музыка → сценарий |
+| `voice.js`, `voice-host.js`, `talk.js`, `say-host.js`, `speak.js` | голос: команды, микрофон, словарь, ответы вслух |
 | `music-ui.js`, `music-lists.js`, `music-ai.js` | экран «Музыка»: разделы; плейлисты и очередь; нейросеть |
 | `windows/` | Electron: `main.js`, `preload.js`, `mdns.js`, `send.js`, `ai-core.js`, `ai-proc.js` |
 | `android/` | Capacitor: `native/…/SvetPlugin.java` (мост), `PackServer.java` (приём пакета), `PlayService.java` (показ со свёрнутым приложением) |
@@ -114,14 +117,32 @@
 
 Меры: `node tests/talk.js` (словарь, проверка ответов, связь), `tests/voice-smoke.mjs` (экран на заглушке), `tests/voice-app.mjs` (программа с выдуманным микрофоном), `tests/android-smoke.mjs` (телефон: микрофон, точная модель из файла, связь с ноутбуком), ветка `talk-*` — языковые модели на всех фразах (`tests/phrases*.json`).
 
+### Голос помощника
+Текст → русская речь → голос автора → звук. Считает программа на компьютере, на процессоре: без видеокарты, Python и интернета. Две секунды речи — примерно за секунду на четырёх ядрах; частые ответы готовятся заранее и звучат сразу.
+
+- `windows/say.js` — настройки, файлы голоса, готовые фразы, очередь; `windows/say-proc.js` — отдельный процесс счёта: `silero.js` (речь и ударения), `rvc.js` (превращение голоса), `rvc-net.js` (сеть из `.pth` → ONNX), `rvc-files.js` (чтение `.pth` и `.index` без выполнения чужого кода), `say-text.js` (числа и сокращения — словами).
+- Страницы: `say-host.js` (мост и звук), `speak.js` (звуки, ответы, настройки, отчёт). Телефон просит фразу у ноутбука той же связью, что и свободные фразы (`VoiceLink.java`), играет её `Speaker.java`. Пока помощник говорит, микрофон его не слышит, музыка тише.
+- Голос из файлов: RVC v1 и v2, 32/40/48 кГц, HiFi-GAN; слух — ContentVec (в Applio — Embedder Model). Файлы голоса в пакеты, релизы и репозиторий не попадают.
+- Модели — файл «Голос помощника» (релиз `models-1`, 0,65 ГБ), собирает `tools/models_say.py`:
+
+| Что | Для чего | Условия |
+|---|---|---|
+| [Silero TTS](https://github.com/snakers4/silero-models) v5.6, перевод в [ONNX](https://github.com/some1-in-here/silero-tts-onnx) | русская речь, женские и мужской голоса | CC BY-NC-SA 4.0 — **некоммерческое использование** |
+| [silero-stress](https://github.com/snakers4/silero-stress) | ударения, омографы, «ё» | MIT |
+| [RVC](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI), [ContentVec](https://github.com/auspicious3000/contentvec) | превращение голоса: порядок счёта и «слух» | MIT |
+| RMVPE ([код](https://github.com/Dream-High/RMVPE), веса — RVC-Project), [CREPE](https://github.com/maxrmorrison/torchcrepe) | высота голоса | Apache-2.0, веса — MIT; MIT |
+| [CAM++](https://github.com/modelscope/3D-Speaker), 3D-Speaker | сходство с записью | Apache-2.0 |
+
+Меры: `node tests/say.js` (файлы, сеть против прямого счёта, очередь, подбор), `tests/speak-smoke.mjs` (экран), `tests/say-app.mjs` (программа целиком), ветка `say-…` — `tests/say-real.js` на пяти свободных голосах RVC: распознавание понимает речь после превращения, высота — та, что просили, результаты из разных женских голосов — один человек (сходство 0,82–0,91 против 0,27–0,48 до превращения).
+
 ## Проверки и сборка
 ```
 node tools/check.mjs                         # синтаксис
-for t in unit core plug audio app net colors music ledbar; do node tests/$t.js; done
+for t in unit core plug audio app net colors music ledbar say; do node tests/$t.js; done
 node tests/measure.js                       # таблица точности разбора на выдуманных треках (tests/tracks.js)
 # настоящая музыка (RWC Music Database, CC BY-NC 4.0; M. Goto, AIST): ветка real-* → журнал сборки; python3 tests/real-score.py, node tests/real-tune.js
 node tools/build.mjs [версия]                # страницы → dist/, windows/www, android/www
-for t in ui pult editor mini phone sound colors music bars; do node tests/$t-smoke.mjs [Chrome] dist; done   # нужен LANG=C.UTF-8
+for t in ui pult editor mini phone sound colors music bars speak; do node tests/$t-smoke.mjs [Chrome] dist; done   # нужен LANG=C.UTF-8
 node tests/ai-time.js windows/models 240      # сколько идёт разбор, по шагам
 node tests/windows-smoke.mjs <Svet.exe>      # или: <electron> windows
 node tests/android-smoke.mjs <APK>           # отладочный APK, adb

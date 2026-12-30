@@ -7,7 +7,8 @@
  */
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const VOICES = { f: { xenia: 'Ксения', kseniya: 'Ксения, звонче', baya: 'Байя' }, m: { aidar: 'Айдар', eugene: 'Евгений' } }, F0 = ['rmvpe', 'crepe', 'simple'];
+// «Евгений» не взят: 84 Гц — слишком низко, после превращения в женский голос распознавание теряет до половины слов (мера Свет-15)
+const VOICES = { f: { xenia: 'Ксения', kseniya: 'Ксения, звонче', baya: 'Байя' }, m: { aidar: 'Айдар' } }, F0 = ['rmvpe', 'crepe', 'simple'];
 const RVC = { pitch: 0, search: 0.75, protect: 0.33, env: 1, f0: 'rmvpe' }, DEF = { on: true, who: 'f', f: Object.assign({ name: 'xenia', rate: 1 }, RVC), m: Object.assign({ name: 'aidar', rate: 1 }, RVC, { pitch: 9 }) };
 const lim = (v, a, b, d, k) => (v == null || !isFinite(+v) ? d : Math.round(Math.min(b, Math.max(a, +v)) * k) / k);
 // только допустимые значения; чего нет — по умолчанию
@@ -53,7 +54,9 @@ function create(o) {
   async function drop() { clearTimeout(soon); line.splice(0).forEach((j) => j.rej(new Error('отменено'))); const q = p; p = null; opened = ''; if (q) await Promise.race([new Promise((r) => { q.once('exit', r); q.kill(); }), new Promise((r) => setTimeout(r, 3000))]); }
   const file = (f) => f && { name: f.name, sr: f.sr, version: f.version, epoch: f.epoch, embedder: f.embedder, voice: f.voice, mb: f.mb, n: f.n };
   const api = {
-    has, norm, drop, stamp: () => stamp(), warm() { if (has() && !busy) job(() => open(cfg().set), true).catch((e) => { err = e.message; }); }, ready: (t) => !!ready(stamp(), tidy(t)),
+    has, norm, drop, stamp: () => stamp(), 
+    // открыли голос — загрузить модели, пока человек говорит: первая фраза не ждёт
+    warm() { if (!has() || p || busy) return; job(async () => { const s = cfg().set, g = s[s.who], v = await open(s); await ask({ cmd: 'say', text: 'Да.', set: { name: g.name, rate: 1, rvc: v ? { pitch: g.pitch, search: g.search, protect: g.protect, env: g.env, f0: g.f0 } : null } }); }, true).catch((e) => { err = e.message; }); }, ready: (t) => !!ready(stamp(), tidy(t)),
     info() { const c = cfg(), f = own(); return { has: has(), set: c.set, at: c.at, def: norm(null), voices: VOICES, files: { pth: file(f.pth), index: file(f.index) }, me: c.me && { f0: c.me.f0, at: c.me.at, id: !!c.me.id }, like: c.like, common: all().length, left: has() ? left() : all().length, err }; },
     // when — когда поменяли на телефоне: правка старше здешней не затирает её
     set(x, when) { const c = cfg(); if (when && when < c.at) return api.info(); keep({ set: merge(c.set, x), at: when || Date.now(), like: null }); prepare(); return api.info(); },
