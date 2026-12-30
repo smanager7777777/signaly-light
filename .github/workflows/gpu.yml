@@ -34,14 +34,12 @@ jobs:
         timeout-minutes: 50
         run: |
           B=windows/node_modules/onnxruntime-node/bin/napi-v6/win32/x64; X=1,256,156,476; S="s0=w/s0.bin=1,64,867,476;s1=w/s1.bin=1,128,368,476;s2=w/s2.bin=$X"
-          for v in "как есть|fine/muzyka" "правленая|w/fix"; do N="${v%|*}"; D="${v#*|}"
-            echo "a $N|$D/scnet_a.onnx|99|1|spec=w/spec.bin=1,4,2049,476|x=w/x0.bin;s0=w/s0.bin;s1=w/s1.bin;s2=w/s2.bin"
-            echo "b0 $N|$D/scnet_b0.onnx|99|1|x=w/x0.bin=$X|y=w/x1.bin"; done > list.txt
-          echo "c|fine/muzyka/scnet_c.onnx|99|1|x=w/x4.bin=$X;$S|stems=w/stems.bin" >> list.txt
-          echo "a без слияния|fine/muzyka/scnet_a.onnx|0|0|spec=w/spec.bin=1,4,2049,476|x=w/x0.bin" >> list.txt
-          echo "b0 без слияния|fine/muzyka/scnet_b0.onnx|0|0|x=w/x0.bin=$X|y=w/x1.bin" >> list.txt
-          CUTS=24 python tests/gpu/cuts.py fine/muzyka/scnet_b0.onnx w/x0.bin $X w/cuts b0 >> list.txt
-          CUTS=40 python tests/gpu/cuts.py fine/muzyka/scnet_a.onnx w/spec.bin 1,4,2049,476 w/cuts a >> list.txt
+          one() { # имя | файл | оптимизация | слияние
+            case "$2" in *scnet_a*) IO="spec=w/spec.bin=1,4,2049,476|x=w/x0.bin;s0=w/s0.bin;s1=w/s1.bin;s2=w/s2.bin";; *scnet_c*) IO="x=w/x4.bin=$X;$S|stems=w/stems.bin";; *muq*) IO="h=w/h.bin=1,750,1024|emb=w/emb.bin";; *) IO="x=w/x0.bin=$X|y=w/x1.bin";; esac; echo "$1|$2|$3|$4|$IO"; }
+          : > list.txt; for v in ${WAYS:-99,0 0,1 1,1 99,1}; do one "a $v" w/fix/scnet_a.onnx ${v/,/ } >> list.txt; done
+          for v in 99,0 0,1; do one "c $v" w/fix/scnet_c.onnx ${v/,/ } >> list.txt; done
+          one "muq_b 99,0" fine/muzyka/muq_b.onnx 99 0 >> list.txt; one "muq_b 99,1" fine/muzyka/muq_b.onnx 99 1 >> list.txt; one "b0 99,0" w/fix/scnet_b0.onnx 99 0 >> list.txt
+          if [ -n "$CUTS" ]; then CUTS=24 python tests/gpu/cuts.py fine/muzyka/scnet_b0.onnx w/x0.bin $X w/cuts b0 >> list.txt; CUTS=40 python tests/gpu/cuts.py fine/muzyka/scnet_a.onnx w/spec.bin 1,4,2049,476 w/cuts a >> list.txt; fi # каждый слой отдельно: CUTS=1
           ./warp.exe "$(cygpath -wa $B)" list.txt | sed 's/^/gpu: /'
   # WebGPU — той же программной видеокартой: кнопка «Проверить видеокарту» без программы
   webgpu:
