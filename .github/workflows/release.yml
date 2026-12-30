@@ -200,6 +200,7 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
+          profile: ${{ endsWith(github.ref_name, '-bar') && 'pixel_6' || '' }} # droid-…-bar — экран настоящего телефона: вырез камеры, кнопки и жесты Android
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |

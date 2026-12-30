@@ -99,10 +99,10 @@
       // лента — между вырезами; под вырезом (камера сбоку, телефон лёжа) — продолжение крайнего светодиода
       const w0 = Math.max(1, W - L - R); if (L) x.drawImage(off, 0, 0, 1, S, 0, 0, L + 1, S); if (R) x.drawImage(off, m - 1, 0, 1, S, W - R - 1, 0, R + 1, S); x.drawImage(off, 0, 0, m, S, L, 0, w0, S);
     }
-    let next = 0;
+    let next = 0, shot = 0, lag = 16; // телефон не успевает — полоса рисуется вдвое реже: поток на ленту важнее
     function tick() {
-      root.requestAnimationFrame(tick); const t = now(); if (t < next || !S || stat.pause) return;
-      const p = get(t), key = p ? (p.moves ? '' : sig) : 'нет'; next = t + (p && p.moves ? 32 : 90) - 4;
+      root.requestAnimationFrame(tick); const t = now(); if (shot) lag += (Math.min(120, t - shot) - lag) * 0.04; shot = t; if (t < next || !S || stat.pause) return;
+      const p = get(t), key = p ? (p.moves ? '' : sig) : 'нет'; next = t + (p && p.moves ? (lag > 21 ? 66 : 32) : 90) - 4;
       if (p) was = p.rgb; else was = null;
       if (key && key === drawn) return; drawn = key; paint(p);
     }

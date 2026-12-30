@@ -82,7 +82,7 @@
     let started = false; const jobs = []; let job = null; // очередь разбора: {key, p, what, stop}
     function renderList() {
       lists.render(); const q = left(); $('qStop').style.display = q ? '' : 'none'; $('navQ').textContent = q; $('navQ').classList.toggle('hide', !q);
-      $('empty').style.display = cur || live ? 'none' : ''; if (started) renderAi();
+      $('empty').style.display = cur || live || amb ? 'none' : ''; if (started) renderAi();
     }
     async function removeTrack(key) { dropJob(key); if (pc) pc.cancel(key); if (cur && cur.key === key) { stopAudio(); cur = null; show.set({ score: null }); dirty = true; renderOpts(); renderInfo(); } await lib.remove(key); lists.sync(); renderList(); }
     // окошко поверх экрана: заголовок, содержимое, «Готово»
