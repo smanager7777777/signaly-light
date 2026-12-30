@@ -18,6 +18,9 @@ function head(file) {
   } finally { fs.closeSync(fd); }
 }
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; } };
+// только что записанные гигабайты проверяет антивирус: Windows несколько секунд не даёт переименовать папку (EPERM, EBUSY) — ждать до минуты
+const LOCKED = ['EPERM', 'EBUSY', 'EACCES'];
+async function move(a, b, ms) { const end = Date.now() + (ms || 60000); for (;;) { try { fs.renameSync(a, b); return; } catch (e) { if (!LOCKED.includes(e.code) || Date.now() > end) throw e; await new Promise((r) => setTimeout(r, 500)); } } }
 function create(o) {
   const root = () => o.root(), good = (d) => { const p = readJson(path.join(d, 'pack.json')); if (!p) return null; try { return p.files.every((f) => fs.statSync(path.join(d, f.n)).size === f.size) ? p : null; } catch (e) { return null; } };
   const fileSha = (p, tick) => new Promise((res, rej) => { const h = crypto.createHash('sha256'); fs.createReadStream(p, { highWaterMark: 4 << 20 }).on('data', (b) => { h.update(b); tick(b.length); }).on('end', () => res(h.digest('hex'))).on('error', rej); });
@@ -47,7 +50,7 @@ function create(o) {
         const miss = Array.from({ length: mine[0].parts }, (_, i) => i + 1).filter((p) => !st.got.includes(p)); if (miss.length) { out.need.push({ id, name: mine[0].name, parts: miss, of: mine[0].parts }); continue; }
         const list = mine[0].files.map((f) => ({ n: f.n, size: f.size, sha: f.sha })); // в описании каждой части — все файлы набора
         for (const f of list) if ((await fileSha(path.join(tmp, f.n), tick)) !== f.sha) { fs.rmSync(tmp, { recursive: true, force: true }); throw new Error('модель не сошлась с отпечатком: ' + f.n + '. Скачайте файлы ещё раз'); }
-        fs.rmSync(path.join(tmp, 'state.json'), { force: true }); fs.writeFileSync(path.join(tmp, 'pack.json'), JSON.stringify({ id, name: mine[0].name, v, files: list })); const d = path.join(root(), id); fs.rmSync(d, { recursive: true, force: true }); fs.renameSync(tmp, d); out.done.push({ id, name: mine[0].name, v });
+        fs.rmSync(path.join(tmp, 'state.json'), { force: true }); fs.writeFileSync(path.join(tmp, 'pack.json'), JSON.stringify({ id, name: mine[0].name, v, files: list })); const d = path.join(root(), id); fs.rmSync(d, { recursive: true, force: true }); await move(tmp, d).catch((e) => { fs.writeFileSync(path.join(tmp, 'state.json'), JSON.stringify(st)); throw new Error('Windows не отдаёт файлы модели — обычно их ещё проверяет антивирус. Подождите минуту и выберите файл снова (' + (e.code || e.message) + ')'); }); out.done.push({ id, name: mine[0].name, v });
       }
       if (progress) progress(1); return out;
     },
