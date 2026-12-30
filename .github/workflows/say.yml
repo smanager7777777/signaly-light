@@ -11,6 +11,7 @@ env:
 jobs:
   say:
     runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { voice: "${{ fromJSON(endsWith(github.ref_name, '-short') && '[\"kikiV1\",\"youzhanv2-xi\",\"zhanzhanv2-xi\"]' || '[\"все\"]') }}" } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -32,10 +33,6 @@ jobs:
           while read -r S P; do D="/tmp/v/$(basename "$(dirname "$P")")"; mkdir -p "$D"; curl -sSfL --retry 3 -o "$D/$(basename "$P")" "$H/licyk/rvc-model/resolve/main/$P"; done < <(grep -E '\.(pth|index)$' /tmp/list | head -${VOICES:-12})
           curl -sSfL "$H/licyk/rvc-model/raw/main/README.md" | head -120
           node tools/voice.mjs linux; mkdir -p /tmp/s && cd /tmp/s && npm init -y > /dev/null && npm i sherpa-onnx-node@2.0.3 > /dev/null; cd "$GITHUB_WORKSPACE/windows" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null
-      - uses: actions/upload-artifact@v4
-        with: { name: say, path: say, compression-level: 0, retention-days: 2 }
-      - uses: actions/upload-artifact@v4
-        with: { name: voices, path: /tmp/v, compression-level: 0, retention-days: 2 }
       - name: Счёт
-        env: { ONLY: "${{ endsWith(github.ref_name, '-short') && 'short' || '' }}" } # say-…-short — только частые ответы
+        env: { ONLY: "${{ endsWith(github.ref_name, '-short') && 'short' || '' }}", VOICE: "${{ matrix.voice }}" } # say-…-short — только частые ответы
         run: LD_LIBRARY_PATH=/tmp/s/node_modules/sherpa-onnx-linux-x64 SVET_VOICE=windows/voice SVET_SPK=say/who.onnx node tests/say-real.js say /tmp/v /tmp/s/node_modules 2>&1 | grep -v 'resampler\|sample_rate\|^$'
