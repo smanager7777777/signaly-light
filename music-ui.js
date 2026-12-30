@@ -26,6 +26,8 @@
     let udp = Host.udp, finder = null;
     if (MOCK) { const f = WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }); fleet.setFetch(f); root.__mockFetch = f; udp = /[?&]noudp\b/.test(location.search) ? null : f.udp; }
     const show = MusicPlay.createShow({ fleet, udp });
+    // слои поверх света (overlay.js): играет «Музыка» — кладёт их она, иначе — отдельный вывод поверх цвета, эффекта или сценария
+    const layers = Overlay.createLayers(), over = Overlay.createOver({ fleet, udp, show, layers, calm: () => !!LS.get('lamp.calm', false), peer: (ip) => { try { const p = root.parent !== root && root.parent.__pult, d = p && p.fleet.get(ip); return d && d.client; } catch (e) { return null; } } }); show.over(layers);
     const UI = Object.assign({ vol: 80, auto: true, xfade: true, sec: 'play', tab: 'tune', stripMode: 'same', strips: [], offs: {} }, LS.get('music.ui', {}));
     const saveUI = () => LS.set('music.ui', UI);
     // раздел (С-106): play — играть, light — свет, tracks — треки; tab — вкладка внутри «Света»
@@ -493,10 +495,13 @@
     function light(v, x) { tail = null; if (v) { Host.bus({ type: 'take' }, 'music'); } show.light(v, x); UI.light = !!v; saveUI(); renderLight(); awake(); }
     $('lightOn').onclick = $('miniLight').onclick = () => light(!show.wanted);
     show.on((t, d) => { if (t === 'override') { UI.light = false; saveUI(); tip('На «' + fleet.name(d) + '» управление взяло другое устройство (аварийная кнопка или показ) — музыка света остановлена', true); renderLight(); awake(); } else renderLight(); });
-    Host.onBus((m) => { if (!m) return; if (m.type === 'voice') { LS.set('voice.ask', 0); if (voice) voice.press(); return; } if (m.type === 'stop' || m.type === 'take') { if (show.wanted) { light(false, { quiet: m.type === 'stop' }); tip(m.type === 'stop' ? 'Нажата аварийная кнопка — музыка света остановлена' : 'На пульте начался показ — музыка света остановлена'); } } }, 'music');
-    async function blast(kind) {
+    Host.onBus((m) => { if (!m) return; if (m.type === 'voice') { LS.set('voice.ask', 0); if (voice) voice.press(); return; } if (m.type === 'stop') { noLamp(false); setTimeout(() => over.mark(), 700); } if (m.type === 'stop' || m.type === 'take') { if (show.wanted) { light(false, { quiet: m.type === 'stop' }); tip(m.type === 'stop' ? 'Нажата аварийная кнопка — музыка света остановлена' : 'На пульте начался показ — музыка света остановлена'); } } }, 'music');
+    // аварийная кнопка: слои убрать сразу; calm — погасили голосом, тогда на время ответа загораться можно (если так настроено)
+    const noLamp = (calm) => { over.kill(); over.alarm.reset(); LS.set('lamp.calm', calm); };
+    async function blast(kind, calm) {
+      noLamp(!!calm);
       if (finder) finder.stop(); light(false, { quiet: true }); Host.bus({ type: 'stop' }, 'music'); const rgb = Wled.hexToRgb ? Wled.hexToRgb(LS.get('emColor', '#ffdbba')) : [255, 219, 186], bri = Math.max(1, Math.round(+LS.get('emBri', 80) * 255 / 100));
-      const r = await fleet.broadcast(kind === 'on' ? (d, c) => Fleet.emergencyBody(c, rgb || [255, 219, 186], bri) : (d, c) => Fleet.blackoutBody(c), { tries: 20, retry: 1500 }); const bad = r.filter((x) => !x.ok).length; tip((kind === 'on' ? 'Аварийный свет включён' : 'Всё погашено') + (bad ? ', но ' + bad + ' контроллер не ответил' : ''), !!bad);
+      const r = await fleet.broadcast(kind === 'on' ? (d, c) => Fleet.emergencyBody(c, rgb || [255, 219, 186], bri) : (d, c) => Fleet.blackoutBody(c), { tries: 20, retry: 1500 }); over.mark(); const bad = r.filter((x) => !x.ok).length; tip((kind === 'on' ? 'Аварийный свет включён' : 'Всё погашено') + (bad ? ', но ' + bad + ' контроллер не ответил' : ''), !!bad);
     }
     $('emOn').onclick = () => blast('on'); $('emOff').onclick = () => blast('off');
 
@@ -528,7 +533,7 @@
       async run(o2) {
         const d = o2.do; if (d === 'look') return runLook(o2);
         if (d === 'on') { if (show.wanted) return { say: 'Свет уже включён' }; if (hasMusic() || (cur && playing())) light(true); else startAmb(); return null; }
-        if (d === 'off') { if (amb) stopAmb(true); await blast('off'); return { say: 'Погасила свет' }; }
+        if (d === 'off') { if (amb) stopAmb(true); await blast('off', true); return { say: 'Погасила свет' }; }
         if (d === 'vol') { if (live) return { bad: 'Сейчас слышен звук другой программы — его громкость меняется в Windows.' }; const was = UI.vol; setVol(o2.to != null ? o2.to : was + o2.by); return UI.vol === was ? { say: was >= 100 ? 'Громче музыку уже не сделать.' : was <= 0 ? 'Музыка и так без звука.' : 'Громкость музыки и так ' + was + ' %.' } : { say: o2.to != null ? Talk.speak({ do: 'vol', to: UI.vol }) : Talk.speak(o2), show: 'Музыка ' + (UI.vol > was ? 'громче' : 'тише') + ': ' + was + ' → ' + UI.vol + ' %' }; }
         if (d === 'next' || d === 'prev') { if (!lib.tracks.length) return { bad: 'Треков пока нет — добавьте музыку.' }; step1(d === 'next' ? 1 : -1); return null; }
         if (d === 'play') { if (!lib.tracks.length) return { bad: 'Треков пока нет — добавьте музыку.' }; if (!cur) lists.play(); else await resume(); return null; }
@@ -544,7 +549,8 @@
       // тише, пока слушаем (да/нет) или пока говорит помощник (0…1, мс): побеждает тот, кому нужнее тишина
       duck(v, ms) { quiet[typeof v === 'number' ? 'say' : 'mic'] = typeof v === 'number' ? v : v ? 0.15 : 1; if (hall) { hall.gain.cancelScheduledValues(0); hall.gain.setTargetAtTime(Math.min(quiet.say, quiet.mic), ctx.currentTime, (ms || 240) / 3000); } },
     };
-    const speak = root.Speak && Host.say ? root.Speak.create({ Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)).concat(root.ChatAi.common()) }) : null;
+    const lamp = VoiceLight.create({ store, over, layers, music: () => show.wanted && hasMusic(), lag: () => show.lagMs(), shift: () => (Host.kind === 'android' ? 0 : off()), phone: Host.kind === 'android', example: () => (speak ? speak.example() : lamp.demo()) });
+    const speak = root.Speak && Host.say ? root.Speak.create({ lamp, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)).concat(root.ChatAi.common()) }) : null;
     const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip, speak }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
 
     // ---------- совпадение: щелчок и вспышка ----------
@@ -599,6 +605,7 @@
     // свет — по таймеру (идёт и когда окно свёрнуто), экран — по кадрам
     const now0 = () => (live ? live.t : amb ? ambT() : lightAt());
     function beat() {
+      over.tick();
       if (xf) xfTick();
       if (show.wanted) { const g = tailGain(), idle = !live && !amb && !playing() && !calOn; show.frame(now0(), g != null ? g : idle ? 0.35 * xfGain() : xfGain()); }
       if (!live && !calOn && cur && playing() && UI.auto && UI.xfade && !xf && aud().duration > 30 && aud().duration - aud().currentTime < XF / 1000 + 0.1) crossfade();
@@ -628,7 +635,7 @@
       started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {}); if (ai && models) { models.on(renderAi); models.refresh(); }
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
       if (voice && Date.now() - LS.get('voice.ask', 0) < 15000) { LS.set('voice.ask', 0); voice.press(); } // микрофон нажали на пульте
-      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, pc, enqueue, get live() { return live; }, get amb() { return amb; }, startAmb, stopAmb, ambSet, speak, voice, voiceApi, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
+      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, pc, enqueue, get live() { return live; }, get amb() { return amb; }, startAmb, stopAmb, ambSet, speak, voice, voiceApi, lamp, layers, over, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
     })();
     // компьютер: что он сейчас делает для телефона
     function renderTel() {

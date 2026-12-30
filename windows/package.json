@@ -50,6 +50,7 @@
       "talk-ai.js",
       "chat-ai.js",
       "memory.js",
+      "wave.js",
       "mem-file.js",
       "analyze.js",
       "score.js",

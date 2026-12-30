@@ -24,20 +24,21 @@
   const hex = (c) => '#' + [0, 1, 2].map((i) => clamp(Math.round((c && c[i]) || 0), 0, 255).toString(16).padStart(2, '0')).join('');
 
   // состояние WLED → что горит: o = {state, n, t, names (названия эффектов по номерам), pixels(id)}
+  // gamma задана (overlay.js) — вместо экранных цветов линейный свет 0…1 без общей яркости: её контроллер добавит и к потоку
   // → {rgb: 3·n байт sRGB с учётом яркости, moves — картинка движется сама, unsure — точно знает только контроллер}
   function picture(o) {
-    const n = o.n, rgb = new Uint8ClampedArray(n * 3), st = o.state, r = { rgb, moves: false, unsure: false };
+    const n = o.n, G = o.gamma, rgb = G ? new Float32Array(n * 3) : new Uint8ClampedArray(n * 3), st = o.state, r = { rgb, moves: false, unsure: false };
     if (!st || st.on === false || !st.bri) return r;
     (st.seg || []).filter((s) => s && s.stop > s.start).sort((a, b) => a.id - b.id).forEach((s) => {
       const a = Math.max(0, s.start), z = Math.min(n, s.stop), len = s.stop - s.start, own = s.frz && o.pixels ? o.pixels(s.id) : null; if (z <= a) return;
       const name = o.names && o.names[s.fx], fx = !s.fx ? 'solid' : BY[name] || 'wled', on = s.on !== false && s.bri !== 0;
       // яркость на глаз: светодиод линейный, экран — нет
-      const k = on ? Math.pow(((s.bri == null ? 255 : s.bri) / 255) * (st.bri / 255), 1 / 2.2) : 0;
+      const k = !on ? 0 : G ? (s.bri == null ? 255 : s.bri) / 255 : Math.pow(((s.bri == null ? 255 : s.bri) / 255) * (st.bri / 255), 1 / 2.2);
       if (on && ((s.frz && (!own || own.length !== len)) || (!s.frz && fx !== 'solid' && (fx === 'wled' || s.pal)))) r.unsure = true;
       const v = s.mi ? Math.ceil(len / 2) : len, col = s.col || [];
       const c = !on ? null : own && own.length === len ? own : Render.fxColors({ fx: s.frz ? 'solid' : fx, c: [hex(col[0]), hex(col[1])], sx: s.sx == null ? 128 : s.sx, ix: s.ix == null ? 128 : s.ix }, v, o.t || 0, Render.seedOf(String(s.id)));
       if (on && !s.frz && fx !== 'solid') r.moves = true;
-      for (let g = a; g < z; g++) { let i = g - s.start; if (!own) { if (s.mi && i >= v) i = len - 1 - i; if (s.rev) i = v - 1 - i; } const q = c && c[i]; for (let j = 0; j < 3; j++) rgb[g * 3 + j] = q ? q[j] * k : 0; }
+      for (let g = a; g < z; g++) { let i = g - s.start; if (!own) { if (s.mi && i >= v) i = len - 1 - i; if (s.rev) i = v - 1 - i; } const q = c && c[i]; for (let j = 0; j < 3; j++) rgb[g * 3 + j] = !q ? 0 : G ? Math.pow(q[j] / 255, G) * k : q[j] * k; }
     });
     return r;
   }
@@ -64,8 +65,8 @@
 
     // что горит: {n, rgb, moves}; null — контроллера нет
     function get(t) {
-      const M = o.music && o.music(), f = M && M.show && M.show.shown && M.show.shown();
-      if (f) { stat.src = 'музыка'; sig = ''; last = calm = null; const rgb = new Uint8ClampedArray(f.n * 3); for (let i = 0; i < rgb.length; i++) rgb[i] = Stream.toSrgb(f.rgb[i]); return { n: f.n, rgb, moves: true }; }
+      const M = o.music && o.music(), f = M && ((M.show && M.show.shown && M.show.shown()) || (M.over && M.over.shown()));
+      if (f) { stat.src = M.over && M.over.on ? 'речь' : 'музыка'; sig = ''; last = calm = null; const rgb = new Uint8ClampedArray(f.n * 3); for (let i = 0; i < rgb.length; i++) rgb[i] = Stream.toSrgb(f.rgb[i]); return { n: f.n, rgb, moves: true }; }
       const d = o.fleet.selOnline()[0]; if (!d || !d.client) { stat.src = ''; sig = ''; last = calm = null; return null; }
       // «Музыка» шлёт свои команды сама (аварийный свет, «погаси» голосом): состояние — то, что новее
       const q = M && M.fleet && M.fleet.get(d.ip), c = q && q.client && q.client.stateAt > d.client.stateAt ? q.client : d.client, st = c.shown, n = Math.min(2000, c.count || d.client.count || 0); if (!st || !n) return null;

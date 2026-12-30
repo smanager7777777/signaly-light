@@ -42,10 +42,10 @@
       await act(ord, text, who, Date.now() - t0); return ord;
     }
     // ответ на настройку, память и вопрос «точно?»: что сделано, как вернуть
-    function note(r) { st.mode = 'idle'; st.who = ''; st.bad = !!r.bad; st.did = r.bad || r.say; st.noted = r.noted || null; if (r.back) push(r.back); if (r.show && chat) { st.view = 'mem'; open(true); chat.memory(ui.mem); } if (sp) { if (r.bad) sp.no(); else sp.ok(); sp.say(st.did); } draw(); }
+    function note(r) { st.mode = 'idle'; st.who = ''; st.bad = !!r.bad; st.did = r.bad || r.say; st.noted = r.noted || null; if (r.back) push(r.back); if (r.show && chat) { st.view = 'mem'; open(true); chat.memory(ui.mem); } if (sp) { if (r.bad) sp.no(); else sp.ok(); sp.say(st.did, { mood: r.bad ? 'miss' : 'done' }); } draw(); }
     const push = (fn) => { st.undo.push({ fn }); if (st.undo.length > 20) st.undo.shift(); };
     // настоящая беда: без роли, без сигналов, свет и музыку не трогать; говорит, даже если голос выключен в простом режиме
-    function serious(t) { st.mode = 'idle'; st.who = ''; st.bad = false; st.did = t; if (sp) sp.tell(root.ChatAi.parts(t)); draw(); }
+    function serious(t) { st.mode = 'idle'; st.who = ''; st.bad = false; st.did = t; if (sp) sp.tell(root.ChatAi.parts(t), { lamp: false }); draw(); }
     // беседа: → приказ света или {do: 'talk'}; не вышло — false, тогда отвечает словарь и малая модель
     async function converse(text, d, my, t0) {
       const undo = [], s = api.snap(), v0 = api.vol(), did = []; let done = '', look = null;
@@ -56,17 +56,17 @@
       else {
         if (r.alarm) { serious(r.say); return { do: 'talk' }; } if (r.light) await run(r.light); if (r.vol) await run(r.vol); if (my !== seq) return null;
         st.mode = 'idle'; st.bad = false; st.did = r.say; st.who = 'беседа' + (r.model ? ' (' + r.model.replace(/-(UD-)?I?Q\d.*$|\.gguf$/i, '') + (r.card ? ', видеокарта' : ', процессор') + ')' : ''); st.ms = Date.now() - t0; st.noted = r.noted || null; if (r.noted) undo.push(() => chat.drop(r.noted)); if (r.memErr) st.err = r.memErr;
-        if (sp) sp.tell(root.ChatAi.parts(r.say)).then((a) => (a && a.done ? a.done : null)).then(() => { if (/\?[»"]?$/.test(r.say) && my === seq && cfg.always) { st.armed = Date.now() + 10000; clearTimeout(armT); armT = setTimeout(draw, 10100); draw(); } }); // спросила сама — ответ ждёт без обращения
+        if (sp) sp.tell(root.ChatAi.parts(r.say), { mood: root.VoiceLight ? root.VoiceLight.mood({ say: r.say, heard: text, light: r.light }) : 'calm', lamp: done && d.order.do === 'off' ? false : undefined }).then((a) => (a && a.done ? a.done : null)).then(() => { if (/\?[»"]?$/.test(r.say) && my === seq && cfg.always) { st.armed = Date.now() + 10000; clearTimeout(armT); armT = setTimeout(draw, 10100); draw(); } }); // спросила сама — ответ ждёт без обращения
       }
       st.more = did.join(' · '); if (look) { if (text !== st.text) st.tried = []; st.text = text; st.last = look; st.tried.push(look); } if (undo.length) push(async () => { for (const f of undo.reverse()) await f(); }); if (st.undo.length) st.undo[st.undo.length - 1].look = !!look; draw(); return look || { do: 'talk' };
     }
     const act0 = (t) => { st.mode = 'idle'; st.bad = false; st.did = t; tell(true, ''); };
     // звук — сразу, как поняла; голос — следом: что сделано или почему нет
-    const tell = (good, t) => { if (!sp) return; if (good) sp.ok(); else sp.no(); if (t && (!chat || chat.cfg.simple)) sp.say(t); };
+    const tell = (good, t, lamp) => { if (!sp) return; if (good) sp.ok(); else sp.no(); if (t && (!chat || chat.cfg.simple)) sp.say(t, { mood: good ? 'done' : 'miss', lamp }); };
     async function act(ord, text, who, ms) {
       st.mode = 'idle'; st.who = who; st.ms = ms; if (!ord || ord.do === 'none') { tell(false, root.Talk.speak({ do: 'none' })); st.bad = true; st.did = 'Не поняла — свет не меняю.' + (V && st.info && !st.info.llm ? ' Попробуйте проще: цвет, «ярче», «закат», «следующий трек».' : ''); draw(); return; }
       const s = api.snap(), v0 = api.vol ? api.vol() : 0; let r = null; try { r = await api.run(ord); } catch (e) { r = { bad: e.message }; }
-      if (r && r.bad) { st.bad = true; st.did = r.bad; tell(false, r.bad); } else { tell(true, (r && r.say) || root.Talk.speak(ord)); st.did = (r && (r.show || r.say)) || say2(ord); if (ord.do === 'vol' && api.vol() !== v0) push(() => api.vol(v0)); if (ord.do === 'look') { st.undo.push({ fn: () => api.back(s), look: true }); if (st.undo.length > 20) st.undo.shift(); if (text !== st.text) st.tried = []; st.text = text; st.last = ord; st.tried.push(ord); } }
+      if (r && r.bad) { st.bad = true; st.did = r.bad; tell(false, r.bad); } else { tell(true, (r && r.say) || root.Talk.speak(ord), ord.do === 'off' ? false : undefined); st.did = (r && (r.show || r.say)) || say2(ord); if (ord.do === 'vol' && api.vol() !== v0) push(() => api.vol(v0)); if (ord.do === 'look') { st.undo.push({ fn: () => api.back(s), look: true }); if (st.undo.length > 20) st.undo.shift(); if (text !== st.text) st.tried = []; st.text = text; st.last = ord; st.tried.push(ord); } }
       draw();
     }
     async function other(text) {

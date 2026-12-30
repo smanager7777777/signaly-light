@@ -322,7 +322,7 @@
 
     // ---------- живой вид: один кадр того, что горит (ledbar.js) ----------
     // → {n, px}; undefined — не просили: идут команды (они главнее); null — канала нет или не ответил.
-    let want = null, peekWs = false;
+    let want = null, peekWs = false, gamma = 2.8; // гамма цветов контроллера (у WLED обычно 2,8; выключена — 1)
     function frame(b) { if (b[0] !== 76 || !want) return; const px = b.subarray(b[1] === 2 ? 4 : 2), w = want; w.end({ n: Math.floor(px.length / 3), px }); }
     function peek(ms) {
       if (want || busy || queue.length || livePend || clock() - cmdAt < 400) return Promise.resolve();
@@ -432,14 +432,14 @@
       get state() { return last; },
       // для полосы ленты: состояние с живыми командами, когда оно пришло, за сколько мс меняется свет, картинка «замороженных» участков
       get shown() { return liveSt || last; }, get stateAt() { return lastAt; }, get shiftMs() { return shift; }, pixels: (id) => pix[id] || null, peek, peekEnd,
-      get info() { return info; },
+      get info() { return info; }, get gamma() { return gamma; },
       live, liveInfo, liveClose,
       get effects() { return Object.assign({}, fx); },
       get count() { return count(); },
       async getInfo(t) { const j = await req('/json/info', undefined, t); if (isWledInfo(j)) info = j; return j; },
       async getState() { return remember(await req('/json/state')); },
       // настройки живого потока (stream.js): {en, mso, 'no-gc', timeout, …} или null
-      async liveCfg(t) { const j = await req('/json/cfg', undefined, t); return (j && j.if && j.if.live) || null; },
+      async liveCfg(t) { const j = await req('/json/cfg', undefined, t), gc = j && j.light && j.light.gc; if (gc) gamma = gc.col > 1 ? +gc.val || +gc.col : 1; return (j && j.if && j.if.live) || null; },
       // состояние и сведения одним запросом (опрос): {state, info}
       async getSi(t) {
         const j = await req('/json/si', undefined, t);

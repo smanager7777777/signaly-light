@@ -16,6 +16,8 @@
  * createStream({udp(ip, port, bytes), client, ip, count, fps, now, onState}) — один контроллер.
  *   start() → {ok, via: 'udp'|'ws', why}; push(rgb Float32Array 0…1 линейный, 3·count); stop({restore}); stat().
  *   Нет UDP (браузер, приём выключен, контроллер не ответил, что поток принят) — запасной путь: усреднение по кускам ленты → WebSocket.
+ *   soft: true — ненадолго поверх обычного света (overlay.js): состояние контроллера не трогать (погашенную ленту WLED сам зажигает на время потока и гасит после),
+ *   запасного пути нет; cfg — настройки приёма, если уже известны. push(rgb, true) — послать кадр, не считая частоты; stop({hand: true}) — замолчать, не выходя из потока.
  */
 (function (root) {
   'use strict';
@@ -92,10 +94,20 @@
       if (!o.udp) why = 'здесь нет прямого потока (браузер)';
       if (udpOk) {
         // настройки приёма: выключен «Receive UDP realtime» — WLED молча выбросит поток
-        const live = await o.client.liveCfg().catch(() => null);
+        const live = o.cfg || await o.client.liveCfg().catch(() => null);
         if (g !== gen) return { ok: false };
         if (live && live.en === false) { udpOk = false; why = 'в контроллере выключен приём потока (Sync settings → Receive UDP realtime)'; }
         if (live && live['no-gc'] === false) packer.setGamma(2.8); else packer.setGamma(1);
+      }
+      if (o.soft) {
+        if (!udpOk) { on = false; return { ok: false, why }; }
+        if (o.client.state && o.client.state.lor) { await o.client.send({ lor: 0 }).catch(() => {}); if (g !== gen) return { ok: false }; } // старый запрет, аварийного света уже нет
+        via = 'udp'; say();
+        for (let k = 0; k < 3; k++) {
+          await wait(300); if (g !== gen) return { ok: true, via };
+          const inf = await o.client.getInfo(1500).catch(() => null); if (g !== gen || (inf && inf.live)) return { ok: true, via };
+        }
+        why = 'контроллер не показал поток'; return { ok: false, why };
       }
       if (udpOk) {
         const st = o.client.state || await o.client.getState().catch(() => null); if (g !== gen) return { ok: false };
@@ -143,12 +155,12 @@
       start,
       get on() { return on; }, get via() { return via; }, get fps() { return fps; }, count: n,
       // кадр; лишние (чаще fps) пропускаются. → послан ли
-      push(rgb) {
+      push(rgb, force) {
         if (!on || !via) return false;
         const t = now();
-        if (t - lastAt < 1000 / fps - 3) return false;
+        if (!force && t - lastAt < 1000 / fps - 3) return false;
         lastAt = t; pushed++;
-        if (via === 'udp') { last = packer.pack(rgb); send(last); } else if (t - wsAt >= 33) { wsAt = t; pushWs(rgb); }
+        if (via === 'udp') { last = packer.pack(rgb, force ? false : undefined); send(last); } else if (t - wsAt >= 33) { wsAt = t; pushWs(rgb); }
         return true;
       },
       // конец показа: лента сразу возвращается к обычному управлению
@@ -156,7 +168,7 @@
         if (!on) return Promise.resolve();
         gen++; on = false;
         const was = via; via = ''; layoutDone = false; say();
-        if (was !== 'udp') return Promise.resolve();
+        if (was !== 'udp' || (o2 && o2.hand)) return Promise.resolve();
         put(bye(), PORT_RT); put(bye(), PORT_RT); // UDP может потеряться — дважды, и ещё раз командой
         return o2 && o2.quiet ? Promise.resolve() : o.client.send(wasOff ? { live: false, on: false, tt: 0 } : { live: false }).catch(() => {});
       },

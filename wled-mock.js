@@ -174,7 +174,7 @@
       const d = devices[host], get = (init.method || 'GET') === 'GET';
       d.info.uptime = d.upBase + Math.floor((Date.now() - d.boot) / 1000);
       d.info.live = rtOn(d); d.info.lm = d.rt.mode;
-      if (path === '/json/cfg' && get) return resp({ if: { live: d.live } });
+      if (path === '/json/cfg' && get) return resp({ if: { live: d.live }, light: { gc: { bri: 1, col: o.gamma || 2.8, val: o.gamma || 2.8 } } });
       if (path === '/json/info') return resp(d.info);
       if (path === '/json/si') return resp({ state: d.state, info: d.info });
       if (path === '/upload' && !get) {

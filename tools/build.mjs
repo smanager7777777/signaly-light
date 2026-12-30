@@ -27,6 +27,6 @@ for (const page of ['light.htm', 'editor.htm', 'mini.htm', 'music.htm']) {
   console.log(page + ': модулей ' + n + ', ' + Math.round(Buffer.byteLength(html) / 1024) + ' КБ');
 }
 // процессу разбора (windows/ai-core.js) — те же модули
-for (const f of ['analyze.js', 'score.js', 'grid.js', 'talk.js', 'talk-ai.js', 'chat-ai.js', 'memory.js']) fs.copyFileSync(path.join(root, f), path.join(root, 'windows', f));
+for (const f of ['analyze.js', 'score.js', 'grid.js', 'talk.js', 'talk-ai.js', 'chat-ai.js', 'memory.js', 'wave.js']) fs.copyFileSync(path.join(root, f), path.join(root, 'windows', f));
 // Android открывает index.html
 fs.writeFileSync(path.join(root, 'android', 'www', 'index.html'), fs.readFileSync(path.join(out, 'light.htm'))); fs.copyFileSync(path.join(root, 'windows', 'LICENSES-VOICE.txt'), path.join(root, 'android', 'www', 'LICENSES-VOICE.txt'));

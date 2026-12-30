@@ -5,12 +5,14 @@ import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import com.getcapacitor.JSObject;
 
 /**
  * Голос помощника на телефоне: готовый звук (16 бит, моно) — с динамика телефона или с Bluetooth, как выбрано; музыка при этом играет, где играла.
  * Bluetooth отключился — звук идёт с динамика, в ответе lost. Громкость — кнопками телефона, как у музыки. Событие end {dev, lost} — договорил.
+ * Событие at {id, ms, wall} — какое место фразы звучит и когда это было (часы звука Android): по нему свет идёт в такт голосу.
  */
 class Speaker {
 
@@ -46,7 +48,18 @@ class Speaker {
         gen++;
     }
 
-    JSObject play(final byte[] pcm, final int sr, final boolean bt) {
+    /** Сказать странице, какое место слышно; не чаще раза в 0,4 с. AudioTrack узнаёт это не сразу — тогда ещё раз на следующем куске. */
+    private long tell(AudioTrack t, int sr, int id, long told) {
+        long now = System.currentTimeMillis();
+        if (now - told < 400) return told;
+        AudioTimestamp s = new AudioTimestamp();
+        if (!t.getTimestamp(s) || s.framePosition <= 0) return told;
+        double ms = s.framePosition * 1000.0 / sr + (System.nanoTime() - s.nanoTime) / 1e6;
+        out.ev(new JSObject().put("ev", "at").put("id", id).put("ms", ms).put("wall", now));
+        return now;
+    }
+
+    JSObject play(final byte[] pcm, final int sr, final boolean bt, final int id) {
         final int my = ++gen, frames = pcm.length / 2;
         final AudioDeviceInfo want = bt ? find(true) : null, dev = want != null ? want : find(false);
         final AudioTrack t = new AudioTrack.Builder()
@@ -58,11 +71,18 @@ class Speaker {
         t.play();
         Thread w = new Thread(() -> {
             boolean now = bt && want != null;
+            long told = 0;
             try {
                 byte[] hush = new byte[sr / 10 * 2]; // короткий хвост тишины: последний слог не обрывается
-                for (int at = 0, n; my == gen && at < pcm.length; at += n) if ((n = t.write(pcm, at, Math.min(4096, pcm.length - at))) <= 0) break;
+                for (int at = 0, n; my == gen && at < pcm.length; at += n) {
+                    if ((n = t.write(pcm, at, Math.min(4096, pcm.length - at))) <= 0) break;
+                    told = tell(t, sr, id, told);
+                }
                 for (int k = 0; my == gen && k < 4; k++) t.write(hush, 0, hush.length);
-                for (long end = System.currentTimeMillis() + 3000; my == gen && t.getPlaybackHeadPosition() < frames && System.currentTimeMillis() < end; ) Thread.sleep(20);
+                for (long end = System.currentTimeMillis() + 3000; my == gen && t.getPlaybackHeadPosition() < frames && System.currentTimeMillis() < end; ) {
+                    told = tell(t, sr, id, told);
+                    Thread.sleep(20);
+                }
                 AudioDeviceInfo d = t.getRoutedDevice();
                 if (now && d != null) now = isBt(d.getType());
             } catch (Exception e) { /* звук прервали */ } finally {

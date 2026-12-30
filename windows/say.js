@@ -79,11 +79,11 @@ function create(o) {
       let best = out.slice().sort((a, b) => b.like - a.like)[0]; if (best.like) { const p = best.x.pitch; for (const d of [-1.5, 1.5]) { const q = await shot(Object.assign({}, best.x, { pitch: p + d })); tick('высота'); if (q.like > best.like + 0.01) best = q; } }
       if (c.at !== cfg().at) throw oops('Настройки поменяли во время подбора — подбор остановлен'); keep({ set: merge(c.set, { on: true, [g]: best.x }), at: Date.now(), like: best.like ? best.like : null }); prepare(); return Object.assign(api.info(), { tried: out.map((q) => ({ name: q.x.name, pitch: q.x.pitch, like: q.like })) });
     },
-    // просьба телефона (link.js): x.here(звук, громкость) — сказать на компьютере, x.hush(мс) — говорит телефон, здешнему микрофону не слушать
+    // просьба телефона (link.js): x.here(звук, громкость, показывать ли речь на ленте) — сказать на компьютере; светом займётся телефон (lamp) — ему громкость голоса, env, x.hush(мс) — говорит телефон, здешнему микрофону не слушать
     async remote(q, x) {
       if (q.cmd === 'info') return api.info(); if (q.cmd === 'set') return api.set(q.set, q.ago >= 0 ? Date.now() - q.ago : 0); if (q.cmd === 'warm') { api.warm(); return {}; } if (q.cmd !== 'say') throw new Error('?');
       if (q.quiet) { const t = tidy(q.text); if (!t || !has()) throw oops(NO); const g = await make(t, cfg().set, false, false); return { sr: g.sr, sec: g.sec, pcm: g.pcm.toString('base64') }; } // телефон запасает частые ответы (С-154): никто не говорит, микрофону не мешать
-      const r = await api.say(q.text, { look: !!q.look, plain: !!q.plain }), a = Object.assign({}, r, { pcm: undefined }); if (q.here) { x.here(r, Math.min(2, Math.max(0.1, +q.gain || 1))); return a; } x.hush(Math.round(r.sec * 1000) + 900); a.pcm = r.pcm.toString('base64'); return a;
+      const r = await api.say(q.text, { look: !!q.look, plain: !!q.plain }), a = Object.assign({}, r, { pcm: undefined }); if (q.here) { const env = x.here(r, Math.min(2, Math.max(0.1, +q.gain || 1)), !q.lamp); if (q.lamp && env) a.env = env; return a; } x.hush(Math.round(r.sec * 1000) + 900); a.pcm = r.pcm.toString('base64'); return a;
     },
     dispose() { clearTimeout(soon); clearTimeout(idle); if (p) p.kill(); },
   };

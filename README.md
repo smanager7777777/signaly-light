@@ -66,6 +66,7 @@
 | `grid.js` | сетка: ответы сети → ровные доли и такты; карта темпа; фразы |
 | `fx.js`, `presets.js`, `director.js` | движок реакций, готовые наборы, режиссёр |
 | `stream.js`, `musicplay.js` | поток на светодиоды (DRGB/DDP), часы звука и показ |
+| `overlay.js`, `wave.js`, `voicelight.js` | слои поверх любого света; громкость и слоги речи; речь помощника светом на ленте: виды, цвета настроений, настройки |
 | `musiclib.js`, `toscene.js` | треки, плейлисты, порядок, наборы и пакет; музыка → сценарий |
 | `voice.js`, `voice-host.js`, `talk.js`, `say-host.js`, `speak.js` | голос: команды, микрофон, словарь, ответы вслух |
 | `chat.js`, `chat-ai.js`, `memory.js` | беседа: кто отвечает, экран и настройки; подсказка модели, разбор ответа, настоящая беда; память |
@@ -127,6 +128,14 @@
 - Готовые ответы на телефоне — в хранилище страницы (`say-host.js`), место — настройкой, 0–500 МБ.
 - Меры: `node tests/chat.js`, `tests/chat-smoke.mjs` (экран), `tests/voice-app.mjs` и `tests/beseda-app.mjs` (программа), ветка `chat-…` — модели на всех фразах (`tests/chat-phrases.json`, `tests/chat-models.mjs`): ответы читают глазами.
 
+### Речь светом на ленте
+Пока помощник говорит, лента повторяет громкость и ритм его голоса — поверх цвета, эффекта, сценария или музыки, потом плавно возвращает прежний свет.
+
+- `overlay.js` — слои поверх любого света. Играет «Музыка» — слой кладёт она; иначе — отдельный поток: под слоем то, что горело, посчитанное из состояния контроллера. Команд контроллеру нет: поток кончился — WLED продолжает сам, погашенная лента гаснет сама. Аварийный свет главнее (`lor`).
+- `wave.js` — громкость и слоги; `voicelight.js` — восемь видов, место, цвета настроений (по словам ответа, модель не спрашивается), настройки и правка голосом. Вспышки всей лентой — не чаще трёх в секунду.
+- Время — по часам звука: Web Audio (`outputLatency`), на Android — `AudioTrack.getTimestamp` (событие `at` из `Speaker.java`), поверх них — сдвиг настройкой. Говорит ноутбук, а светом управляет телефон — громкость приходит вместе с ответом (`env`).
+- Меры: `node tests/voicelight.js`, `tests/lamp-smoke.mjs` (экран), `tests/lamp-real.js` — на сколько лента расходится с голосом в настоящей программе и на эмуляторе.
+
 ### Голос помощника
 Текст → русская речь → голос автора → звук. Считает программа на компьютере, на процессоре: без видеокарты, Python и интернета. Две секунды речи — за одну-две секунды на четырёх ядрах; частые ответы готовятся заранее и звучат сразу.
 
@@ -148,11 +157,11 @@
 ## Проверки и сборка
 ```
 node tools/check.mjs                         # синтаксис
-for t in unit core plug audio app net colors music ledbar say chat; do node tests/$t.js; done
+for t in unit core plug audio app net colors music ledbar say chat voicelight; do node tests/$t.js; done
 node tests/measure.js                       # таблица точности разбора на выдуманных треках (tests/tracks.js)
 # настоящая музыка (RWC Music Database, CC BY-NC 4.0; M. Goto, AIST): ветка real-* → журнал сборки; python3 tests/real-score.py, node tests/real-tune.js
 node tools/build.mjs [версия]                # страницы → dist/, windows/www, android/www
-for t in ui pult editor mini phone sound colors music bars speak chat; do node tests/$t-smoke.mjs [Chrome] dist; done   # нужен LANG=C.UTF-8
+for t in ui pult editor mini phone sound colors music bars speak lamp chat; do node tests/$t-smoke.mjs [Chrome] dist; done   # нужен LANG=C.UTF-8
 node tests/ai-time.js windows/models 240      # сколько идёт разбор, по шагам
 node tests/windows-smoke.mjs <Svet.exe>      # или: <electron> windows
 node tests/android-smoke.mjs <APK>           # отладочный APK, adb

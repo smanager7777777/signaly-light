@@ -6,13 +6,14 @@
  * createShow({fleet, udp, now}) — ленты и кадры:
  *   set({score, preset, solo, mute}) — что показывать; layout: strips [{ip, a, b, rev, loop}], mode 'same'|'chain';
  *   light(true|false) — вывод на ленты; frame(t) — посчитать и послать; view() — кадр для экрана {n, rgb}; shown() — что ушло на ленту.
+ *   over(слои) — что показать поверх картинки (overlay.js: речь помощника); на ленте и на экране.
  *   Опрос контроллеров заметил "lor" (аварийная кнопка на другом устройстве) — вывод сам выключается: on('override').
  */
 (function (root) {
   'use strict';
   const req = typeof require === 'function' ? require : null;
   const Stream = root.Stream || (req ? req('./stream.js') : null), Fx = root.Fx || (req ? req('./fx.js') : null);
-  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), Over = root.Overlay || (req ? req('./overlay.js') : null);
 
   function createClock(o) {
     const m = o.media, now = o.now || (() => (root.performance ? root.performance.now() : Date.now())), lat = o.latency || (() => 0);
@@ -32,7 +33,7 @@
   function createShow(o) {
     const fleet = o.fleet, now = o.now || (() => Date.now());
     const subs = [], emit = (t, d) => subs.slice().forEach((f) => { try { f(t, d); } catch (e) { /* чужая ошибка */ } });
-    let score = null, preset = null, solo = null, mute = null, strips = [], mode = 'same', want = false, outs = {}, scenes = {}, gen = 0, viewN = 60;
+    let score = null, preset = null, solo = null, mute = null, strips = [], mode = 'same', want = false, outs = {}, scenes = {}, gen = 0, viewN = 60, layers = null, viewB = null;
     const cut = (n, s) => { const a = Math.round(clamp(s.a || 0, 0, 1) * n), b = Math.max(a + 1, Math.round(clamp(s.b == null ? 1 : s.b, 0, 1) * n)); return [a, b]; };
     const sel = () => fleet.selOnline();
     const conf = (d) => strips.find((s) => (s.mac && s.mac === d.mac) || s.ip === d.ip) || {};
@@ -73,7 +74,7 @@
       on(f) { subs.push(f); },
       set(x) { if ('score' in x) score = x.score; if ('preset' in x) preset = x.preset; if ('solo' in x) solo = x.solo; if ('mute' in x) mute = x.mute; scenes = {}; },
       layout(x) { if (x.strips) strips = x.strips; if (x.mode) mode = x.mode; scenes = {}; sync(); },
-      get score() { return score; }, get wanted() { return want; },
+      over(l) { layers = l; }, get score() { return score; }, get wanted() { return want; },
       sync, plan,
       light(v, x) {
         want = !!v; gen++;
@@ -83,19 +84,20 @@
       // кадр: t — место трека, которое должно быть видно; gain — плавный вход и выход (0…1)
       frame(t, gain) {
         const k = gain == null ? 1 : gain;
-        if (!want || !score) return;
-        const P = plan(), long = mode === 'chain' && P.total ? pic(P.total, P.list.length === 1 && P.list[0].loop, t) : null;
+        const top = want && layers && layers.active(); if (!want || (!score && !top)) return; const tt = now();
+        const P = plan(), long = !score ? null : mode === 'chain' && P.total ? pic(P.total, P.list.length === 1 && P.list[0].loop, t) : null;
         P.list.forEach((x) => {
           const q = outs[x.d.ip]; if (!q || !q.s.on) return;
-          const src = long || pic(x.len, x.loop, t), b = q.buf; b.fill(0);
-          for (let i = 0; i < x.len; i++) { const f = (x.off + (x.rev ? x.len - 1 - i : i)) * 3, to = (x.a + i) * 3; b[to] = src.buf[f] * k; b[to + 1] = src.buf[f + 1] * k; b[to + 2] = src.buf[f + 2] * k; }
+          const src = !score ? null : long || pic(x.len, x.loop, t), b = q.buf, m = top ? layers.mix(tt, P.total || x.len) : null; b.fill(0);
+          if (src) for (let i = 0; i < x.len; i++) { const f = (x.off + (x.rev ? x.len - 1 - i : i)) * 3, to = (x.a + i) * 3; b[to] = src.buf[f] * k; b[to + 1] = src.buf[f + 1] * k; b[to + 2] = src.buf[f + 2] * k; }
+          if (m) for (let i = 0; i < x.len; i++) Over.over(b, (x.a + i) * 3, m, (x.off + (x.rev ? x.len - 1 - i : i)) * 4);
           q.s.push(b); q.at = now();
         });
       },
       // что горит на первой ленте сейчас — последний отправленный кадр {n, rgb}; null — на ленту ничего не идёт
-      shown() { const x = want && score && plan().list[0], q = x && outs[x.d.ip]; return q && q.at && q.s.on ? { n: x.n, rgb: q.buf } : null; },
+      shown() { const x = want && (score || (layers && layers.active())) && plan().list[0], q = x && outs[x.d.ip]; return q && q.at && q.s.on ? { n: x.n, rgb: q.buf } : null; },
       // кадр для экрана: та же картинка, что на первой ленте (нет лент — 60 светодиодов)
-      view(t) { if (!score) return null; const P = plan(), x = P.list[0], n = mode === 'chain' && P.total ? P.total : x ? x.len : viewN, s = pic(n, x ? x.loop : false, t); return { n, rgb: s.buf, scene: s.S }; },
+      view(t) { if (!score) return null; const P = plan(), x = P.list[0], n = mode === 'chain' && P.total ? P.total : x ? x.len : viewN, s = pic(n, x ? x.loop : false, t), m = layers && layers.mix(now(), n); let rgb = s.buf; if (m) { if (!viewB || viewB.length !== rgb.length) viewB = new Float32Array(rgb.length); viewB.set(rgb); rgb = viewB; for (let i = 0; i < n; i++) Over.over(rgb, i * 3, m, i * 4); } return { n, rgb, scene: s.S }; },
       sceneFor(n) { return score ? scene(n, false).S : null; },
       stat() { return Object.keys(outs).map((ip) => Object.assign({ ip }, outs[ip].s.stat())); },
       // свет видно позже отправки: сеть, показ ленты, половина кадра
