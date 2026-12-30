@@ -1,0 +1,37 @@
+# Голос помощника (Свет-15): собрать файл моделей и проверить счёт на свободных голосах RVC — ветки say-*; релизов не делает.
+name: say
+on:
+  push:
+    branches: ['say-*']
+permissions:
+  contents: read
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+jobs:
+  say:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: say, key: "say-${{ hashFiles('tools/models_say.py') }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Собрать модели
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy onnx onnxruntime transformers==4.51.1 && pip install -q --no-deps torchcrepe && pip install -q resampy librosa tqdm
+          python3 -W ignore tools/models_say.py say
+      - name: Свободные голоса и отпечатки
+        run: |
+          ls -la say; H=https://huggingface.co; mkdir -p /tmp/v; curl -sSfL "$H/api/models/licyk/rvc-model/tree/main/voices?recursive=true" | python3 -c "import json,sys; [print(x['size'],x['path']) for x in json.load(sys.stdin) if x['type']=='file']" | tee /tmp/list
+          while read -r S P; do D="/tmp/v/$(basename "$(dirname "$P")")"; mkdir -p "$D"; curl -sSfL --retry 3 -o "$D/$(basename "$P")" "$H/licyk/rvc-model/resolve/main/$P"; done < <(grep -E '\.(pth|index)$' /tmp/list | head -${VOICES:-12})
+          curl -sSfL "$H/licyk/rvc-model/raw/main/README.md" | head -120
+          curl -sSfL -o /tmp/spk.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+          node tools/voice.mjs linux; mkdir -p /tmp/s && cd /tmp/s && npm init -y > /dev/null && npm i sherpa-onnx-node@2.0.3 > /dev/null; cd "$GITHUB_WORKSPACE/windows" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null
+      - name: Счёт
+        run: LD_LIBRARY_PATH=/tmp/s/node_modules/sherpa-onnx-linux-x64 SVET_VOICE=windows/voice SVET_SPK=/tmp/spk.onnx node tests/say-real.js say /tmp/v /tmp/s/node_modules 2>&1 | grep -v 'resampler\|sample_rate\|^$'
