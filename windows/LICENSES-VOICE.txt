@@ -1,10 +1,16 @@
-Голосовое управление «Света»: модели и библиотеки других авторов. Всё работает без интернета, веса моделей не изменены.
+Голосовое управление «Света»: модели и библиотеки других авторов. Всё работает без интернета. Веса моделей распознавания и языковых не изменены; веса «Голоса помощника» переведены в ONNX и сохранены с половинной точностью.
 
 ==== На условиях MIT (текст ниже) ====
 GigaAM v4 — распознавание русской речи (файлы «Модели голоса»). Copyright (c) 2026 Giga. https://github.com/salute-developers/GigaAM ; перевод в ONNX — проект sherpa-onnx.
 Silero VAD — слышит начало и конец фразы. Copyright (c) 2020-present Silero Team. https://github.com/snakers4/silero-vad
 llama.cpp (llama-server, ggml) — запускает языковую модель. Copyright (c) 2023-2026 The ggml authors. https://github.com/ggml-org/llama.cpp
-ONNX Runtime — внутри sherpa-onnx. Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
+ONNX Runtime — внутри sherpa-onnx; считает голос помощника. Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
+Голос помощника (файл «Голос помощника»):
+ RVC, Retrieval-based Voice Conversion — устройство сети голоса и порядок счёта, веса HuBERT/ContentVec и RMVPE. Copyright (c) 2023 liujing04, 源文雨, Ftps. https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI
+ ContentVec — слух: что сказано, без голоса. Copyright (c) 2019 Kaizhi Qian. https://github.com/auspicious3000/contentvec
+ RMVPE — высота голоса; веса — yxlllc и RVC-Boss, из хранилища RVC-Project (MIT); код сети — Apache License 2.0, https://github.com/Dream-High/RMVPE
+ CREPE — высота голоса, второй способ. Copyright (c) 2018 Jong Wook Kim; веса для PyTorch — torchcrepe, Copyright (c) 2020 Max Morrison. https://github.com/maxrmorrison/torchcrepe
+ silero-stress — ударения и омографы. Copyright (c) 2020-present Silero Team. https://github.com/snakers4/silero-stress ; перевод в ONNX — https://github.com/some1-in-here/silero-tts-onnx
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -27,6 +33,7 @@ SOFTWARE.
 ==== На условиях Apache License 2.0 (текст ниже) ====
 sherpa-onnx — библиотека распознавания речи. Copyright (c) Xiaomi Corporation and the k2-fsa authors. https://github.com/k2-fsa/sherpa-onnx
 Малая модель распознавания zipformer-ru (vosk-model-small-ru) — Alpha Cephei Inc. https://alphacephei.com/vosk/models ; перевод в ONNX — проект sherpa-onnx.
+CAM++ (3D-Speaker) — отпечаток голоса: насколько похоже. Copyright 3D-Speaker authors, Alibaba. https://github.com/modelscope/3D-Speaker ; перевод в ONNX — проект sherpa-onnx.
 Qwen3.5-4B и Qwen3.5-2B — языковые модели (файлы «Модели голоса»). Copyright Alibaba Cloud. https://huggingface.co/Qwen ; сжаты до 4 бит (GGUF Q4_K_M) — Unsloth, https://huggingface.co/unsloth
 LLVM OpenMP (libomp) — Apache License 2.0 with LLVM Exceptions. https://openmp.llvm.org
 
@@ -240,3 +247,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimers in the documentation and/or other materials provided with the distribution.
 * Neither the names of the LLVM Team, University of Illinois at Urbana-Champaign, nor the names of its contributors may be used to endorse or promote products derived from this Software without specific prior written permission.
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE CONTRIBUTORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE SOFTWARE.
+
+==== На условиях CC BY-NC-SA 4.0 — ТОЛЬКО НЕКОММЕРЧЕСКОЕ ИСПОЛЬЗОВАНИЕ ====
+Silero TTS v5.6 (v5_6_ru) — русская речь из текста, голоса aidar, baya, kseniya, xenia, eugene (файл «Голос помощника»). Copyright (c) Silero Team. https://github.com/snakers4/silero-models
+Изменения: перевод в ONNX (https://github.com/some1-in-here/silero-tts-onnx), веса сохранены с половинной точностью; файл «Голос помощника» распространяется на тех же условиях. Текст: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode

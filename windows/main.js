@@ -207,17 +207,27 @@ cmd.models = async (w, what, a) => {
   const found = () => { const l = packs.list(); return packs.heads(app.getPath('downloads')).filter((h) => !l.some((x) => x.id === h.id && x.v >= h.v)); };
   if (what === 'list') return packs.list(); if (what === 'found') return found();
   if (what === 'page') { if (/^https:\/\/github\.com\/smanager7777777\/signaly-light\/releases\//.test(a)) shell.openExternal(a); return null; }
-  if (what === 'remove') { await letGo(true); packs.remove(String(a)); jobs.refresh(); return null; }
+  if (what === 'remove') { await letGo(true); await speech.drop(); packs.remove(String(a)); jobs.refresh(); return null; }
   if (what !== 'pick' && what !== 'install') throw new Error('?'); if (packBusy) throw new Error('уже подключаю'); let files = a;
   if (what === 'pick') { const r = await dialog.showOpenDialog(w, { title: 'Файлы моделей', defaultPath: app.getPath('downloads'), filters: [{ name: 'Модели «Свет»', extensions: ['svetmodel'] }], properties: ['openFile', 'multiSelections'] }); if (r.canceled) return null; files = r.filePaths; }
   else if (!Array.isArray(a) || !a.every((p) => found().some((h) => h.path === p) || (process.env.SVET_TEST && /\.svetmodel$/.test(p)))) throw new Error('файл не из «Загрузок»');
-  packBusy = true; try { await letGo(); return await packs.install(files, (p) => { if (!w.isDestroyed()) w.webContents.send('svet:models', p); }); } finally { packBusy = false; await letGo(); jobs.refresh(); }
+  packBusy = true; try { await letGo(); await speech.drop(); return await packs.install(files, (p) => { if (!w.isDestroyed()) w.webContents.send('svet:models', p); }); } finally { packBusy = false; await letGo(); jobs.refresh(); speech.common('base', Talk.phrases()); tellSay({ ev: 'changed' }); }
 };
 // ---------- голос: распознавание — отдельным процессом (voice-proc.js), свободные фразы — языковая модель (llm.js), телефон — по домашней сети (link.js) ----------
 const VO = { p: null, w: null, n: 0, wait: new Map(), ready: null, asr: '', idle: null }, TalkAi = require('./talk-ai.js'), Talk = require('./talk.js');
 const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () => path.join(app.getPath('userData'), 'llm'), model: () => { const d = packs.dir('golos-noutbuk'); if (!d) return ''; const f = fs.readdirSync(d).find((n) => /\.gguf$/.test(n)); return f ? path.join(d, f) : ''; }, off: aiOff, mark: aiMark, busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), warm: () => TalkAi.body('Привет', {}) });
 const smart = async (q) => { const r = await llm.ask(TalkAi.body(String(q.text || '').slice(0, 300), q.ctx || {}, { prev: (Array.isArray(q.prev) ? q.prev : []).map(Talk.norm).filter(Boolean).slice(-3) })), o = TalkAi.read(r.r, q.ctx || {}); return { order: o, ms: r.ms, card: r.by === 'gpu' ? r.card || 'видеокарта' : '' }; };
-const link = require('./link.js').create({ name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => llm.has(), warm: () => { llm.ready().catch(() => {}); }, think: smart, music: (p) => { jobs.meet(p); }, nets: () => mdns.subnets(), known: () => conf().phoneIps || [], live: () => jobs.live() });
+// ---------- голос помощника (say.js, say-proc.js): считает эта программа, звук играет окно; телефон просит фразу и меняет настройки по той же связи ----------
+const tellSay = (x) => { Object.values(wins).forEach((w) => { if (w && !w.isDestroyed()) w.webContents.send('svet:say', x); }); };
+const speech = require('./say.js').create({ root: path.join(app.getPath('userData'), 'golos'), dir: () => packs.dir('golos-pomoshchnik'), conf: () => conf().say, setConf: (x) => setConf('say', x), idle: () => !AI.wait.size && !packBusy, changed: () => tellSay({ ev: 'changed' }), fork: () => require('electron').utilityProcess.fork(path.join(__dirname, 'say-proc.js'), [], { serviceName: 'Свет — голос помощника', stdio: 'ignore' }) });
+const sayLink = (q) => speech.remote(q, { hush: (ms) => tellSay({ ev: 'hush', ms }), here(r, gain) { const w = [wins.music, wins.light].find((x) => x && !x.isDestroyed()); if (!w) throw new Error('на ноутбуке не открыто окно «Света»'); w.webContents.send('svet:say', { ev: 'play', pcm: r.pcm, sr: r.sr, sec: r.sec, gain }); } });
+cmd.say = async (w, what, a) => {
+  if (what === 'info') return speech.info(); if (what === 'set') return speech.set(a && a.set); if (what === 'warm') { speech.warm(); return null; } if (what === 'common') return speech.common('own', a); if (what === 'detach') return speech.detach(a); if (what === 'say') return speech.say(a && a.text, { look: !!(a && a.look), plain: !!(a && a.plain) });
+  if (what === 'mine') { if (!(a instanceof Float32Array) || a.length > 16000 * 90) throw new Error('?'); return speech.mine(a); } if (what === 'tune') return speech.tune((p, t) => { if (!w.isDestroyed()) w.webContents.send('svet:say', { ev: 'tune', p, t }); });
+  if (what === 'pick') { const r = await dialog.showOpenDialog(w, { title: 'Ваш голос: файлы .pth и .index', filters: [{ name: 'Голос RVC (Applio)', extensions: ['pth', 'index'] }], properties: ['openFile', 'multiSelections'] }); return r.canceled ? null : speech.attach(r.filePaths); }
+  if (what === 'files' && process.env.SVET_TEST) return speech.attach(a); throw new Error('?');
+};
+const link = require('./link.js').create({ say: sayLink, can: () => [llm.has() && 'llm', speech.has() && 'say'].filter(Boolean).join(), name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => llm.has() || speech.has(), warm: () => { llm.ready().catch(() => {}); }, think: smart, music: (p) => { jobs.meet(p); }, nets: () => mdns.subnets(), known: () => conf().phoneIps || [], live: () => jobs.live() });
 const vPost = (m) => { if (VO.p) VO.p.postMessage(m); };
 function voiceProc() {
   if (VO.p) return VO.p; const { utilityProcess } = require('electron'), p = VO.p = utilityProcess.fork(path.join(__dirname, 'voice-proc.js'), [], { serviceName: 'Свет — распознавание речи', stdio: 'ignore' }); VO.ready = null;
@@ -237,8 +247,8 @@ cmd.voice = async (w, what, a) => {
   if (what === 'think') return smart(a || {}); if (what === 'file' && process.env.SVET_TEST) { await vInit(); return vAsk({ cmd: 'file', x: a }); } throw new Error('?');
 };
 ipcMain.on('svet:voiceAudio', (e, x) => { if (mine(e) && x instanceof Float32Array && x.length <= 16000) vPost({ cmd: 'audio', x }); });
-app.whenReady().then(() => link.start()); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); if (llm.has()) link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
-app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); llm.dispose(); link.stop(); jobs.stop(); });
+app.whenReady().then(() => { link.start(); setTimeout(() => speech.common('base', Talk.phrases()), 60000); }); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); if (llm.has()) link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
+app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); speech.dispose(); llm.dispose(); link.stop(); jobs.stop(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;
 const LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|4\.3\.2\.1)$/;

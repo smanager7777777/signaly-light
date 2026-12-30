@@ -23,7 +23,7 @@ jobs:
         run: node tools/check.mjs
       - name: Модули на заглушке
         run: |
-          for t in unit core plug audio app net colors music modelpack ai-gpu talk link ledbar; do node tests/$t.js; done
+          for t in unit core plug audio app net colors music modelpack ai-gpu talk link ledbar say; do node tests/$t.js; done
           javac -d /tmp/ps android/native/app/src/main/java/com/signaly/svet/PackServer.java tests/java/PackServerTest.java && java -cp /tmp/ps PackServerTest
           javac -d /tmp/ml tests/java/stub/org/json/JSONObject.java android/native/app/src/main/java/com/signaly/svet/{VoiceLink,MusicLink}.java tests/java/com/signaly/svet/MusicLinkRun.java && node tests/link.js /tmp/ml # та же проверка с дверью приложения
       - name: Сборка страниц
@@ -31,7 +31,7 @@ jobs:
       - name: Собранные страницы в Chrome на заглушке
         run: |
           npm i --no-save playwright@1
-          for t in ui pult editor mini phone sound colors music voice bars pc gpu; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
+          for t in ui pult editor mini phone sound colors music voice speak bars pc gpu; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
 
   # модели нейросетевого разбора: из источников авторов → ONNX (tools/models.py); хранятся в кэше сборки
   models:
@@ -91,6 +91,27 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: golos, path: packs, if-no-files-found: error, compression-level: 0, retention-days: 3 }
 
+  # файл «Голос помощника»: русская речь, слух, высота и сравнение голосов; голоса автора здесь нет — его файлы она подключает сама
+  say:
+    if: ${{ !startsWith(github.ref, 'refs/heads/droid-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: packs, key: "say-pack-${{ hashFiles('tools/models_say.py', 'tools/packs.py', 'windows/LICENSES-VOICE.txt') }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Собрать файл моделей
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy onnx onnxruntime transformers==4.51.1 && pip install -q --no-deps torchcrepe && pip install -q resampy librosa tqdm
+          python3 -W ignore tools/models_say.py say
+          python3 tools/packs.py packs golos-pomoshchnik 'Голос помощника' 1 Svet-modeli-golos-pomoshchnik say/* windows/LICENSES-VOICE.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: say, path: packs, if-no-files-found: error, compression-level: 0, retention-days: 3 }
+
   # таблицы точности — только в проверочных ветках; сборку не держат
   measure:
     if: startsWith(github.ref, 'refs/heads/check-')
@@ -112,7 +133,7 @@ jobs:
 
 
   windows:
-    needs: [models, fine, golos]
+    needs: [models, fine, golos, say]
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:
@@ -135,6 +156,8 @@ jobs:
         with: { name: muzyka, path: packs }
       - uses: actions/download-artifact@v4
         with: { name: golos, path: packs }
+      - uses: actions/download-artifact@v4
+        with: { name: say, path: packs }
       - name: Установить и проверить программу
         run: |
           npm i --no-save playwright@1
@@ -149,6 +172,8 @@ jobs:
           for f in msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait vcruntime140 vcruntime140_1; do cmd //c "takeown /f C:\\Windows\\System32\\$f.dll > nul && icacls C:\\Windows\\System32\\$f.dll /grant *S-1-5-32-544:F > nul && ren C:\\Windows\\System32\\$f.dll $f.dll.off"; done
           ls /c/Windows/System32/msvcp140*.dll || true; N="$(which node)"
           PATH="/c/Windows/System32:/c/Windows" SVET_VOICE_PACK='packs/Svet-modeli-golos-noutbuk-1.svetmodel;packs/Svet-modeli-golos-noutbuk-2.svetmodel' "$N" tests/voice-app.mjs "$EXE"
+          V=https://huggingface.co/licyk/rvc-model/resolve/main/voices/kikiV1/kikiV1; for e in pth index; do curl -sSfL --retry 3 -o "$RUNNER_TEMP/kikiV1.$e" $V.$e; done # свободный голос RVC (MIT) — вместо голоса автора
+          PATH="/c/Windows/System32:/c/Windows" SHOT="$RUNNER_TEMP/windows" "$N" tests/say-app.mjs "$EXE" packs/Svet-modeli-golos-pomoshchnik.svetmodel "$RUNNER_TEMP/kikiV1"
           PATH="/c/Windows/System32:/c/Windows" SHOT="$RUNNER_TEMP/windows-clean" "$N" tests/windows-smoke.mjs "$EXE"
           echo "Запасной движок"
           PATH="/c/Windows/System32:/c/Windows" SVET_AI=wasm "$N" tests/windows-smoke.mjs "$EXE"
@@ -213,7 +238,7 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [check, windows, android, fine, golos]
+    needs: [check, windows, android, fine, golos, say]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -224,6 +249,8 @@ jobs:
         with: { name: muzyka, path: packs }
       - uses: actions/download-artifact@v4
         with: { name: golos, path: packs }
+      - uses: actions/download-artifact@v4
+        with: { name: say, path: packs }
       # файлы моделей — свой релиз, один на много версий программы: заново не скачивать
       - name: Файлы моделей
         env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}' }
@@ -236,6 +263,7 @@ jobs:
           **На компьютер (Windows):**
           - `Svet-modeli-muzyka.svetmodel` — точный разбор музыки. Выбрать: «Музыка» → «Треки». **Только для некоммерческого использования.**
           - `Svet-modeli-golos-noutbuk-1.svetmodel` и `Svet-modeli-golos-noutbuk-2.svetmodel` (нужны обе части) — точное распознавание речи и умная модель для свободных фраз. Выбрать обе: «Музыка» → микрофон → «Настройки».
+          - `Svet-modeli-golos-pomoshchnik.svetmodel` — голос помощника: отвечает вслух, что сделано. Выбрать там же. Свой голос (`.pth` и `.index` из Applio) подключается потом, на этом компьютере, и никуда не отправляется. **Только для некоммерческого использования.** Телефону отдельный файл не нужен: голос для него считает компьютер.
 
           **На телефон (Android 9 и новее, от 6 ГБ памяти):**
           - `Svet-modeli-golos-telefon.svetmodel` — точное распознавание речи и умная модель на случай, когда ноутбука рядом нет. Выбрать: «Музыка» → микрофон → «Настройки».

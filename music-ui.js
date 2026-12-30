@@ -38,12 +38,12 @@
     let solo = null, mute = {}, calOn = false, seekHold = false;
 
     // ---------- звук: два проигрывателя (плавный переход) через Web Audio — ради задержки вывода и громкости ----------
-    let ctx = null; const decks = ['audA', 'audB'].map((id) => ({ a: $(id), url: '', g: null })); let dk = 0;
+    let ctx = null; const decks = ['audA', 'audB'].map((id) => ({ a: $(id), url: '', g: null })); let dk = 0, hall = null; const quiet = { mic: 1, say: 1 };
     const aud = () => decks[dk].a;
     function audio() {
       if (ctx) return ctx;
       const AC = root.AudioContext || root.webkitAudioContext; ctx = new AC({ latencyHint: 'interactive' });
-      decks.forEach((d) => { d.g = ctx.createGain(); ctx.createMediaElementSource(d.a).connect(d.g); d.g.connect(ctx.destination); d.g.gain.value = UI.vol / 100; });
+      hall = ctx.createGain(); hall.gain.value = Math.min(quiet.say, quiet.mic); hall.connect(ctx.destination); decks.forEach((d) => { d.g = ctx.createGain(); ctx.createMediaElementSource(d.a).connect(d.g); d.g.connect(hall); d.g.gain.value = UI.vol / 100; });
       return ctx;
     }
     const outLat = () => (ctx ? ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000 : 0);
@@ -537,9 +537,11 @@
       snap: () => ({ tune: LS.get('music.commonTune', {}), mode: lib.common, amb: LS.get('music.amb', {}), on: !!amb, light: show.wanted, key: cur ? cur.key : '', sett: cur ? JSON.parse(JSON.stringify(lib.sett(cur.key) || null)) : null }),
       back(s) { LS.set('music.amb', s.amb); lib.common = s.mode; setCommon('commonTune', s.tune); if (s.key && lib.track(s.key)) lib.setSett(s.key, s.sett); if (s.on) { if (amb) { amb.calm = -1; refresh(); } else startAmb(); } else if (amb) stopAmb(true); refresh(); if (show.wanted !== s.light) light(s.light); },
       save(name) { const P = curPreset(); if (!P || !name) return ''; const l = lib.presets().map((p) => p.name); let n = name, k = 2; while (l.includes(n)) n = name + ' ' + k++; const x = lookNow(), p = lib.savePreset(Object.assign({}, JSON.parse(JSON.stringify(P)), { id: 'my-' + Date.now().toString(36), name: n, note: 'мой режим', palette: 'custom', colors: x.colors, pid: '' }, amb ? { amb: true } : {})); if (amb) { ambPut({ id: p.id, simple: {}, palette: '', colors: null, pid: '' }); refresh(); } else chooseSet(p.id); return n; },
-      duck(v) { if (!ctx || xf) return; decks.forEach((d2) => { if (d2.g) { d2.g.gain.cancelScheduledValues(0); d2.g.gain.setTargetAtTime(UI.vol / 100 * (v ? 0.15 : 1), ctx.currentTime, 0.08); } }); },
+      // тише, пока слушаем (да/нет) или пока говорит помощник (0…1, мс): побеждает тот, кому нужнее тишина
+      duck(v, ms) { quiet[typeof v === 'number' ? 'say' : 'mic'] = typeof v === 'number' ? v : v ? 0.15 : 1; if (hall) { hall.gain.cancelScheduledValues(0); hall.gain.setTargetAtTime(Math.min(quiet.say, quiet.mic), ctx.currentTime, (ms || 240) / 3000); } },
     };
-    const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
+    const speak = root.Speak && Host.say ? root.Speak.create({ Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)) }) : null;
+    const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip, speak }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
 
     // ---------- совпадение: щелчок и вспышка ----------
     let calUrl = '', calWas = null;
