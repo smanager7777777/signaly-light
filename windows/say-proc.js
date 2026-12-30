@@ -12,7 +12,7 @@ const threads = +process.env.SVET_SAY_THREADS || Math.max(1, Math.min(8, Math.ro
 const sha = (p) => new Promise((res, rej) => { const h = crypto.createHash('sha1'); fs.createReadStream(p).on('data', (d) => h.update(d)).on('end', () => res(h.digest('hex').slice(0, 20))).on('error', rej); });
 async function look(m) {
   const r = {}; if (m.pth) { const v = Files.pth(m.pth), n = Net.build(v); r.pth = { sr: v.sr, version: v.version, epoch: v.epoch, embedder: v.embedder, voice: v.name, dim: n.dim, mb: +(v.size / 1e6).toFixed(1), sha: await sha(m.pth) }; }
-  if (m.index) { const x = Files.index(m.index); r.index = { n: x.n, d: x.d, sha: await sha(m.index) }; } return r;
+  if (m.index) { const x = Files.index(m.index); if (!x.n) throw oops('В этом файле .index нет черт голоса — нужен «added_….index», а не «trained_….index»'); r.index = { n: x.n, d: x.d, sha: await sha(m.index) }; } return r;
 }
 async function open(m) {
   if (!ort) ort = require('onnxruntime-node'); if (m.dir !== dir) { if (tts) await tts.dispose(); if (rvc) await rvc.dispose(); tts = rvc = who = null; dir = m.dir; mine = ''; }

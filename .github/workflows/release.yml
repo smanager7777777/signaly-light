@@ -188,8 +188,8 @@ jobs:
         with: { name: shots-windows, path: '${{ runner.temp }}/windows-*.png', if-no-files-found: ignore }
 
   android:
-    timeout-minutes: 70
-    needs: models # нейросеть программы — для проверки «телефон ↔ ноутбук»; в ветке droid-* — из кэша main
+    timeout-minutes: 80
+    needs: [models, say] # модели программы — для проверки «телефон ↔ ноутбук»; в ветке droid-* — из кэша main
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -213,6 +213,9 @@ jobs:
       - name: Программа для компьютера — «ноутбук» для проверки на эмуляторе
         run: |
           (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null) && mkdir -p /tmp/el && cd /tmp/el && npm init -y > /dev/null && npm i "electron@$(node -p "require('$GITHUB_WORKSPACE/windows/package.json').devDependencies.electron")" > /dev/null && node node_modules/electron/install.js && ls node_modules/electron/dist/electron
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: say, path: packs }
       - name: Включить KVM для эмулятора
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -230,7 +233,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             SHOT=/tmp/android node tests/android-bar.mjs android/native/app/build/outputs/apk/debug/app-debug.apk
-            case "$GITHUB_REF_NAME" in *-bar) echo 'droid-…-bar — только верх экрана';; *) SVET_PC=/tmp/el/node_modules/electron/dist/electron SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android xvfb-run -a node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk;; esac
+            case "$GITHUB_REF_NAME" in *-bar) echo 'droid-…-bar — только верх экрана';; *) SVET_PC=/tmp/el/node_modules/electron/dist/electron SVET_SAY_PACK=packs/Svet-modeli-golos-pomoshchnik.svetmodel SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android xvfb-run -a node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk;; esac
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android, path: 'out/*.apk', if-no-files-found: ignore }
