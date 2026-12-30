@@ -20,11 +20,13 @@ jobs:
         m:
           - qwen4 unsloth/Qwen3.5-4B-GGUF Q4_K_M
           - qwen9 unsloth/Qwen3.5-9B-GGUF Q4_K_M
-          - xtlite t-tech/T-lite-it-2.1-GGUF Q4_K_M|Q5_K_M
+          - tlite t-tech/T-lite-it-2.1-GGUF Q4_K_M|Q5_K_M
           - yandex mradermacher/YandexGPT-5-Lite-8B-instruct-GGUF Q4_K_M
           - gemma4 unsloth/gemma-4-E4B-it-GGUF Q4_K_M
           - ministral mistralai/Ministral-3-8B-Instruct-2512-GGUF Q4_K_M
-          - xgiga ai-sage/GigaChat3.1-10B-A1.8B-GGUF Q4_K_M|q4_k_m|Q4
+          - zgiga ai-sage/GigaChat3.1-10B-A1.8B-GGUF Q4_K_M|Q4|Q5
+          - zgemma12 unsloth/gemma-4-12B-it-qat-GGUF Q4
+          - zvikhr Vikhrmodels/QVikhr-3-8B-Instruction-GGUF Q4_K_M
           - ruadapt RefalMachine/RuadaptQwen3-8B-Hybrid-GGUF Q4_K_M
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +37,6 @@ jobs:
         run: |
           set -- $M; only="$(cut -d- -f3 <<< "$GITHUB_REF_NAME")"; if [ -n "$only" ] && [[ "$1" != *"$only"* ]]; then echo "пропущена: $1"; exit 0; fi
           mkdir -p /tmp/l /tmp/m; curl -sSfL "$LLAMA-ubuntu-x64.tar.gz" | tar -xz -C /tmp/l
-          if [[ "$1" == xgiga ]]; then for q in 'author=unsloth&search=gemma-4' 'author=unsloth&search=Qwen3.6' 'author=unsloth&search=Qwen3.8' 'search=saiga%20gguf' 'search=vikhr%20gguf' 'search=cotype%20gguf'; do curl -sSf "https://huggingface.co/api/models?$q&sort=createdAt&limit=25" | python3 -c "import json,sys; print('СПИСОК', ' '.join(x['id']+'|'+x.get('createdAt','')[:7] for x in json.load(sys.stdin)))"; done; fi
-          F=$(curl -sSfL "https://huggingface.co/api/models/$2/tree/main?recursive=true" | python3 -c "import json,re,sys; l=[x['path'] for x in json.load(sys.stdin) if x['path'].endswith('.gguf')]; print(next(iter([p for q in sys.argv[1].split('|') for p in l if q in p and 'mmproj' not in p]), ''))" "$3")
+          F=$(curl -sSfL "https://huggingface.co/api/models/$2/tree/main?recursive=true" | python3 -c "import json,re,sys; l=[x['path'] for x in json.load(sys.stdin) if x['path'].endswith('.gguf')]; print(l, file=sys.stderr); print(next(iter([p for q in sys.argv[1].split('|') for p in l if q.lower() in p.lower() and 'mmproj' not in p]), ''))" "$3")
           echo "$2 / $F"; curl -sSfL --retry 3 -o "/tmp/m/$(basename "$F")" "https://huggingface.co/$2/resolve/main/$F"; ls -l /tmp/m; sha256sum /tmp/m/*
           node tests/chat-models.mjs "$(dirname "$(find /tmp/l -name llama-server | head -1)")" "/tmp/m/$(basename "$F")" 4
