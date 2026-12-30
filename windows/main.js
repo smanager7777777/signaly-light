@@ -224,7 +224,7 @@ const memOp = (a) => { const r = a ? mem.op(a) : { mem: mem.get() }; return { me
 async function chat(q) {
   q = q || {}; const c = ChatAi.norm(q.cfg), text = String(q.text || '').slice(0, 500), hist = (Array.isArray(q.hist) ? q.hist : []).slice(-6).filter((h) => h && typeof h.q === 'string' && typeof h.a === 'string'), care = !!q.care; if (!text.trim()) throw new Error('Пустая фраза');
   const { from, to, char, own } = c, was = conf().chat || {}; if (was.from !== from || was.to !== to || was.char !== char || was.own !== own) setConf('chat', { from, to, char, own }); // начало подсказки зависит от них: при следующем запуске готовится сразу нужное
-  const m = care ? { mem: [], extra: [] } : Memory.pick(mem.get(), text), r = await llm.ask(ChatAi.body({ text, now: q.now || {}, hist, mem: m.mem, extra: m.extra, care }, c), 'chat', 75000), a = ChatAi.read(r.r, care ? { from: 60, to: 300 } : c); if (!a) throw new Error('модель не ответила');
+  const m = care ? { mem: [], extra: [] } : Memory.pick(mem.get(), text), r = await llm.ask(ChatAi.body({ text, now: q.now || {}, hist, mem: m.mem, extra: m.extra, care }, c), 'chat', 75000), a = ChatAi.read(r.r, care ? { from: 60, to: 300 } : c, care); if (!a) throw new Error('модель не ответила');
   let noted = null; if (a.mem && !care && mem.get().on) try { const x = mem.op({ op: 'add', id: Memory.id(), text: a.mem, at: Date.now(), by: 'ai' }); if (x.item && !x.same) noted = x.item; } catch (e) { a.memErr = e.message; }
   return Object.assign(a, { noted, ms: r.ms, card: r.by === 'gpu' ? r.card || 'видеокарта' : '', model: r.model, n: r.n });
 }

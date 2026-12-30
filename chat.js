@@ -26,7 +26,7 @@
       talk.list = talk.list.concat({ q: text.slice(0, 500), a: r.raw }).slice(-6); talk.at = Date.now(); keepTalk(); if (serious || done) { r.light = r.vol = null; }
       if (r.light && d.order.do === 'look' && !d.order.theme && !d.order.name) r.light = root.TalkAi.join(d.order, r.light); // цвет назван в самой фразе
       // громкость сама — только если разрешено; просили — всегда. Пауза и другой трек — только по просьбе
-      if (r.vol) { const asked = /(музык|песн|трек|звук|громк|громч|тише|тих|пауз|замолч|дальше|следующ|другую|поставь|включи|вруби)/i.test(text); if (!x.music && r.vol.do !== 'play') r.vol = null; else if (r.vol.do !== 'vol' && !asked) r.vol = null; else if (!asked && !cfg.self) r.vol = null; else if (r.vol.do === 'vol' && !asked) { r.vol = { do: 'vol', to: Math.max(10, Math.min(90, r.vol.to != null ? r.vol.to : (x.vol || 0) + r.vol.by)) }; if (Math.abs(r.vol.to - x.vol) < 4) r.vol = null; } }
+      if (r.vol) { const asked = /(музык|песн|трек|звук|громк|громч|тише|тих|пауз|замолч|дальше|следующ|другую|поставь|включи|вруби)/i.test(text); if (r.vol.do === 'pause' && /(надоел|друг(ую|ой|ое)|следующ)/i.test(text)) r.vol = { do: 'next' }; if (x.music ? r.vol.do === 'play' : r.vol.do !== 'play') r.vol = null; else if (r.vol.do !== 'vol' && !asked) r.vol = null; else if (!asked && !cfg.self) r.vol = null; else if (r.vol.do === 'vol' && !asked) { r.vol = { do: 'vol', to: Math.max(10, Math.min(90, r.vol.to != null ? r.vol.to : (x.vol || 0) + r.vol.by)) }; if (Math.abs(r.vol.to - x.vol) < 4) r.vol = null; } }
       return r;
     }
     // ---------- настройки голосом: что изменила и как вернуть ----------
