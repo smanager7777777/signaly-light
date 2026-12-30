@@ -16,9 +16,9 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /**
- * Телефон спрашивает ноутбук: текст фразы → приказ свету. Ноутбук сам подключается к телефону (windows/link.js) и ждёт —
+ * Телефон спрашивает ноутбук: текст фразы → приказ свету; ответ помощника → звук его голоса (say.js). Ноутбук сам подключается к телефону (windows/link.js) и ждёт —
  * поэтому Windows ничего не спрашивает про брандмауэр. Только домашняя сеть.
- * GET /voice/next?pc=имя — до 25 с ждёт фразу: 200 {id, q} или 204; POST /voice/answer {id, a}.
+ * GET /voice/next?pc=имя&can=llm,say — до 25 с ждёт фразу: 200 {id, q} или 204; POST /voice/answer {id, a}.
  * Пути /music/… — треки на разбор (MusicLink): та же дверь, от «Моделей голоса» не зависит.
  */
 public class VoiceLink {
@@ -37,7 +37,7 @@ public class VoiceLink {
     private volatile ServerSocket server = null;
     private volatile int waiting = 0, last = 0;
     private volatile long seen = 0;
-    private volatile String pc = "";
+    private volatile String pc = "", can = "llm"; // прежние версии ноутбука умеют только понимать фразы
 
     /** Постоянный порт: ноутбук находит телефон и перебором адресов, когда роутер не пропускает mDNS (windows/link.js, PORT). */
     static final int PORT = 47812;
@@ -83,6 +83,16 @@ public class VoiceLink {
 
     public String name() {
         return pc;
+    }
+
+    public String can() {
+        return can;
+    }
+
+    private static String arg(String path, String key) throws IOException {
+        int i = path.indexOf("&" + key + "=");
+        if (i < 0) i = path.indexOf("?" + key + "=");
+        return i < 0 ? null : URLDecoder.decode(path.substring(i + key.length() + 2).split("&")[0], "UTF-8");
     }
 
     /** Фраза → ответ ноутбука (JSON) или исключение. */
@@ -141,14 +151,15 @@ public class VoiceLink {
                 return;
             }
             if (r.length > 1 && r[0].equals("GET") && r[1].startsWith("/voice/next")) {
-                int i = r[1].indexOf("pc=");
-                if (i > 0) pc = URLDecoder.decode(r[1].substring(i + 3).split("&")[0], "UTF-8");
+                String n = arg(r[1], "pc"), c1 = arg(r[1], "can");
+                if (n != null) pc = n;
+                can = c1 == null ? "llm" : c1;
                 Ask a;
                 synchronized (queue) { waiting++; }
                 try { a = queue.poll(25, TimeUnit.SECONDS); } finally { synchronized (queue) { waiting--; } seen = System.currentTimeMillis(); }
                 if (a == null) reply(out, 204, "");
                 else reply(out, 200, new JSONObject().put("id", a.id).put("q", new JSONObject(a.q)).toString());
-            } else if (r.length > 1 && r[0].equals("POST") && r[1].startsWith("/voice/answer") && len > 0 && len < 200000) {
+            } else if (r.length > 1 && r[0].equals("POST") && r[1].startsWith("/voice/answer") && len > 0 && len < 12000000) { // звук фразы — до минуты
                 byte[] b = new byte[len];
                 for (int at = 0, k; at < len; at += k) if ((k = in.read(b, at, len - at)) < 0) throw new IOException("обрыв");
                 JSONObject j = new JSONObject(new String(b, StandardCharsets.UTF_8));

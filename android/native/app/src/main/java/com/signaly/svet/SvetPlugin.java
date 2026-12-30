@@ -576,13 +576,14 @@ public class SvetPlugin extends Plugin {
         File g = gguf();
         switch (cmd) {
             case "info":
-                r.put("asr", voice.kind()).put("link", new JSObject().put("on", link.on()).put("name", link.name()).put("port", linkPort));
+                r.put("asr", voice.kind()).put("link", new JSObject().put("on", link.on()).put("name", link.name()).put("can", link.can()).put("port", linkPort));
                 if (g == null && packs().dir(VOICE_PACK) != null) r.put("why", llmBad());
                 if (g != null) r.put("llm", new JSObject().put("by", "cpu").put("state", llm.step).put("load", llm.load).put("why", llm.why));
                 break;
             case "begin": voice.begin(Boolean.TRUE.equals(call.getBoolean("always", false))); break;
             case "end": voice.end(); break;
             case "stop": voice.stop(); break;
+            case "mute": voice.mute = Boolean.TRUE.equals(call.getBoolean("on", false)); break;
             case "warm":
                 if (link.on()) try { link.ask("{\"warm\":true}", 3000); } catch (IOException e) { /* ноутбук отошёл */ } // пусть и ноутбук готовит модель
                 voice.load();
@@ -592,7 +593,7 @@ public class SvetPlugin extends Plugin {
                 if (g == null) throw new IOException("нет модели");
                 r.put("a", llm.ask(g, call.getString("warm", ""), call.getString("body", ""), 25000));
                 break;
-            case "link": r.put("a", link.ask(call.getString("q", "{}"), 14000)); break;
+            case "link": r.put("a", link.ask(call.getString("q", "{}"), call.getInt("ms", 14000))); break;
             case "file": { // проверка на эмуляторе: 16 кГц, 16 бит
                 byte[] b = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
                 float[] x = new float[b.length / 2];
@@ -602,6 +603,24 @@ public class SvetPlugin extends Plugin {
             default: throw new IOException("?");
         }
         return r;
+    }
+
+    // ---------- голос помощника: звук считает ноутбук, играет телефон — с динамика или с Bluetooth (say-host.js → Speaker) ----------
+    private Speaker speaker = null;
+
+    @PluginMethod
+    public void say(final PluginCall call) {
+        pool.execute(() -> {
+            try {
+                synchronized (this) { if (speaker == null) speaker = new Speaker(getContext(), o -> main.post(() -> notifyListeners("say", o))); }
+                switch (call.getString("cmd", "")) {
+                    case "play": call.resolve(speaker.play(Base64.decode(call.getString("pcm", ""), Base64.DEFAULT), call.getInt("sr", 40000), "bt".equals(call.getString("out", "phone")))); break;
+                    case "stop": speaker.stop(); call.resolve(); break;
+                    case "outs": call.resolve(new JSObject().put("bt", speaker.bluetooth())); break;
+                    default: throw new IOException("?");
+                }
+            } catch (Throwable e) { call.reject(msg(e)); }
+        });
     }
 
     // ---------- музыку разбирает ноутбук (music-pc.js → MusicLink → windows/jobs.js) ----------

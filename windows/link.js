@@ -2,6 +2,7 @@
  * link.js — ноутбук отвечает на фразы с телефона: телефон распознал речь сам и ждёт у себя, ноутбук сам к нему подключается и забирает текст.
  * Подключение исходящее, поэтому Windows ничего не спрашивает про брандмауэр; только домашняя сеть, интернет не нужен.
  * Телефон (VoiceLink.java) виден как служба _svetvoice._tcp: GET /voice/next?pc=имя — висит до 25 с, пока нет фразы; POST /voice/answer {id, a}.
+ * {q: {say: {cmd: 'info' | 'set' | 'say' | 'warm', …}}} — голос помощника: настройки одни на двоих, звук фразы — в ответе (say.js); can=llm,say — что умеет этот ноутбук.
  * {q: {warm: true}} — на телефоне открыли голос: приготовить модель заранее, ответ пустой.
  * Тот же поиск — для разбора музыки (jobs.js): он нужен и без «Моделей голоса», поэтому телефон ищется всегда, а фразы — только с ними.
  * Поиск: mDNS; никого — прежние адреса и перебор домашней сети по порту PORT (многие роутеры и телефоны mDNS глушат).
@@ -15,7 +16,7 @@ function create(o) {
   async function talk(p) {
     const k = p.ip + ':' + p.port; if (on.has(k)) return; on.set(k, p); let miss = 0;
     while (!stopped && o.has() && miss < 3) {
-      try { const r = await ask(p, '/voice/next?v=1&pc=' + encodeURIComponent(o.name()), null, 40000); miss = 0; p.seen = Date.now(); if (r.s !== 200) { if (r.s !== 204) throw new Error('ответ ' + r.s); continue; } const m = JSON.parse(r.t); let a; try { if (m.q && m.q.warm) { a = {}; if (o.warm) o.warm(); } else a = await o.think(m.q || {}); } catch (e) { a = { err: String(e.message || e) }; } await ask(p, '/voice/answer', { id: m.id, a }, 8000); p.did = (p.did || 0) + 1; } catch (e) { miss++; await new Promise((r) => setTimeout(r, 800 * miss)); }
+      try { const r = await ask(p, '/voice/next?v=1&pc=' + encodeURIComponent(o.name()) + (o.can ? '&can=' + o.can() : ''), null, 40000); miss = 0; p.seen = Date.now(); if (r.s !== 200) { if (r.s !== 204) throw new Error('ответ ' + r.s); continue; } const m = JSON.parse(r.t); let a; try { if (m.q && m.q.warm) { a = {}; if (o.warm) o.warm(); } else if (m.q && m.q.say && o.say) a = await o.say(m.q.say); else a = await o.think(m.q || {}); } catch (e) { a = { err: String(e.message || e) }; } await ask(p, '/voice/answer', { id: m.id, a }, 20000); p.did = (p.did || 0) + 1; } catch (e) { miss++; await new Promise((r) => setTimeout(r, 800 * miss)); }
     }
     on.delete(k);
   }
