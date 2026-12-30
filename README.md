@@ -16,6 +16,7 @@
 ## Что умеет
 **Пульт** (компьютер и телефон):
 - «Аварийный свет» и «Погасить всё» — всегда сверху, недоступным контроллерам команда повторяется.
+- Телефон: в строке состояния, под часами и значками, — полоса «как лента выглядит сейчас» на всех экранах; в «Музыке» под ней — бегущая развёртка трека.
 - Сценарии: пуск / пауза / стоп, метки, «Дальше», яркость. У сценария со звуком звук и свет идут вместе, звук главный.
 - Контроллер находится сам (mDNS, запасной способ — перебор подсети) и узнаётся по MAC: роутер дал другой адрес — ничего делать не нужно. Крайний случай — долгое нажатие на номер версии открывает ввод IP.
 - Быстрые сцены — вид ленты одним касанием; сцена может заодно включить или выключить розетки «аварийное освещение».
@@ -55,6 +56,7 @@
 | `pack.js`, `media.js`, `track.js` | пакет `.svetpack`, хранилище звука, звук сценария |
 | `audio.js`, `reactive.js`, `midi.js`, `plug.js` | анализ звука, звук → свет, MIDI, розетки |
 | `phone.js` | телефон: отступы под панели Android, клавиатура, ползунки при прокрутке, свёрнутые карточки, «контроллер не найден» |
+| `ledbar.js` | телефон: полоса ленты в строке состояния — цвет, эффект, сценарий, музыка, «погашено»; чего не посчитать самому, спрашивает у контроллера редко и только пока нет команд |
 | `colors.js`, `colorpick.js` | наборы цветов; окно выбора цвета на всех страницах |
 | `score.js`, `analyze.js`, `live.js` | партитура (формат), разбор трека без нейросети, живой звук |
 | `grid.js` | сетка: ответы сети → ровные доли и такты; карта темпа; фразы |
@@ -115,14 +117,15 @@
 ## Проверки и сборка
 ```
 node tools/check.mjs                         # синтаксис
-for t in unit core plug audio app net colors music; do node tests/$t.js; done
+for t in unit core plug audio app net colors music ledbar; do node tests/$t.js; done
 node tests/measure.js                       # таблица точности разбора на выдуманных треках (tests/tracks.js)
 # настоящая музыка (RWC Music Database, CC BY-NC 4.0; M. Goto, AIST): ветка real-* → журнал сборки; python3 tests/real-score.py, node tests/real-tune.js
 node tools/build.mjs [версия]                # страницы → dist/, windows/www, android/www
-for t in ui pult editor mini phone sound colors music; do node tests/$t-smoke.mjs [Chrome] dist; done   # нужен LANG=C.UTF-8
+for t in ui pult editor mini phone sound colors music bars; do node tests/$t-smoke.mjs [Chrome] dist; done   # нужен LANG=C.UTF-8
 node tests/ai-time.js windows/models 240      # сколько идёт разбор, по шагам
 node tests/windows-smoke.mjs <Svet.exe>      # или: <electron> windows
 node tests/android-smoke.mjs <APK>           # отладочный APK, adb
+node tests/android-bar.mjs <APK>             # верх экрана: вырез, 360 и 412 точек стоя и лёжа, «Назад», меры; ветка droid-…-bar — только это
 cd windows && npm ci && npm start            # программа из исходников
 cd android && npm ci && npx cap sync android && cd native && ./gradlew assembleRelease
 ```
