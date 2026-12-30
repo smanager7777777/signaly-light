@@ -158,7 +158,7 @@
 
     // ---------- открыть трек, играть ----------
     async function open(key, play, keep) {
-      const t = lib.track(key); if (!t) return;
+      const t = lib.track(key); if (!t) return; if (!keep) tail = null;
       if (live && !keep) stopLive(); if (amb && play) stopAmb(true);
       const same = cur && cur.key === key, sc = await lib.score(key);
       cur = { key, t, score: sc, open: sc ? Score.open(sc) : null, preset: null }; solo = null; if (!same) { mute = {}; sel = null; undo.length = 0; $('onlyThis').checked = hasOwn(key); } lists.queue.at(key);
@@ -173,14 +173,14 @@
       if (!blob) { d.a.removeAttribute('src'); d.a.load(); msg('Самого файла здесь нет — добавьте его ещё раз кнопкой «+ Музыка…»: разбор и настройки уже есть', true); return false; }
       msg(''); d.url = URL.createObjectURL(blob); d.a.src = d.url; clock.reset(); return true;
     }
-    async function resume() { if (amb) stopAmb(true); audio(); if (ctx.state === 'suspended') await ctx.resume(); try { await aud().play(); if (show.wanted) Host.bus({ type: 'take' }, 'music'); } catch (e) { if (e.name !== 'AbortError') msg('Не играет: ' + e.message, true); } awake(); renderPlay(); }
+    async function resume() { tail = null; if (amb) stopAmb(true); audio(); if (ctx.state === 'suspended') await ctx.resume(); try { await aud().play(); if (show.wanted) Host.bus({ type: 'take' }, 'music'); } catch (e) { if (e.name !== 'AbortError') msg('Не играет: ' + e.message, true); } awake(); renderPlay(); }
     function stopAudio() { decks.forEach((d) => d.a.pause()); renderPlay(); }
     const playing = () => !aud().paused && !aud().ended;
     function renderPlay() { $('play').textContent = $('miniPlay').textContent = playing() ? '⏸\uFE0E' : '▶\uFE0E'; }
     function awake() { if (APP) Host.awake(playing() || show.wanted, ((playing() || !!amb) && show.wanted) || !!live); }
     function step1(d, auto) { // порядок — по плейлисту, из которого играем (musiclib.js, createQueue)
       if (!lib.tracks.length) return; if (d < 0 && !auto && aud().currentTime > 3) { aud().currentTime = 0; return; }
-      const k = d > 0 ? lists.queue.next() : lists.queue.prev(); if (k == null) { if (auto) { awake(); renderPlay(); } else if (d < 0) seek(0); else tip('Это последний трек — включите «по кругу» или «случайно»'); return; }
+      const k = d > 0 ? lists.queue.next() : lists.queue.prev(); if (k == null) { if (auto) { fadeOut(); awake(); renderPlay(); } else if (d < 0) seek(0); else tip('Это последний трек — включите «по кругу» или «случайно»'); return; }
       if (cur && k === cur.key) { seek(0); resume(); } else open(k, true);
     }
     // плавный переход: следующий трек вступает, пока этот затихает; свет на середине перехода меняет хозяина через тёмное место
@@ -200,7 +200,7 @@
       if (p >= 1) { decks[xf.from].a.pause(); decks[xf.from].g.gain.cancelScheduledValues(0); decks[xf.from].g.gain.value = UI.vol / 100; xf = null; }
     }
     const xfGain = () => { if (!xf || !xf.next) return 1; const p = clamp((performance.now() - xf.at) / XF, 0, 1); return Math.abs(2 * p - 1) ** 0.7; };
-    decks.forEach((d, i) => { d.a.addEventListener('ended', () => { if (i !== dk || xf) return; renderPlay(); if (UI.auto && !calOn) step1(1, true); else awake(); }); ['play', 'pause'].forEach((e) => d.a.addEventListener(e, () => { if (i === dk) { renderPlay(); awake(); } })); });
+    decks.forEach((d, i) => { d.a.addEventListener('ended', () => { if (i !== dk || xf) return; renderPlay(); if (UI.auto && !calOn) step1(1, true); else { fadeOut(); awake(); } }); ['play', 'pause'].forEach((e) => d.a.addEventListener(e, () => { if (i === dk) { renderPlay(); awake(); } })); });
 
     // ---------- звук компьютера (живой) ----------
     const livePreset = () => { const id = lib.common === 'auto' || !lib.preset(lib.common) ? 'uni' : lib.common, b = JSON.parse(JSON.stringify(lib.preset(id))), c = common(); if (c.simple) b.simple = Object.assign({}, b.simple, c.simple); if (c.palette) Object.assign(b, palOf(c)); b.rules.forEach((r) => { r.src.cmin = Math.min(r.src.cmin, 40); }); return Fx.normPreset(b); };
@@ -221,11 +221,18 @@
 
     // ---------- без музыки: тот же движок, вместо партитуры — спокойный счёт времени (ambient.js) ----------
     const ambSet = () => Object.assign({ id: Ambient.DEFAULT, simple: {}, palette: '', colors: null, pid: '' }, LS.get('music.amb', {})), ambOwn = () => lib.presets().filter((p) => p.amb), ambBase = (id) => Ambient.get(id) || ambOwn().find((p) => p.id === id) || Ambient.get(Ambient.DEFAULT);
-    function ambPreset() { const s = ambSet(), b = JSON.parse(JSON.stringify(ambBase(s.id))); if (b.pid) Object.assign(b, palOf(b)); b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) Object.assign(b, palOf(s)); return Fx.normPreset(b); }
-    function ambPut(x) { LS.set('music.amb', Object.assign(ambSet(), x)); }
+    function ambPreset() { let s = ambSet(); const b = JSON.parse(JSON.stringify(ambBase(s.id))); if (amb && amb.col) s = Object.assign({}, s, { palette: 'custom', colors: amb.col, pid: '' }); if (b.pid) Object.assign(b, palOf(b)); b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) Object.assign(b, palOf(s)); return Fx.normPreset(b); }
+    function ambPut(x) { if (amb && ('palette' in x || 'id' in x)) amb.col = null; LS.set('music.amb', Object.assign(ambSet(), x)); }
     function ambShow() { const p = ambPreset(); if (!amb.open || amb.calm !== p.simple.calm) { amb.open = Ambient.score(p.simple.calm); amb.calm = p.simple.calm; } amb.preset = p; show.set({ score: amb.open, preset: p, solo: null, mute: {} }); }
+    // музыка закончилась сама, свет включён: лента плавно темнеет и загорается последним видом «без музыки» в цветах этого трека (В-54 Б)
+    let tail = null; const T_OUT = 1200, T_IN = 2500;
+    function fadeOut() { if (!show.wanted || live || amb || calOn || !cur || !cur.open || (sec === 'light' && ['rules', 'events'].includes(tab))) return; tail = { at: performance.now(), col: lookNow().colors, dark: false }; }
+    function tailGain() { // 0…1 или null — перехода нет
+      if (!tail) return null; const p = performance.now() - tail.at; if (tail.dark) { if (p >= T_IN) { tail = null; return 1; } return (p / T_IN) ** 1.5; }
+      if (p < T_OUT) return 1 - p / T_OUT; const c = tail.col; startAmb(); amb.col = c; amb.calm = -1; ambShow(); ambUi(); tail = { at: performance.now(), dark: true }; return 0;
+    }
     const ambT = () => (performance.now() - amb.t0) % Ambient.LEN;
-    function startAmb(id) { if (live) stopLive(); if (playing()) stopAudio(); if (id) ambPut({ id }); if (['rules', 'events'].includes(tab)) tab = 'tune'; if (!amb) amb = { open: null, preset: null, calm: -1, t0: performance.now() - 20000 }; ambShow(); $('empty').style.display = 'none'; ambUi(); if (!show.wanted) light(true); awake(); dirty = true; }
+    function startAmb(id) { tail = null; if (live) stopLive(); if (playing()) stopAudio(); if (id) ambPut({ id }); if (['rules', 'events'].includes(tab)) tab = 'tune'; if (!amb) amb = { open: null, preset: null, calm: -1, t0: performance.now() - 20000 }; ambShow(); $('empty').style.display = 'none'; ambUi(); if (!show.wanted) light(true); awake(); dirty = true; }
     function stopAmb(quiet) { if (!amb) return; amb = null; if (cur && cur.open) refresh(); else show.set({ score: null }); ambUi(); if (!quiet) light(false); renderList(); awake(); dirty = true; }
     function ambUi() { $('amb').classList.toggle('on', !!amb); $('amb').textContent = amb ? 'Без музыки: стоп' : 'Без музыки'; $('main').dataset.src = amb ? 'amb' : ''; renderOpts(); renderInfo(); }
 
@@ -468,7 +475,7 @@
       $('dot').className = 'dot ' + (n ? 'ok' : fleet.selected().length ? '' : 'none'); $('devs').textContent = n ? fleet.selOnline().map((d) => fleet.name(d) + ' (' + ((d.client && d.client.count) || '?') + ')').join(', ') : fleet.selected().length ? 'нет связи с контроллером' : 'контроллер не найден';
       if (on && st.length) msg(st.map((s) => (s.via === 'udp' ? 'Каждый светодиод отдельно, ' + Math.round(s.fps) + ' кадров/с' : s.via === 'ws' ? 'Запасной канал (кусками ленты)' + (s.why ? ': ' + s.why : '') : 'Подключаю…')).join(' · ') + (off() ? ' · сдвиг ' + off() + ' мс' : '')); else if (on && !n) msg('Свет включится, как только контроллер появится в сети'); else if (!on && !$('msg').classList.contains('bad')) msg(!n && NARROW.matches ? 'Свет: ' + $('devs').textContent : ''); // на телефоне наверху — только точка
     }
-    function light(v, x) { if (v) { Host.bus({ type: 'take' }, 'music'); } show.light(v, x); UI.light = !!v; saveUI(); renderLight(); awake(); }
+    function light(v, x) { tail = null; if (v) { Host.bus({ type: 'take' }, 'music'); } show.light(v, x); UI.light = !!v; saveUI(); renderLight(); awake(); }
     $('lightOn').onclick = $('miniLight').onclick = () => light(!show.wanted);
     show.on((t, d) => { if (t === 'override') { UI.light = false; saveUI(); tip('На «' + fleet.name(d) + '» управление взяло другое устройство (аварийная кнопка или показ) — музыка света остановлена', true); renderLight(); awake(); } else renderLight(); });
     Host.onBus((m) => { if (!m) return; if (m.type === 'voice') { LS.set('voice.ask', 0); if (voice) voice.press(); return; } if (m.type === 'stop' || m.type === 'take') { if (show.wanted) { light(false, { quiet: m.type === 'stop' }); tip(m.type === 'stop' ? 'Нажата аварийная кнопка — музыка света остановлена' : 'На пульте начался показ — музыка света остановлена'); } } }, 'music');
@@ -572,7 +579,7 @@
     const now0 = () => (live ? live.t : amb ? ambT() : lightAt());
     function beat() {
       if (xf) xfTick();
-      if (show.wanted) { const idle = !live && !amb && !playing() && !calOn; show.frame(now0(), idle ? 0.35 * xfGain() : xfGain()); }
+      if (show.wanted) { const g = tailGain(), idle = !live && !amb && !playing() && !calOn; show.frame(now0(), g != null ? g : idle ? 0.35 * xfGain() : xfGain()); }
       if (!live && !calOn && cur && playing() && UI.auto && UI.xfade && !xf && aud().duration > 30 && aud().duration - aud().currentTime < XF / 1000 + 0.1) crossfade();
     }
     setInterval(beat, 8);

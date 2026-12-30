@@ -71,7 +71,7 @@ function createGpu(o) {
     }
     const whys = cards.filter((c) => !plan || c.id !== plan.card).map((c) => { const l = rows.filter((r) => r.card === c.id && !(r.way === 'dml0' && rows.some((x) => x.card === c.id && x.way === 'dml' && x.err === r.err))); return { name: c.name, why: l.map((r) => WAYS[r.way] + ' — ' + whyRow(r, ms)).join(', ') || 'не проверялась' }; });
     if (!cards.length) whys.push({ name: 'Windows', why: 'видеокарт не нашлось' });
-    st.res = { v: V, at: new Date().toISOString().slice(0, 16), cpu: ms, rows, plan, whys, sec: Math.round((Date.now() - t0) / 1000) }; say(); return st.res;
+    st.res = { v: V, at: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16), cpu: ms, rows, plan, whys, sec: Math.round((Date.now() - t0) / 1000) }; say(); return st.res;
   }
 
   // ---------- перед треком: по проверенному плану; первый кусок в каждом запуске программы сверяется с процессором ----------
