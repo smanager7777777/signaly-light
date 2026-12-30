@@ -37,4 +37,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: voices, path: /tmp/v, compression-level: 0, retention-days: 2 }
       - name: Счёт
+        env: { ONLY: "${{ endsWith(github.ref_name, '-short') && 'short' || '' }}" } # say-…-short — только частые ответы
         run: LD_LIBRARY_PATH=/tmp/s/node_modules/sherpa-onnx-linux-x64 SVET_VOICE=windows/voice SVET_SPK=say/who.onnx node tests/say-real.js say /tmp/v /tmp/s/node_modules 2>&1 | grep -v 'resampler\|sample_rate\|^$'
