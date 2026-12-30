@@ -80,7 +80,7 @@
     // моменты: самый сильный сброс — отдельно
     const drops = sc.moments.filter((m) => m.kind === 'drop'), best = drops.slice().sort((a, b) => b.v - a.v || b.t - a.t)[0], builds = sc.moments.filter((m) => m.kind === 'build');
     if (sc.moments.some((m) => m.kind === 'crash')) add('crash', 'Крэш — волна', 'crash', 'wave', { col: 'hot', bri: drops.length ? 42 : 62, p: { size: 0.45, time: 2 }, where: { pos: 'center', mirror: true }, prio: 7, mix: 'max', src: { cmin: 60 } });
-    if (builds.length) add('build', 'Нарастание — смыкание', 'build', 'fill', { col: 'accent', bri: 66, p: { size: 1 }, where: { pos: pick(['center', 'left'], 5), mirror: rnd(5) < 0.5 }, dec: 200, follow: 30, prio: 7, mix: 'max' });
+    if (builds.length) add('build', 'Нарастание — смыкание', 'build', 'fill', { col: 'accent', bri: 88, p: { size: 1 }, where: { pos: pick(['center', 'left'], 5), mirror: rnd(5) < 0.5 }, dec: 200, follow: 30, prio: 7, mix: 'max' });
     if (best && builds.length && !quiet) { const bi = sc.partAt(best.t - 200); add('strobe', 'Строб — только перед главным сбросом', 'build', 'strobe', { col: 'hot', bri: 48, p: { rate: 12 }, dec: 60, prio: 8, follow: 0, mix: 'max' }, bi >= 0 ? [bi, Math.max(0, sc.partAt(builds.filter((m) => m.t < best.t).slice(-1)[0] ? builds.filter((m) => m.t < best.t).slice(-1)[0].t + 80 : best.t - 200))] : []); }
     if (drops.length) {
       const bi = sc.partAt(best.t + 100), others = drops.filter((m) => m !== best).map((m) => sc.partAt(m.t + 100)).filter((i) => i >= 0 && i !== bi);

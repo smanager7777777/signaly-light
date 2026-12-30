@@ -270,10 +270,11 @@
         if (ph < 0.32) { const k = v.amp * (v.hold ? 0.35 + 0.65 * clamp(a / span, 0, 1) : 1 - clamp(a / span, 0, 1)); for (let i = 0; i < N; i++) put(A + i, v.c, k, m); }
       } else if (fx === 'fill') {
         const span = Math.max(100, v.hold), p = clamp(a / span, 0, 1), fade = a > span ? Math.exp(-(a - span) / Math.max(20, v.dec * 0.3)) : 1;
-        const w = Math.pow(p, 1.4) * size, k = v.amp * (0.25 + 0.75 * p * p) * fade, B = sc.beatAt(t), thr = 0.75 + 0.25 * Math.exp(-3 * B.phase);
+        const up = r.src.tr === 'build', w = Math.pow(p, up ? 1.15 : 1.4) * size, k = v.amp * (up ? 0.6 + 0.4 * p : 0.25 + 0.75 * p * p) * fade, B = sc.beatAt(t), thr = 0.75 + 0.25 * Math.exp(-3 * B.phase);
         for (let i = 0; i < N; i++) {
           let u = U(i); if (!mir && v.dir < 0) u = 1 - u;
           const d = mir ? 1 - u : u; // зеркало — смыкается от краёв к центру
+          if (up) { const j = (A + i) * 3, z = 1 - fade * (d <= w ? 0.8 : 0.45 * p); acc[j] *= z; acc[j + 1] *= z; acc[j + 2] *= z; } // нарастание должно быть видно: занятое закрывает то, что под ним, впереди — всё тише
           if (d <= w) { const edge = Math.exp(-(w - d) * 14); put(A + i, edge > 0.3 ? mix3(v.c, [1, 1, 1], edge * 0.4) : v.c, k * thr * (0.45 + 0.55 * edge + 0.25 * hash(i, Math.floor(t / 45), v.seed) * p), m); }
         }
       } else if (fx === 'dark') {

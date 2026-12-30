@@ -10,7 +10,7 @@
   const bed = (o) => R('bed', 'Живой фон', 'curve', 'bed', Object.assign({ src: { curve: 'energy' }, p: { size: 0.5, time: 6 }, bri: 16, follow: 70, prio: 0, col: 'grad' }, o));
   const drop = (o) => R('drop', 'Сброс — вся лента', 'drop', 'flash', Object.assign({ col: 'hot', bri: 100, att: 0, dec: 1100, follow: 20, prio: 9, mix: 'max', duck: 80 }, o));
   const dropWave = (o) => R('dropw', 'Сброс — волна от центра', 'drop', 'wave', Object.assign({ col: 'main', bri: 100, p: { size: 0.6, time: 2 }, where: { pos: 'center', mirror: true }, follow: 0, prio: 8 }, o));
-  const build = (o) => R('build', 'Нарастание — смыкание к центру', 'build', 'fill', Object.assign({ col: 'accent', bri: 70, p: { size: 1 }, where: { pos: 'center', mirror: true }, dec: 200, follow: 30, prio: 7, mix: 'max' }, o));
+  const build = (o) => R('build', 'Нарастание — смыкание к центру', 'build', 'fill', Object.assign({ col: 'accent', bri: 90, p: { size: 1 }, where: { pos: 'center', mirror: true }, dec: 200, follow: 30, prio: 7, mix: 'max' }, o));
   const stop = (o) => R('stop', 'Пауза — темнота', 'stop', 'dark', Object.assign({ bri: 96, att: 30, dec: 60, follow: 0, prio: 9 }, o));
   const crash = (o) => R('crash', 'Крэш — волна', 'crash', 'wave', Object.assign({ col: 'hot', bri: 60, p: { size: 0.5, time: 2 }, where: { pos: 'center', mirror: true }, prio: 7, mix: 'max' }, o));
 
@@ -35,7 +35,7 @@
       R('hat', 'Тарелки — искры', 'hat', 'sparks', { col: 'accent', bri: 42, p: { count: 5 }, dec: 100, prio: 3 }),
       R('lead', 'Мелодия — кометы', 'lead', 'comet', { col: 'accent', bri: 60, p: { size: 0.22, time: 1.5, dir: 'alt' }, prio: 4, gap: 160 }),
       R('strobe', 'Нарастание — строб чаще и чаще', 'build', 'strobe', { col: 'hot', bri: 55, p: { rate: 13 }, dec: 60, prio: 8, follow: 0, mix: 'max' }),
-      crash({ bri: 75 }), build({ bri: 60, prio: 5 }), dropWave(), drop({ dec: 1400 }), stop(),
+      crash({ bri: 75 }), build({ bri: 80 }), dropWave(), drop({ dec: 1400 }), stop(),
     ] },
     { id: 'melody', name: 'Мелодия', note: 'Ноты рисуют линию по ленте, барабаны едва заметны', simple: { calm: 60, melody: 75, density: 50, dyn: 55 }, rules: [
       bed({ bri: 14, p: { size: 0.8, time: 10 } }),
@@ -46,7 +46,7 @@
       R('vocal', 'Голос — широкое тёплое пятно', 'vocal', 'note', { col: 'accent', bri: 75, p: { size: 0.26, hold: true, glide: 80 }, where: { pos: 'pitch' }, att: 90, dec: 700, prio: 5, mix: 'max' }),
       R('kick', 'Бочка — лёгкий толчок', 'kick', 'pulse', { col: 'main', bri: 30, p: { size: 0.25 }, where: { pos: 'center' }, dec: 220, prio: 2 }),
       R('snare', 'Малый — блик по краям', 'snare', 'pulse', { col: 'second', bri: 28, p: { size: 0.15 }, where: { pos: 'edges' }, dec: 200, prio: 2 }),
-      crash({ bri: 40 }), build({ bri: 45 }), dropWave({ bri: 80 }), drop({ bri: 80, dec: 1800, col: 'accent' }), stop({ bri: 85 }),
+      crash({ bri: 40 }), build({ bri: 60 }), dropWave({ bri: 80 }), drop({ bri: 80, dec: 1800, col: 'accent' }), stop({ bri: 85 }),
     ] },
     { id: 'calm', name: 'Спокойный', note: 'Медленные волны и дыхание, без вспышек', simple: { calm: 80, melody: 60, density: 35, dyn: 45 }, rules: [
       bed({ bri: 26, p: { size: 0.9, time: 14 } }),
