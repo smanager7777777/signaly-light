@@ -112,6 +112,43 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: say, path: packs, if-no-files-found: error, compression-level: 0, retention-days: 3 }
 
+  # файл «Беседа» (5 ГБ): собирается, только если его ещё нет в релизе models-1; в кэш сборки не помещается. Проверка в программе — ветка check-…-beseda
+  beseda:
+    if: ${{ !startsWith(github.ref, 'refs/heads/droid-') }}
+    runs-on: ubuntu-latest
+    outputs: { made: '${{ steps.need.outputs.made }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: need
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          have=$(gh release view models-1 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true); m=no; if [[ "$GITHUB_REF_NAME" == *-beseda ]] || { [ "$GITHUB_REF_NAME" = main ] && ! grep -q '^Svet-modeli-beseda-1' <<< "$have"; }; then m=yes; fi; echo "made=$m" >> "$GITHUB_OUTPUT"; echo "собирать: $m"
+      - if: steps.need.outputs.made == 'yes'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc; df -h /; node tools/voice-packs.mjs packs beseda && ls -l packs
+      - if: steps.need.outputs.made == 'yes'
+        uses: actions/upload-artifact@v4
+        with: { name: beseda, path: packs, if-no-files-found: error, compression-level: 0, retention-days: 2 }
+
+  # большая модель в установленной программе — только ветка check-…-beseda
+  beseda-test:
+    if: startsWith(github.ref, 'refs/heads/check-') && endsWith(github.ref, '-beseda')
+    needs: [beseda, windows]
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: got }
+      - uses: actions/download-artifact@v4
+        with: { name: beseda, path: packs }
+      - run: |
+          npm i --no-save playwright@1; powershell -Command "Start-Process -Wait -FilePath $(ls got/Svet-setup-*.exe | head -1) -ArgumentList '/S'"
+          EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); test -n "$EXE"; node tests/beseda-app.mjs "$EXE" packs/Svet-modeli-beseda-*.svetmodel
+
   # таблицы точности — только в проверочных ветках; сборку не держат
   measure:
     if: startsWith(github.ref, 'refs/heads/check-')
@@ -243,11 +280,12 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [check, windows, android, fine, golos, say]
+    needs: [check, windows, android, fine, golos, say, beseda]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc # место под файлы моделей
       - uses: actions/download-artifact@v4
         with: { path: got, pattern: '{windows,android}' }
       - uses: actions/download-artifact@v4
@@ -256,6 +294,9 @@ jobs:
         with: { name: golos, path: packs }
       - uses: actions/download-artifact@v4
         with: { name: say, path: packs }
+      - uses: actions/download-artifact@v4
+        if: needs.beseda.outputs.made == 'yes'
+        with: { name: beseda, path: packs }
       # файлы моделей — свой релиз, один на много версий программы: заново не скачивать
       - name: Файлы моделей
         env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}' }
@@ -268,6 +309,7 @@ jobs:
           **На компьютер (Windows):**
           - `Svet-modeli-muzyka.svetmodel` — точный разбор музыки. Выбрать: «Музыка» → «Треки». **Только для некоммерческого использования.**
           - `Svet-modeli-golos-noutbuk-1.svetmodel` и `Svet-modeli-golos-noutbuk-2.svetmodel` (нужны обе части) — точное распознавание речи и умная модель для свободных фраз. Выбрать обе: «Музыка» → микрофон → «Настройки».
+          - @NOTES@ (нужны все части) — большая модель для беседы с помощником: отвечает умнее и живее. Нужна видеокарта с 8 ГБ памяти. Выбрать все части: «Музыка» → микрофон → «Настройки» → «Беседа». Без неё беседу ведёт модель из `golos-noutbuk`.
           - `Svet-modeli-golos-pomoshchnik.svetmodel` — голос помощника: отвечает вслух, что сделано. Выбрать там же. Свой голос (`.pth` и `.index` из Applio) подключается потом, на этом компьютере, и никуда не отправляется. **Только для некоммерческого использования.** Телефону отдельный файл не нужен: голос для него считает компьютер.
 
           **На телефон (Android 9 и новее, от 6 ГБ памяти):**

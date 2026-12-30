@@ -25,6 +25,8 @@
     const text = tidy(a.text); if (!text || !okId(a.id)) return out(items); const old = items.find((x) => x.id === a.id);
     if (a.op === 'edit') { if (!old) return out(items); const n = Object.assign({}, old, { text, by: 'me', at: Math.max(at, old.at) }); return out(items.map((x) => (x === old ? n : x)), { item: n }); }
     if (a.op !== 'add') return out(items); if (old) return out(items, { item: old, same: true }); const twin = items.find((x) => alike(x.text, text) >= 0.99); if (twin) return out(items, { item: twin, same: true });
+    // помощник уточнил свою же свежую запись («едет в горы» → «едет в горы на неделе») — дополнить её, а не копить почти одинаковые
+    if (a.by === 'ai') { const k = key(text), part = items.slice(-12).reverse().find((x) => x.by === 'ai' && at - x.at < 864e5 && key(x.text).length > 1 && key(x.text).length < k.length && share(key(x.text), k) > 0.99); if (part) { const n = Object.assign({}, part, { text, at }); return out(items.map((x) => (x === part ? n : x)), { item: n }); } if (items.some((x) => k.length > 1 && share(k, key(x.text)) > 0.99)) return out(items, { item: items.find((x) => share(k, key(x.text)) > 0.99), same: true }); }
     const n = { id: a.id, text, at, by: a.by === 'ai' ? 'ai' : 'me' }; return out(items.concat(n).slice(-MAX), { item: n });
   }
   const find = (items, q) => { const raw = words(q).join(' '), k = words(q).map(stem); if (!raw) return items.slice().reverse(); return items.map((x) => ({ x, s: words(x.text).join(' ').includes(raw) ? 2 : share(k, words(x.text).map(stem)) })).filter((r) => r.s >= 0.5).sort((a, b) => b.s - a.s || b.x.at - a.x.at).map((r) => r.x); };
