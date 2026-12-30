@@ -7,7 +7,9 @@
  *       colors ['#RRGGBB'…] до пяти, scene (SCENES), music true/false (под музыку / без неё), bri 5–100, speed 0–100, melody 0–100,
  *       briBy, speedBy — насколько прибавить; shift 'warm'|'cool'|'soft'|'vivid'; add, drop — добавить / убрать цвет; mode, set — свой режим и набор по имени; name — подпись
  *   {do: 'on'|'off'|'next'|'prev'|'play'|'pause'|'undo'|'other'}, {do: 'save', name}, {do: 'list', name}, {do: 'track', name}, {do: 'none'}
+ *   {do: 'vol', to | by} — громкость трека; {do: 'set', key, to | by | on, from} — настройка голосом (KEYS); {do: 'mem', act: 'add'|'drop'|'clear'|'show', text} — память помощника
  *
+ * chatty(текст) → похоже на разговор, а не на приказ («мне грустно», «как дела»)
  * parse(текст, {music, lists, modes, sets, tracks}) → {order, sure, left} — sure: понято всё до слова, умную модель спрашивать незачем
  * other(приказ, прежние, {music}) → заметно иной приказ; norm(приказ) → проверенный или null (ответ умной модели разбирает talk-ai.js)
  */
@@ -122,11 +124,51 @@
     return bs >= 0.6 ? best : null;
   }
 
+  // ---------- настройки голосом, громкость трека, память ----------
+  const KEYS = ['sayvol', 'duck', 'depth', 'who', 'rate', 'pitch', 'len', 'simple', 'chat', 'memory', 'self', 'beep', 'voice', 'char'];
+  const HUN = { сто: 100, ста: 100, двести: 200, двухсот: 200, триста: 300, трехсот: 300, четыреста: 400, четырехсот: 400, пятьсот: 500, пятисот: 500, шестьсот: 600, шестисот: 600, полтораста: 150, полтора: 1.5, полутора: 1.5 }, ONE = { одну: 1, одного: 1, две: 2, двух: 2, трех: 3, четырех: 4, шести: 6, семи: 7, восьми: 8, девяти: 9 };
+  // числа по порядку: «сто пятьдесят» → 150, «40» → 40
+  function nums(w) { const out = []; for (let i = 0; i < w.length; i++) { let v = null; for (; i < w.length; i++) { const x = w[i], n = /^\d{1,3}$/.test(x) ? +x : HUN[x] != null ? HUN[x] : NUM[x] != null ? NUM[x] : ONE[x]; if (n == null) break; if (v == null) v = n; else if ((v >= 100 && v % 100 === 0 && n < 100) || (v % 10 === 0 && v % 100 >= 20 && n > 0 && n < 10)) v += n; else { i--; break; } if (/^\d/.test(x)) { i++; break; } } if (v != null) out.push(v); } return out; }
+  const TUNE = 'громк громч короч минус помен установ тихо тиш потиш погром музык песн трек мелоди звук голос говор отвеч ответ помощ прибав убав добав увелич уменьш приглуш сбав сниз снижай повыс подним поднят опуст скорост быстр медлен высот тон тональн полутон выше ниже повыше пониже корот кратк длин подробн знак символ букв режим бесед прост сложн разгов поговор поболта памят запомин запис мен измен громкост меньш больш побольш поменьш сильн слаб сам процент максим миним полов наполов вдво раз включ выключ отключ женск мужск характер тепл мрачн весел юмор шут преданн обычн вслух молч сигнал звуков корочек коротк настро когда пока чуть немног слегк сильн намног не нет без перест хват можеш'.split(' ');
+  function tune(line, w, c) {
+    if (w.length > 12) return null; const n = nums(w), left = w.filter((x) => !STOP.has(x) && !/^\d+$/.test(x) && NUM[x] == null && HUN[x] == null && ONE[x] == null && !TUNE.some((q) => x.startsWith(q)) && !/^(до|от|на|же|ка|себя|своим|свой|свою|своей|твой|твою|твоего|мои|мой|больше|я|ты|мной|со|им|его|её|ее|сделать)$/.test(x)); if (left.length) return null; const has = (re) => re.test(' ' + line + ' ');
+    const small = has(/ (чуть|чуточку|немного|слегка|капельку)/), big = has(/ (сильно|намного|гораздо|значительно) /), step = (a) => (small ? Math.round(a / 2) : big ? a * 2 : a), up = has(/ (по)?громче | прибав| добав| увелич| громко | повысь| подними| сильнее | (по)?больше /), dn = has(/ (по)?тише | убав| уменьш| приглуш| сбав| снизь| опусти| слабее | (по)?меньше | тихо /), no = has(/ (выключи|отключи|выруби|убери|не надо|не нужно|не|без|хватит|перестань) /), on = has(/ (включи|включай|вруби|верни|можешь|можно|давай|нужен|нужна) /);
+    const amount = (k, base) => { if (has(/ (вдвое|в два раза) /) && (up || dn) && base != null) return { to: Math.round(up ? base * 2 : base / 2) }; if (has(/ (максимум|максимальн|на полную|полную)/)) return { to: 100 }; if (has(/ (минимум|минимальн)/)) return { to: 10 }; if (n.length) return (up || dn) && has(/ на /) && !has(/ до /) ? { by: up ? n[0] : -n[0] } : { to: n[0] }; if (has(/ (наполовину|в половину|на половину|половину|половина) /)) return { to: 50 }; return up ? { by: step(k) } : dn ? { by: -step(k) } : null; }, set = (key, x) => (x ? Object.assign({ do: 'set', key }, x) : null);
+    // память
+    if (has(/ памят/) && (no || on || has(/ (выключ|включ|отключ)/))) return set('memory', { on: !no }); if (has(/ (не|больше не|перестань|хватит) (больше )?(запоминай|записывай|запоминать|записывать) /)) return set('memory', { on: false }); if (has(/ (можешь|начни|снова) (снова )?(запоминать|записывать) /)) return set('memory', { on: true });
+    // режимы
+    if (has(/ (режим беседы|режим бесед[а-я]*|сложн[а-я]+ режим[а-я]*|беседу|режим разговора|разговорный режим) /)) return set('chat', { on: !no }); if (/^(давай )?(поговорим|поболтаем|побеседуем)( со мной)?$/.test(line) || /^(давай )?(хватит|не надо) (болтать|разговаривать|беседовать)$/.test(line)) return set('chat', { on: !no });
+    if (has(/ (прост[а-я]+ режим[а-я]*|прост[а-я]+ ответы|коротк[а-я]+ ответы) /) && !has(/ отвечай /)) return set('simple', { on: !no }); if (has(/ (молчи|молчать) /) || has(/ не (отвечай|говори)( мне)?( больше)?( вслух)? /) || (has(/ (выключи|отключи|убери) (свой |свои )?голос /))) return set('voice', { on: false }); if (has(/ (отвечай|говори|разговаривай) (мне |снова |опять )*(вслух|голосом) /) || has(/ (включи|верни) (свой )?голос /)) return set('voice', { on: true });
+    if (has(/ (сигнал|звуковые сигналы|звуки поняла|короткие звуки)[а-я]* /) && (no || on)) return set('beep', { on: !no });
+    // громкость сама
+    if (has(/ сам(а|о|ой)? /) && has(/ (громкост|громч|тише|звук|музык)/) && has(/ (мен|измен|убав|прибав|дел|можеш|трога|регулир)/)) return set('self', { on: !no }); if (/^(больше )?не (меняй|трогай|изменяй) (громкость|звук)( музыки| трека| песни)?$/.test(line)) return set('self', { on: false });
+    // приглушать музыку, пока говорит
+    if (has(/ приглуша[а-я]+ /) || (has(/ (музык|песн|трек)/) && has(/ (когда|пока) (ты )?(говоришь|отвечаешь) /))) { if (has(/ не приглуша/) || (has(/ (не надо|хватит|перестань) приглуша/))) return set('duck', { on: false }); if (n.length) return set('depth', { to: n[0] }); if (has(/ (сильнее|больше|побольше|тише|потише) /)) return set('depth', { by: step(20) }); if (has(/ (слабее|меньше|поменьше|громче|погромче) /)) return set('depth', { by: -step(20) }); return set('duck', { on: true }); }
+    // длина ответов
+    if (has(/ (отвеча|ответ|говор|разговарив)/) && has(/ (знак|символ|букв)/) && n.length) { if (n.length > 1) return set('len', { from: Math.min(n[0], n[1]), to: Math.max(n[0], n[1]) }); return has(/ (от|не меньше|не короче|минимум) /) ? set('len', { from: n[0] }) : set('len', { to: n[0] }); }
+    if (has(/ (отвеча|ответ|говор)/) && has(/ (по)?(короче|кратко|коротко|короткие|короткими|покороче) /)) return set('len', { by: -1 }); if (has(/ (отвеча|ответ|говор|разговарив)/) && has(/ (по)?(длиннее|подлиннее|подробнее|подробно|длинные|больше|побольше) /) && !has(/ громк| голос /)) return set('len', { by: 1 });
+    // голос: чей, скорость, высота, громкость
+    const me = has(/ (голос|говори|говорить|отвечай|отвечать|речь)/);
+    if (me && has(/ мужск/)) return set('who', { to: 'm' }); if (me && has(/ женск/)) return set('who', { to: 'f' }); if (has(/ (тон|тона|высот[а-я]*|тональность) /) || (me && has(/ (по)?(выше|ниже|повыше|пониже) /))) { const hi = has(/ (по)?выше | повыше | подними| повысь| прибав| добав| увелич/), lo = has(/ (по)?ниже | пониже | опусти| снизь| убав| уменьш/); if (n.length && !hi && !lo) return set('pitch', { to: n[0] * (has(/ минус /) ? -1 : 1) }); if (hi || lo) return set('pitch', { by: (hi ? 1 : -1) * (n.length ? n[0] : small ? 1 : big ? 4 : 2) }); return null; }
+    if (me && has(/ (по)?быстрее | побыстрее | медленнее | помедленнее /)) return set('rate', { by: (has(/ (по)?быстрее | побыстрее /) ? 1 : -1) * (small ? 5 : big ? 20 : 10) }); if (has(/ характер/) || (me && has(/ (теплее|мрачнее|веселее|с юмором) /))) { const k = has(/ тепл/) ? 'warm' : has(/ (мрачн|преданн)/) ? 'dark' : has(/ (весел|юмор|шут)/) ? 'witty' : has(/ памят/) ? 'mem' : ''; return k ? set('char', { to: k }) : null; }
+    if ((me || has(/ ответ/)) && (up || dn || (has(/ громкост/) && (n.length || has(/ (половин|максим|миним|полную)/))))) return set('sayvol', amount(25, c.sayvol));
+    // громкость трека
+    const thing = has(/ (музык|песн|трек|мелоди|звук|громкост)/); if (has(/ (под музыку|без музыки|без звука|в такт) /) || (has(/ включи музыку /) && !up && !dn)) return null; if (thing && !(no && !up && !dn)) { const a = amount(20, c.vol); return a ? Object.assign({ do: 'vol' }, a) : null; } if (/^((сделай|давай|еще|чуть|немного|можно|пожалуйста|намного|сильно|а) )*(по)?громче( пожалуйста| чуть| немного)*$/.test(line) || (c.music && /^((сделай|давай|еще|чуть|немного|можно|пожалуйста|намного|сильно|а) )*(по)?тише( пожалуйста| чуть| немного)*$/.test(line))) return Object.assign({ do: 'vol' }, amount(20, c.vol)); return null;
+  }
+  // разговор, а не приказ: о себе, о чувствах, вопрос — и без просьбы в начале
+  const FEEL = /^(я|мне|меня|мной|у меня|мой|моя|мое|мои|ты|тебе|тебя|мы|нам|он|она|они|сегодня|вчера|завтра|привет|здравствуй|доброе|добрый|доброй|спокойной|спасибо|пока|как дела|как ты|как думаешь|почему|зачем|кто|что|когда|где|куда|сколько|расскажи|скажи|представь|грустно|скучно|страшно|устала|устал|одиноко|тревожно|обидно|больно|плохо|весело|счастлив[а-я]*|эх|ох|ах|ура|увы)( |$)/, ORDER = /^(сделай|включи|включай|поставь|ставь|давай|хочу|пусть|добавь|убери|выключи|погаси|вруби|устрой|покажи|переключи|запусти|верни|отмени|сохрани|мне (бы |нужен |нужно |хочется )|хотелось бы|можно)( |$)?/;
+  const chatty = (t) => { const l = words(t).join(' '); return FEEL.test(l) && !ORDER.test(l) && !/^что (то|нибудь) /.test(l); };
+
   function parse(text, ctx) {
     ctx = ctx || {}; const w = words(text), used = new Array(w.length).fill(false), has = (l) => { const s = l.split(' '); let r = false; w.forEach((x, i) => { if (!used[i] && any(x, s)) { used[i] = true; r = true; } }); return r; }, seen = (l) => w.some((x) => any(x, l.split(' '))), line = w.join(' '), say = (re) => { const m = re.exec(line); if (!m) return null; const a = line.slice(0, m.index).split(' ').filter(Boolean).length, n = m[0].trim().split(' ').length; for (let i = a; i < a + n; i++) used[i] = true; return m; };
     const done = (o, sure) => { const left = w.filter((x, i) => !used[i] && !STOP.has(x)); return { order: norm(o) || { do: 'none' }, sure: sure == null ? !left.length : sure, left }; }, orig = String(text || '').trim().replace(/[.!?…\s]+$/, '');
     if (!w.length) return done({ do: 'none' }, true);
     const tail = (re) => { const m = re.exec(orig); return m ? m[1].trim().replace(/^[«"“„]+|[»"”]+$/g, '') : ''; };
+    // ---------- память: раньше «сохрани как», у него своё «запомни» ----------
+    { const add = /^\s*(?:а\s+)?(?:запомни|запиши|имей в виду)(?:\s+себе|\s+пожалуйста|,?\s*пожалуйста)?\s*(?:[:,—-]+\s*(?:что\s+)?|\s+что\s+)(.+)$/i.exec(orig) || /^\s*(?:запомни|запиши)\s+((?:меня|я|мо[йяеёи]|у меня|мы|наш[аеи]?)\s.+)$/i.exec(orig); if (add) return done({ do: 'mem', act: 'add', text: add[1] }, true);
+      if (/^(пожалуйста )?(забудь|сотри|удали|очисти) (все|всю память|память|все что (ты )?(обо мне )?(помнишь|знаешь|запомнила)( обо мне)?|все обо мне)$/.test(line)) return done({ do: 'mem', act: 'clear' }, true); const dr = /^\s*(?:забудь|удали из памяти|сотри из памяти)(?:\s*,?\s*(?:про то\s*,?\s*)?что|\s+про|\s+о|\s+об)?\s+(.+)$/i.exec(orig); if (dr) return done(/^(это|последнее|последнюю запись)$/i.test(dr[1]) ? { do: 'mem', act: 'drop', text: '' } : { do: 'mem', act: 'drop', text: dr[1] }, true);
+      if (/^(покажи|открой) (свою )?память$|^(покажи )?что ты (обо мне |про меня )?(помнишь|запомнила|знаешь)( обо мне| про меня)?$/.test(line)) return done({ do: 'mem', act: 'show' }, true); }
+    { const q = tune(line, w, ctx); if (q) return done(q, true); }
     // ---------- сохранить, отменить, другой вариант ----------
     if (/^(сохрани|запомни|запиши)/.test(line)) { const n = tail(/(?:под названием|под именем|с названием|с именем|назови(?: его| её| ее)?|назвав|как)\s+(.+)$/i); return done({ do: 'save', name: n }, true); }
     if (/^(отмен|верни (все )?(как|назад|обратно)|верни$|как было|сделай как было|назад$|убери это|нет верни)/.test(line)) return done({ do: 'undo' }, true);
@@ -203,10 +245,13 @@
   function blend(l) { const v = l.slice(0, 2).map((t) => t.vars[0]); if (v.length < 2) return { colors: v[0].colors.map(hexOf), scene: v[0].scene, bri: v[0].bri, speed: v[0].speed }; return { colors: [...new Set([v[0].colors[0], v[1].colors[0], v[0].colors[1], v[1].colors[1] || v[1].colors[0], v[0].colors[2] || v[0].colors[0]])].map(hexOf), scene: v[0].scene, bri: Math.round((v[0].bri + v[1].bri) / 2), speed: Math.round((v[0].speed + v[1].speed) / 2) }; }
 
   // ---------- проверка приказа ----------
-  const DO = ['look', 'on', 'off', 'next', 'prev', 'play', 'pause', 'undo', 'other', 'save', 'list', 'track', 'none'];
+  const DO = ['look', 'on', 'off', 'next', 'prev', 'play', 'pause', 'undo', 'other', 'save', 'list', 'track', 'vol', 'set', 'mem', 'none'];
   function norm(o) {
     if (!o || !DO.includes(o.do)) return null; const r = { do: o.do }, n = (k, a, b) => { if (o[k] != null && o[k] !== '' && isFinite(o[k])) r[k] = clamp(Math.round(+o[k]), a, b); }, str = (k, l) => { if (typeof o[k] === 'string' && o[k].trim()) r[k] = o[k].trim().replace(/[\u0000-\u001f<>]/g, '').slice(0, l || 40); }, cl = (k, l) => { const c = (Array.isArray(o[k]) ? o[k] : []).map(hexOf).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).slice(0, l); if (c.length) r[k] = c; };
     if (['save', 'list', 'track'].includes(o.do)) { str('name'); return r; }
+    if (o.do === 'vol') { n('to', 0, 100); n('by', -90, 90); return r.to != null || r.by ? r : null; }
+    if (o.do === 'mem') { if (!['add', 'drop', 'clear', 'show'].includes(o.act)) return null; r.act = o.act; str('text', 200); return r.act === 'add' && !r.text ? null : r; }
+    if (o.do === 'set') { if (!KEYS.includes(o.key)) return null; r.key = o.key; if (o.key === 'who' || o.key === 'char') { if (!/^(f|m|mem|dark|warm|witty|own)$/.test(o.to)) return null; r.to = o.to; return r; } if (typeof o.on === 'boolean') r.on = o.on; n('from', 1, 999); if (o.key === 'pitch') { if (isFinite(o.to) && o.to != null) r.to = clamp(+o.to, -24, 24); if (o.by) r.by = clamp(+o.by, -24, 24); } else { n('to', 0, 999); n('by', -200, 200); } return Object.keys(r).length > 2 ? r : null; }
     if (o.do !== 'look') return r;
     cl('colors', 5); cl('add', 3); cl('drop', 3); if (SCENES[o.scene]) r.scene = o.scene; if (typeof o.music === 'boolean') r.music = o.music;
     n('bri', 5, 100); n('speed', 0, 100); n('melody', 0, 100); n('briBy', -90, 90); n('speedBy', -90, 90); if (['warm', 'cool', 'soft', 'vivid'].includes(o.shift)) r.shift = o.shift; str('name'); str('mode', 60); str('set', 60); str('theme'); n('variant', 0, 99); if (Array.isArray(o.said)) r.said = o.said.filter((k) => ['colors', 'bri', 'speed', 'scene'].includes(k));
@@ -265,7 +310,7 @@
   }
   // частые ответы — их голос готовит заранее (windows/say.js); names — свои режимы
   const phrases = (names) => { const l = ['on', 'off', 'next', 'prev', 'play', 'pause', 'undo', 'other', 'none'].map((d) => speak({ do: d })), look = (x) => l.push(speak(Object.assign({ do: 'look' }, x))); [1, -1].forEach((v) => { look({ briBy: v }); look({ speedBy: v }); }); ['warm', 'cool', 'soft', 'vivid'].forEach((v) => look({ shift: v })); Object.keys(SCENES).forEach((k) => look({ scene: k })); (names || []).forEach((n) => l.push('Режим «' + n + '».')); T.forEach((t) => look({ name: t.name })); Object.keys(COLORS).forEach((k) => look({ colors: [COLORS[k][0]] })); for (let b = 10; b <= 100; b += 10) look({ bri: b }); return l.filter((x, i) => l.indexOf(x) === i); };
-  const Talk = { COLORS, SCENES, THEMES: T, DO, parse, norm, other, apply, roles, shift, family, differs, tell, speak, phrases, nameOf, hexOf, isMusic, match, words };
+  const Talk = { KEYS, chatty, nums, COLORS, SCENES, THEMES: T, DO, parse, norm, other, apply, roles, shift, family, differs, tell, speak, phrases, nameOf, hexOf, isMusic, match, words };
   if (typeof module !== 'undefined' && module.exports) module.exports = Talk;
   else root.Talk = Talk;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

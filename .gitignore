@@ -14,3 +14,5 @@ windows/voice
 windows/llama
 windows/talk.js
 windows/talk-ai.js
+windows/chat-ai.js
+windows/memory.js
