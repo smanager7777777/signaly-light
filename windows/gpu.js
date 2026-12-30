@@ -3,8 +3,10 @@
  * Разделение — шесть файлов подряд (ai-core.js, SEP): сжатие, четыре обхода, обратно. Каждый проверяется отдельно, вход — от процессора:
  * видно, какой файл расходится первым; неверный или медленный остаётся на процессоре, остальные — на видеокарте.
  *
- * Способы: dml — DirectML; dml0 — DirectML без слияния операций (пробуется, если обычный не подошёл);
+ * Способы: dml — DirectML; dml0 — DirectML без упрощений модели (пробуется, если обычный не подошёл);
  *          web — WebGPU, свой счёт без DirectML; карту выбирает Windows — «самую быструю» (на ноутбуке с двумя — отдельную).
+ * DirectML — всегда без слияния слоёв в один граф (ep.dml.disable_graph_fusion): слитый граф и считал неверно — первый файл на 272 %, последний на 14965 %,
+ *   одинаково при любой оптимизации, тогда как каждый слой отдельно верен (мера на программной карте Windows, tests/gpu/warp.cpp, движок 1.31.1).
  * Верно — расхождение с процессором меньше 3 % (GOOD) у каждого файла и ещё раз у всей цепочки. На треке первый кусок сверяется снова.
  *
  * createGpu({ort, files: [6], read(имя) → Buffer (правленый, onnx-fix.js), cards: [{id, name, vendor}], saved, skip, note(шаг), done(итог)})
@@ -13,7 +15,7 @@
  * skip: {'карта:способ': причина} — этот способ уже подвёл (остановил программу, сбился на треке): не пробовать до новой проверки.
  */
 'use strict';
-const GOOD = 0.03, V = 1, WAYS = { dml: 'DirectML', dml0: 'DirectML без слияния', web: 'WebGPU' }, PART = ['a', 'b', 'b', 'b', 'b', 'c'], TRY = [0, 1, 5]; // обходы одинаковы по устройству: пробуется первый, все вместе — в цепочке
+const GOOD = 0.03, V = 1, WAYS = { dml: 'DirectML', dml0: 'DirectML без упрощений', web: 'WebGPU' }, PART = ['a', 'b', 'b', 'b', 'b', 'c'], TRY = [0, 1, 5]; // обходы одинаковы по устройству: пробуется первый, все вместе — в цепочке
 const off = (a, b) => { let d = 0, m = 1e-9; if (a.length !== b.length) return Infinity; for (let i = 0; i < a.length; i += 7) { d += Math.abs(a[i] - b[i]); m += Math.abs(b[i]); } return d / m; };
 const word = (e) => { const s = String((e && e.message) || e), c = (s.match(/\b(?:0x)?(8[0-9A-Fa-f]{7})\b/) || [])[1]; return (c ? '0x' + c.toUpperCase() + ' ' : '') + s.replace(/[A-Z]:\\[^\s:]*\\/g, '').split('\n')[0].slice(0, 180); };
 const pc = (e) => (e === Infinity || !(e < 1e6) ? 'не числа' : (100 * e < 1 ? (100 * e).toFixed(2) : (100 * e).toFixed(0)) + ' %');
@@ -26,7 +28,7 @@ function createGpu(o) {
   const say = () => { show(); if (o.done) o.done(st.res, st.skip); };
   const list = () => { const l = []; cards.forEach((c, i) => { l.push({ card: c.id, name: c.name, way: 'dml' }); if (!i) l.push({ card: c.id, name: c.name, way: 'web' }); l.push({ card: c.id, name: c.name, way: 'dml0' }); }); return l; };
   const id = (r) => r.card + ':' + r.way, sleepy = { enableMemPattern: false, enableCpuMemArena: false, executionMode: 'sequential' };
-  const open = (r, f) => ort.InferenceSession.create(o.read(f), Object.assign({}, sleepy, r.way === 'web' ? { executionProviders: [{ name: 'webgpu', storageBufferCacheMode: 'simple' }], graphOptimizationLevel: 'all' } : { executionProviders: [{ name: 'dml', deviceId: r.card }], graphOptimizationLevel: r.way === 'dml0' ? 'disabled' : 'all' }, r.way === 'dml0' ? { extra: { ep: { dml: { disable_graph_fusion: '1' } } } } : {}));
+  const open = (r, f) => ort.InferenceSession.create(o.read(f), Object.assign({}, sleepy, r.way === 'web' ? { executionProviders: [{ name: 'webgpu', storageBufferCacheMode: 'simple' }], graphOptimizationLevel: 'all' } : { executionProviders: [{ name: 'dml', deviceId: r.card }], graphOptimizationLevel: r.way === 'dml0' ? 'disabled' : 'all', extra: { ep: { dml: { disable_graph_fusion: '1' } } } }));
   const shut = async (s) => { if (s) try { await s.release(); } catch (e) { /* уже закрыта */ } };
   const feed = (i, x) => (i === 0 ? { spec: T3(x.x) } : i === 5 ? { x: T3(x.x), s0: T3(x.s0), s1: T3(x.s1), s2: T3(x.s2) } : { x: T3(x.x) }); // вход файла i; x — что посчитано до него
   const next = (i, x, r) => (i === 0 ? { x: r.x, s0: r.s0, s1: r.s1, s2: r.s2 } : i === 5 ? { x: r.stems } : Object.assign({}, x, { x: r.y }));
@@ -51,8 +53,8 @@ function createGpu(o) {
   const fits = (q, ms) => !!q && !q.err && q.off < GOOD && q.ms < ms;
   function plans(rows, ms) { // варианты от быстрого к медленному: один способ (неподходящие файлы — процессор) или смесь способов одной карты
     const all = ms.reduce((s, x) => s + x, 0), l = [], add = (r, ways, cost, k) => { if (ways.some(Boolean) && cost < all * 0.9) l.push({ card: r.card, name: r.name, ways, est: cost * k }); };
-    const one = (set) => { let cost = 0; const ways = PART.map((p, i) => { let w = '', best = ms[i]; set.forEach((r) => { if (fits(r[p], best)) { best = r[p].ms; w = r.way; } }); cost += best; return w; }); return { ways, cost }; };
-    rows.forEach((r) => { const q = one([r]); add(r, q.ways, q.cost, 1); }); cards.forEach((c) => { const set = rows.filter((r) => r.card === c.id), q = one(set); if (new Set(q.ways.filter(Boolean)).size > 1) add(set[0], q.ways, q.cost, 1.2); }); return l.sort((a, b) => a.est - b.est);
+    const one = (set) => { let cost = 0; const ways = PART.map((p, i) => { let w = '', best = ms[i]; set.forEach((r) => { if (fits(r[p], w ? best * 0.9 : best)) { best = r[p].ms; w = r.way; } }); cost += best; return w; }); return { ways, cost }; };
+    rows.forEach((r) => { const q = one([r]); add(r, q.ways, q.cost, r.way === 'web' ? 1.1 : 1); }); /* при равной скорости — DirectML: он ближе к процессору */ cards.forEach((c) => { const set = rows.filter((r) => r.card === c.id), q = one(set); if (new Set(q.ways.filter(Boolean)).size > 1) add(set[0], q.ways, q.cost, 1.2); }); return l.sort((a, b) => a.est - b.est);
   }
   const NAME = { a: 'сжатие', b: 'обход', c: 'обратно' };
   function whyRow(r, ms) { if (r.err) return r.err; const m = { a: ms[0], b: ms[1], c: ms[5] }; for (const k of ['a', 'b', 'c']) { const q = r[k]; if (!q) continue; if (q.err) return NAME[k] + ' — ' + q.err; if (!(q.off < GOOD)) return NAME[k] + ' — считает неверно (' + pc(q.off) + ')'; } if (r.late) return 'не успела за минуту'; const g = TRY.reduce((s, i) => s + r[PART[i]].ms, 0), c = m.a + m.b + m.c; return g > c * 0.9 ? 'медленнее процессора (' + (g / 1000).toFixed(1) + ' с против ' + (c / 1000).toFixed(1) + ')' : r.whole || 'не подошла'; }

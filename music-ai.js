@@ -12,7 +12,7 @@
     const look = () => Host.ai.info().then((i) => { st.info = i; st.ok = !i.missing.length; st.why = st.ok ? '' : 'нет файлов: ' + i.missing.join(', '); return st; }, (e) => { st.why = e.message; return st; });
     const api = { ready: look(), state: st };
     // ---------- чем считает: видеокарта или процессор, и почему ----------
-    const sec = (ms) => (ms / 1000).toFixed(ms < 9950 ? 1 : 0).replace('.', ',') + ' с', pct = (e) => (e >= 1e6 ? 'не числа' : (100 * e < 1 ? (100 * e).toFixed(2).replace('.', ',') : Math.round(100 * e)) + ' %'), WAY = { dml: 'DirectML', dml0: 'DirectML без слияния', web: 'WebGPU' }, FILE = { a: 'сжатие', b: 'обход', c: 'обратно' };
+    const sec = (ms) => (ms / 1000).toFixed(ms < 9950 ? 1 : 0).replace('.', ',') + ' с', pct = (e) => (e >= 1e6 ? 'не числа' : (100 * e < 1 ? (100 * e).toFixed(2).replace('.', ',') : Math.round(100 * e)) + ' %'), WAY = { dml: 'DirectML', dml0: 'DirectML без упрощений', web: 'WebGPU' }, FILE = { a: 'сжатие', b: 'обход', c: 'обратно' };
     const card = () => (st.info && st.info.card) || null, clean = (w) => String(w).replace(/\.+$/, '');
     const where = () => {
       const i = st.info, c = card(), g = i.gpu || {}; if (!i.fine || i.engine === 'wasm') return ''; if (!c) return 'процессор'; if (c.off) return 'процессор — ' + c.off;
