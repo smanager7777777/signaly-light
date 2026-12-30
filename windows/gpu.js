@@ -17,7 +17,7 @@
 'use strict';
 const GOOD = 0.03, V = 1, WAYS = { dml: 'DirectML', dml0: 'DirectML без упрощений', web: 'WebGPU' }, PART = ['a', 'b', 'b', 'b', 'b', 'c'], TRY = [0, 1, 5]; // обходы одинаковы по устройству: пробуется первый, все вместе — в цепочке
 const off = (a, b) => { let d = 0, m = 1e-9; if (a.length !== b.length) return Infinity; for (let i = 0; i < a.length; i += 7) { d += Math.abs(a[i] - b[i]); m += Math.abs(b[i]); } return d / m; };
-const word = (e) => { const s = String((e && e.message) || e), c = (s.match(/\b(?:0x)?(8[0-9A-Fa-f]{7})\b/) || [])[1]; return (c ? '0x' + c.toUpperCase() + ' ' : '') + s.replace(/[A-Z]:\\[^\s:]*\\/g, '').split('\n')[0].slice(0, 180); };
+const word = (e) => { const s = String((e && e.message) || e), c = (s.match(/\b(?:0x)?(8[0-9A-Fa-f]{7})\b/) || [])[1]; return (c ? '0x' + c.toUpperCase() + ' ' : '') + s.split('\n')[0].replace(/[A-Z]:\\[^\s:]*\\/g, '').replace(/^.*?\btid\(\w+\)\s*/, '').trim().slice(0, 180); };
 const pc = (e) => (e === Infinity || !(e < 1e6) ? 'не числа' : (100 * e < 1 ? (100 * e).toFixed(2) : (100 * e).toFixed(0)) + ' %');
 const rank = (c) => (c.vendor === 0x10de ? 0 : c.vendor === 0x1002 ? 1 : 2); // сначала NVIDIA, потом AMD, встроенная Intel — последней
 
