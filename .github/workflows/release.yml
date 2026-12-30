@@ -153,7 +153,7 @@ jobs:
           echo "Запасной движок"
           PATH="/c/Windows/System32:/c/Windows" SVET_AI=wasm "$N" tests/windows-smoke.mjs "$EXE"
           echo "Проверка видеокарты: процесс расчёта гибнет посреди WebGPU — причина записана, программа работает"
-          find "$(dirname "$EXE")" -name "dxcompiler.dll" -o -name "DirectML.dll" | grep -c . | grep -x 2
+          D="$(dirname "$(find "$(dirname "$EXE")" -name onnxruntime_binding.node | head -1)")"; ls -l "$D"; test -f "$D/dxcompiler.dll" -a -f "$D/DirectML.dll"
           PATH="/c/Windows/System32:/c/Windows" KILL=1 "$N" tests/gpu-app.mjs "$EXE"
       - uses: actions/upload-artifact@v4
         if: always()
