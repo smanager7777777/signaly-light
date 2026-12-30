@@ -247,7 +247,7 @@ cmd.voice = async (w, what, a) => {
   if (what === 'think') return smart(a || {}); if (what === 'file' && process.env.SVET_TEST) { await vInit(); return vAsk({ cmd: 'file', x: a }); } throw new Error('?');
 };
 ipcMain.on('svet:voiceAudio', (e, x) => { if (mine(e) && x instanceof Float32Array && x.length <= 16000) vPost({ cmd: 'audio', x }); });
-app.whenReady().then(() => { link.start(); setTimeout(() => speech.common('base', Talk.phrases()), 60000); }); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); if (llm.has()) link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
+app.whenReady().then(() => { link.start(); setTimeout(() => speech.common('base', Talk.phrases()), 60000); }); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); if (llm.has() || speech.has()) link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
 app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); speech.dispose(); llm.dispose(); link.stop(); jobs.stop(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;
