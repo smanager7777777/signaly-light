@@ -31,7 +31,7 @@ function create(o) {
   async function open(set) { const f = set.on ? own() : {}, m = { cmd: 'open', dir: o.dir(), pth: f.pth && at(f.pth.file), index: f.index && at(f.index.file), stamp: f.pth && f.pth.sha + (f.index ? f.index.sha : '') }, k = JSON.stringify(m); if (k !== opened || !p) { await ask(m); opened = k; } return !!f.pth; }
   // работа — по одной; сказать сейчас — вперёд фраз, которые готовятся впрок
   const job = (fn, first) => new Promise((res, rej) => { const j = { fn, res, rej, first }, k = first ? line.findIndex((q) => !q.first) : -1; if (k < 0) line.push(j); else line.splice(k, 0, j); pump(); });
-  async function pump() { if (busy || !line.length) return; const j = busy = line.shift(); clearTimeout(idle); try { j.res(await j.fn()); } catch (e) { j.rej(e); } busy = null; clearTimeout(idle); idle = setTimeout(() => { if (p && !busy) p.kill(); }, 8 * 60000); pump(); }
+  async function pump() { if (busy || !line.length) return; const j = busy = line.shift(); clearTimeout(idle); try { j.res(await j.fn()); } catch (e) { j.rej(e); } busy = null; clearTimeout(idle); idle = setTimeout(() => { if (p && !busy) p.kill(); }, 4 * 60000); pump(); } // модели занимают до 2,5 ГБ памяти — без дела не держать, частые фразы лежат готовыми
   // ---------- готовые фразы ----------
   const fileOf = (st, t) => path.join(at('ready'), st, hash(t) + '.pcm'), tidy = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim().slice(0, 600);
   function ready(st, t) { try { const b = fs.readFileSync(fileOf(st, t)), sr = b.readUInt32LE(0), n = b.readUInt32LE(4); return n && b.length === 8 + n * 2 ? { pcm: b.subarray(8), sr, sec: n / sr, ready: true } : null; } catch (e) { return null; } }
