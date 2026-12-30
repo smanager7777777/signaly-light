@@ -58,7 +58,7 @@
   const say = (t, m) => (m ? 'Играет музыка. ' : '') + '«' + String(t).trim().replace(/[«»"]/g, '').slice(0, 300) + '»';
   const back = (o) => (Object.assign({}, AMB, MUS), Object.keys(AMB).concat(Object.keys(MUS)).find((k) => (AMB[k] || MUS[k]) === o.scene) || 'перелив');
   const TalkAi = {
-    SYSTEM, grammar, CMD,
+    SYSTEM, grammar, CMD, AMB, MUS, BRI, SPD,
     messages(t, c, prev) {
       const m = [{ role: 'system', content: SYSTEM }]; const was = (prev) => (prev && prev.length ? ' Так уже было: ' + prev.map((p) => (p.colors || []).map(Talk.nameOf).join(', ') + ' — ' + back(p)).join('; ') + '. Покажи то же самое место или чувство с другой стороны: в другое время, крупнее, ближе — другие цвета и другой вид, но чтобы оно узнавалось.' : ''); EX.forEach(([u, q, a, p]) => m.push({ role: 'user', content: say(q, u) + was(p) }, { role: 'assistant', content: a }));
       m.push({ role: 'user', content: say(t, c && c.music) + was(prev) }); return m;
