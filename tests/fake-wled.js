@@ -8,7 +8,7 @@ function createServer(o) {
   const IP = '192.168.1.50', mock = createMockFetch({ hosts: [IP], leds: { [IP]: o.leds || 60 }, delay: 1 });
   const seen = []; // последние запросы — для разбора сбоев
   const srv = http.createServer((q, r) => {
-    const parts = [], log = { t: Date.now(), m: q.method, u: q.url.slice(0, 40), p: q.socket.remotePort }; seen.push(log); if (seen.length > 60) seen.shift(); r.on('close', () => { log.ms = Date.now() - log.t; log.s = r.statusCode; });
+    const parts = [], log = { t: Date.now(), m: q.method, u: q.url.slice(0, 40), p: q.socket.remotePort }; seen.push(log); seen.n = (seen.n || 0) + 1; if (seen.length > 60) seen.shift(); r.on('close', () => { log.ms = Date.now() - log.t; log.s = r.statusCode; });
     q.on('data', (c) => parts.push(c));
     q.on('end', async () => {
       const h = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Headers': '*' };

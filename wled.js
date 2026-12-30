@@ -21,6 +21,7 @@
  * Отдельные светодиоды: seg[{id, "i":[номер, "RRGGBB", начало, конец, "RRGGBB", …]}],
  * номера — от начала сегмента. WLED при первой "i" «замораживает» сегмент (frz) и заливает
  * его чёрным, поэтому модуль всегда шлёт весь сегмент; обычный цвет и эффект — с "frz": false.
+ * Живой вид: ws {"lv":true} → WLED раз в 40 мс шлёт двоичный кадр 'L' (что горит прямо сейчас), {"lv":false} — перестаёт.
  */
 (function (root) {
   'use strict';
@@ -177,6 +178,8 @@
     const maxEntries = opts.maxEntries || 200; // записей "i" в одном запросе
     const base = 'http://' + normHost(host);
     let sent = 0, last = null, info = null;
+    let lastAt = -1e15, shift = 0, liveSt = null, cmdAt = -1e15; // для полосы ленты (ledbar.js): когда пришло состояние, плавность последней команды, живые команды
+    const pix = {}; // картинка «замороженных» участков: номер участка → [r,g,b] на каждый светодиод
     const fx = { solid: 0, blink: 1, gradient: 46 }; // номера по умолчанию; уточняются по /json/eff
     let effNames = null; // все названия эффектов контроллера (номер = индекс)
     let leds = {}; // отдельные светодиоды: номер на ленте → {rgb, bri}
@@ -200,7 +203,12 @@
       };
       return (await raw(path, init, t)).json();
     }
-    function remember(st) { if (st && Array.isArray(st.seg)) last = st; return st; }
+    function remember(st) {
+      if (!st || !Array.isArray(st.seg)) return st;
+      last = st; lastAt = clock(); liveSt = null;
+      Object.keys(pix).forEach((id) => { const s = st.seg.find((x) => x && x.id === +id); if (!s || !s.frz) delete pix[id]; });
+      return st;
+    }
     const count = () => (info && info.leds && info.leds.count) || segsOf(last).reduce((m, s) => Math.max(m, s.stop), 0);
 
     // Очередь «последняя команда выигрывает»: пока идёт запрос, новые изменения склеиваются
@@ -220,10 +228,11 @@
       });
     }
     async function post(body, quiet) {
+      cmdAt = clock();
       if (quiet) { sent++; await raw('/json/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return last; }
       body = Object.assign({}, body, { v: true });
       if (tt != null && body.tt == null) body.tt = tt;
-      sent++;
+      sent++; shift = (body.tt || 0) * 100;
       return remember(await req('/json/state', body));
     }
     async function pump() {
@@ -241,6 +250,7 @@
               st = await post({ seg: [{ id: +id, fx: fx.solid, i: chunks[c] }] });
               if (minGap && c < chunks.length - 1) await new Promise((r) => setTimeout(r, minGap));
             }
+            pix[id] = it.data[id];
           }
         }
         it.ws.forEach((w) => w.res(st));
@@ -267,7 +277,8 @@
       ws.onopen = () => { if (ws !== me) return; wsState = 'open'; ping(); flushLive(); };
       ws.onclose = () => { if (ws === me) wsFail(); };
       ws.onerror = () => {};
-      ws.onmessage = (ev) => { if (ev.data === 'pong' && pingAt) { const r = clock() - pingAt; rtt = rtt == null ? r : Math.round(rtt * 0.7 + r * 0.3); pingAt = 0; } };
+      try { ws.binaryType = 'arraybuffer'; } catch (e) { /* заглушка */ }
+      ws.onmessage = (ev) => { if (ev.data && ev.data.byteLength) { frame(new Uint8Array(ev.data)); return; } if (ev.data === 'pong' && pingAt) { const r = clock() - pingAt; rtt = rtt == null ? r : Math.round(rtt * 0.7 + r * 0.3); pingAt = 0; } };
     }
     function wsFail() { ws = null; wsState = 'down'; wsDownUntil = clock() + 5000; pingAt = 0; }
     function ping() { if (ws && wsState === 'open' && (!pingAt || clock() - pingAt > 3000)) { pingAt = clock(); lastPing = pingAt; try { ws.send('p'); } catch (e) { wsFail(); } } }
@@ -291,6 +302,7 @@
     }
     // живая команда: «последняя выигрывает», не ждёт ответа
     function live(patch) {
+      cmdAt = clock(); liveSt = overlay(liveSt || last, patch);
       livePend = livePend ? (mergePatch(livePend, patch) || patch) : patch;
       wsOpen();
       scheduleLive();
@@ -299,6 +311,31 @@
       return { channel: wsState === 'open' ? 'ws' : wsState === 'connecting' ? 'подключение' : 'http', rtt, sent: Object.assign({}, liveStat) };
     }
     function liveClose() { if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; } livePend = null; if (ws) { const w = ws; ws = null; wsState = 'off'; try { w.close(); } catch (e) { /* уже закрыт */ } } }
+
+    // состояние с учётом живых команд: на них WLED состоянием не отвечает
+    function overlay(st, patch) {
+      if (!st || !Array.isArray(st.seg)) return null;
+      const out = Object.assign({}, st, patch), one = patch.seg && !Array.isArray(patch.seg) ? patch.seg : null, l = Array.isArray(patch.seg) ? patch.seg : [];
+      out.seg = st.seg.map((s) => { const x = one || l.find((y) => y.id === s.id); return x ? Object.assign({}, s, x, x.col ? { col: x.col.concat((s.col || []).slice(x.col.length)) } : {}) : s; });
+      return out;
+    }
+
+    // ---------- живой вид: один кадр того, что горит (ledbar.js) ----------
+    // → {n, px}; undefined — не просили: идут команды (они главнее); null — канала нет или не ответил.
+    let want = null, peekWs = false;
+    function frame(b) { if (b[0] !== 76 || !want) return; const px = b.subarray(b[1] === 2 ? 4 : 2), w = want; w.end({ n: Math.floor(px.length / 3), px }); }
+    function peek(ms) {
+      if (want || busy || queue.length || livePend || clock() - cmdAt < 400) return Promise.resolve();
+      if (!ws) { wsOpen(); peekWs = !!ws; }
+      if (!ws) return Promise.resolve(null);
+      return new Promise((res) => {
+        const lv = (v) => { try { ws.send('{"lv":' + v + '}'); } catch (e) { wsFail(); } };
+        const tm = setTimeout(() => want && want.end(null), ms || 1500), up = setInterval(() => { if (!ws) want && want.end(null); else if (wsState === 'open') { clearInterval(up); lv(true); } }, 20);
+        want = { end(r) { clearTimeout(tm); clearInterval(up); want = null; if (ws && wsState === 'open') lv(false); res(r); } };
+      });
+    }
+    // смотреть больше не нужно: канал, открытый только ради этого, закрыть
+    function peekEnd() { if (want) want.end(null); if (peekWs && !livePend && clock() - lastLive > 5000) liveClose(); peekWs = false; }
 
     // команда к сегментам ids (не задано — ко всем известным); сегменты неизвестны — к выбранным в WLED
     function segPatch(ids, fields) {
@@ -393,6 +430,8 @@
       get sentCount() { return sent; },
       get idle() { return !busy && !queue.length; },
       get state() { return last; },
+      // для полосы ленты: состояние с живыми командами, когда оно пришло, за сколько мс меняется свет, картинка «замороженных» участков
+      get shown() { return liveSt || last; }, get stateAt() { return lastAt; }, get shiftMs() { return shift; }, pixels: (id) => pix[id] || null, peek, peekEnd,
       get info() { return info; },
       live, liveInfo, liveClose,
       get effects() { return Object.assign({}, fx); },

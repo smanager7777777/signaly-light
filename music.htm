@@ -76,15 +76,28 @@
   /* телефон: одна прокрутка на экран, окно не двигает страницу под собой, с клавиатурой нижних панелей нет */
   html.phone { overscroll-behavior: none; scroll-padding: calc(130px + var(--sat)) 0 calc(var(--nav) + 12px + var(--sab)); } html.phone #dlgBody, html.phone #vo, html.phone #cal .card { overscroll-behavior: contain; }
   html.phone #queue { max-height: none; overflow: visible; }
+  /* приложение на телефоне: сверху — только полоса ленты в шторке (ledbar.js, рисует пульт), под ней в «Играть» и «Свет» всегда на виду бегущая развёртка */
+  html.app.phone { --play: 64px; scroll-padding-top: calc(var(--play) + 12px + var(--sat)); } @media (max-height: 480px) { html.app.phone { --play: 40px; } } html.app.phone:has(#main[data-sec=tracks]) { --play: 0px; }
+  html.app.phone #top { display: contents; } html.app.phone #back, html.app.phone #em, html.app.phone #top .devs, html.app.phone #led { display: none !important; }
+  html.app.phone body::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: var(--sat); z-index: 8; background: var(--bg); }
+  html.app.phone #main #stage:has(#empty[style*="none"]) { position: sticky !important; top: var(--sat); z-index: 7; border-width: 2px 0 1px; border-top-color: var(--bg); border-radius: 0; background: var(--bg); } html.app.phone #main:not([data-sec=tracks]) #stage #tl { display: block; border-radius: 0; } html.app.phone #main[data-sec=tracks] #stage { display: none; }
+  html.app.phone #vo { max-height: calc(100vh - 28px - var(--sat) - var(--sab)); }
   html.phone button:not(:where(.cpk-gr *, .x)), html.phone select, html.phone input:not([type=checkbox]):not([type=file]) { min-height: 48px !important; } html.phone button:not(:where(.cpk *, .x, #csSw *)) { min-width: 48px; } html.phone button:not(:disabled):active { filter: brightness(1.4); transform: scale(.97); }
   html.phone .tr button.stop { min-height: 48px; padding: 0 10px; font-size: 14px; }
   html.phone .tr button.x { min-width: 48px; min-height: 48px; font-size: 16px; } html.phone .tr button.g { min-width: 36px; } html.phone label.row { min-height: 48px; } html.phone input[type=checkbox] { width: 24px; height: 24px; }
-  html.phone .chips { gap: 6px; } html.phone .chips button { font-size: 14px; padding: 4px 12px; } html.phone .ph-none { margin: 2px calc(8px + var(--sar)) 8px calc(8px + var(--sal)); }
+  html.phone .chips { gap: 6px; } html.phone .chips button { font-size: 14px; padding: 4px 12px; } html.phone .ph-none { margin: 0; order: 1; }
   html.phone #stage:has(#empty:not([style*="none"])) { position: relative !important; top: 0 !important; } html.phone #stage:has(#empty:not([style*="none"])) canvas { position: absolute; visibility: hidden; } html.phone #empty { padding: 18px 16px; }
   html.phone #sets small { font-size: 12.5px; } html.phone #devs { max-width: 40vw; }
   html.phone:has(#dlg[style*="flex"]), html.phone:has(#cal[style*="flex"]), html.phone:has(#vo.open), html.phone:has(.cpk-w) { overflow: hidden; }
   html.phone body::after { content: ''; position: fixed; left: 0; right: 0; bottom: 0; height: var(--sab); z-index: 16; background: #17191d; }
   html.kbd #nav, html.kbd #mini, html.kbd #voice { display: none; } html.kbd { --nav: 0px !important; }
+  /* приложение на телефоне: одна колонка — содержимое сразу под развёрткой; лёжа на широком — две колонки, разделы внизу */
+  @media (max-width: 860px) { html.app.phone body { padding-top: var(--sat); } html.app.phone #main #stage:has(#empty[style*="none"]) { margin: 0 -8px; } html.app.phone #main[data-sec=tracks], html.app.phone #main:has(#empty:not([style*="none"])) { padding-top: 8px; } }
+  @media (min-width: 861px) {
+    html.app.phone { --nav: 56px; } html.app.phone #main { padding: var(--sat) calc(12px + var(--sar)) calc(58px + var(--sab)) calc(12px + var(--sal)); } html.app.phone #main #stage:has(#empty[style*="none"]) { top: 0; } html.app.phone #side, html.app.phone #bar, html.app.phone #stage:has(#empty:not([style*="none"])) { margin-top: 8px; }
+    html.app.phone #nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; border-radius: 0; border-width: 1px 0 0; padding: 3px calc(72px + var(--sar)) calc(3px + var(--sab)) calc(12px + var(--sal)); gap: 6px; } html.app.phone #nav button { flex: 1 1 0; min-width: 0; }
+    html.app.phone #voice { position: fixed; right: calc(12px + var(--sar)); bottom: calc(3px + var(--sab)); z-index: 10; width: 48px; height: 48px; border-radius: 50%; padding: 0; background: var(--acc); color: #1b1205; border-color: var(--acc); } html.app.phone #voice.rec { background: #c0392b; color: #fff; }
+  }
   /* телефон, одна колонка: микрофон — в нижней панели справа, ничего не закрывает; громкость — до списка треков */
   @media (max-width: 860px) {
     html.phone #nav { padding-right: calc(72px + var(--sar)); } html.phone #voice, html.phone:has(#main:not([data-sec=play])) #voice { right: calc(10px + var(--sar)); bottom: calc(4px + var(--sab)); width: 54px; height: 54px; min-height: 54px !important; box-shadow: none; }

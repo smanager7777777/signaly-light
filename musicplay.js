@@ -5,7 +5,7 @@
  * createClock({media, latency()}) — где трек СЛЫШЕН сейчас, мс: часы <audio> идут рывками, здесь — плавно; прыжок виден сразу.
  * createShow({fleet, udp, now}) — ленты и кадры:
  *   set({score, preset, solo, mute}) — что показывать; layout: strips [{ip, a, b, rev, loop}], mode 'same'|'chain';
- *   light(true|false) — вывод на ленты; frame(t) — посчитать и послать; view() — кадр для экрана {n, rgb}.
+ *   light(true|false) — вывод на ленты; frame(t) — посчитать и послать; view() — кадр для экрана {n, rgb}; shown() — что ушло на ленту.
  *   Опрос контроллеров заметил "lor" (аварийная кнопка на другом устройстве) — вывод сам выключается: on('override').
  */
 (function (root) {
@@ -89,9 +89,11 @@
           const q = outs[x.d.ip]; if (!q || !q.s.on) return;
           const src = long || pic(x.len, x.loop, t), b = q.buf; b.fill(0);
           for (let i = 0; i < x.len; i++) { const f = (x.off + (x.rev ? x.len - 1 - i : i)) * 3, to = (x.a + i) * 3; b[to] = src.buf[f] * k; b[to + 1] = src.buf[f + 1] * k; b[to + 2] = src.buf[f + 2] * k; }
-          q.s.push(b);
+          q.s.push(b); q.at = now();
         });
       },
+      // что горит на первой ленте сейчас — последний отправленный кадр {n, rgb}; null — на ленту ничего не идёт
+      shown() { const x = want && score && plan().list[0], q = x && outs[x.d.ip]; return q && q.at && q.s.on ? { n: x.n, rgb: q.buf } : null; },
       // кадр для экрана: та же картинка, что на первой ленте (нет лент — 60 светодиодов)
       view(t) { if (!score) return null; const P = plan(), x = P.list[0], n = mode === 'chain' && P.total ? P.total : x ? x.len : viewN, s = pic(n, x ? x.loop : false, t); return { n, rgb: s.buf, scene: s.S }; },
       sceneFor(n) { return score ? scene(n, false).S : null; },

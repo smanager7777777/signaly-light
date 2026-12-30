@@ -17,7 +17,9 @@
     font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   body { padding: calc(12px + var(--sat)) calc(12px + var(--sar)) calc(40px + var(--sab)) calc(12px + var(--sal)); max-width: calc(560px + var(--sal) + var(--sar)); margin: 0 auto; }
   body::before, body::after { content: ''; position: fixed; left: 0; right: 0; z-index: 6; background: var(--bg); } body::before { top: 0; height: var(--sat); } body::after { bottom: 0; height: var(--sab); }
-  html.phone { overscroll-behavior: none; scroll-padding: calc(84px + var(--sat)) 0 calc(12px + var(--sab)); }
+  /* телефон: --in — часы и значки Android, --sat — полоса ленты под ними (ledbar.js); у низкой шторки полоса чуть выше неё, чтобы нижний край был виден */
+  html.phone { --in: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px)); --sat: max(8px, var(--in), min(calc(var(--in) * 99), calc(var(--in) / 2 + 15px))); overscroll-behavior: none; scroll-padding: calc(84px + var(--sat)) 0 calc(12px + var(--sab)); }
+  #ledbar { position: fixed; top: 0; left: 0; width: 100%; height: var(--sat); z-index: 90; pointer-events: none; }
   /* поверх пульта открыто окно — пульт под ним стоит на месте */
   html.phone:has(#edFrame), html.phone:has(#musFrame:not([style*="none"])), html.phone:has(.cpk-w), html.phone:has(#lockOv.on) { overflow: hidden; }
   h1 { font-size: 20px; margin: 4px 0 12px; display: flex; align-items: center; gap: 10px; }
@@ -156,7 +158,9 @@
   /* телефон: крупные кнопки, подписи целиком */
   html.phone button:not(:where(.cpk-gr *, .x)), html.phone select, html.phone input:not([type=checkbox]):not([type=file]) { min-height: 48px !important; } html.phone button:not(:where(.cpk *, .x, #csSw *)) { min-width: 48px; } html.phone button:not(:disabled):active { filter: brightness(1.4); transform: scale(.97); }
   html.phone #emBar button, html.phone #qsBtns button, html.phone #musBtn, html.phone #voiceBtn, html.phone #sndOn { min-height: 56px !important; } html.phone #power, html.phone #scnPlay, html.phone #scnStop, html.phone #lockHold { min-height: 64px !important; } html.phone #lockNext { min-height: 90px !important; }
-  html.phone #emBar button { padding: 6px 8px; font-size: 16px; } html.phone h1 { margin: 0 0 6px; }
+  /* сразу под полосой — аварийные кнопки, при любой прокрутке; палец на них страницу не двигает */
+  html.phone #emBar button { padding: 6px 8px; font-size: 16px; } html.phone h1 { display: none; } html.phone body { padding-top: var(--sat); } html.phone #emBar { padding-top: 8px; touch-action: none; } html.phone #emBar button { touch-action: none; }
+  @media (max-height: 480px) { html.phone #emBar { padding: 7px 0 8px; } html.phone #emBar button { min-height: 48px !important; } }
   html.phone .card .row:has(> label.grow > input[type=checkbox]) label { display: flex; align-items: center; min-height: 48px; }
   html.phone .presets { flex-wrap: wrap; } html.phone .presets button { flex: 1 1 30%; font-size: 15px; }
   html.phone #qsBtns button { flex: 1 1 45%; } html.phone #qsCard .row:has(#qsName), html.phone #plugCard .row, html.phone #scnCard .row:has(#lockBtn), html.phone #segForm .row { flex-wrap: wrap; }
@@ -503,6 +507,8 @@
 <script src="musiclib.js"></script>
 <script src="discover.js"></script>
 <script src="track.js"></script>
+<script src="stream.js"></script>
+<script src="ledbar.js"></script>
 <script>
 (function () {
   'use strict';
@@ -1777,6 +1783,8 @@
   }
   $('emOn').onclick = () => blast('on');
   $('emOff').onclick = () => blast('off');
+  // телефон: полоса ленты в шторке — над пультом, «Музыкой» и редактором
+  if (window.Phone) { Phone.first($('emOn')); Phone.first($('emOff')); window.__bar = LedBar.create({ fleet, music: () => { const f = $('musFrame'); return (f && f.contentWindow && f.contentWindow.__music) || null; } }); }
   $('emColor').value = LS.get('emColor', '#ffdbba');
   $('emBri').value = LS.get('emBri', 80);
   const renderEm = () => { $('emBriVal').textContent = $('emBri').value + '%'; };

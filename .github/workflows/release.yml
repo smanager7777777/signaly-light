@@ -23,7 +23,7 @@ jobs:
         run: node tools/check.mjs
       - name: Модули на заглушке
         run: |
-          for t in unit core plug audio app net colors music modelpack ai-gpu talk link; do node tests/$t.js; done
+          for t in unit core plug audio app net colors music modelpack ai-gpu talk link ledbar; do node tests/$t.js; done
           javac -d /tmp/ps android/native/app/src/main/java/com/signaly/svet/PackServer.java tests/java/PackServerTest.java && java -cp /tmp/ps PackServerTest
           javac -d /tmp/ml tests/java/stub/org/json/JSONObject.java android/native/app/src/main/java/com/signaly/svet/{VoiceLink,MusicLink}.java tests/java/com/signaly/svet/MusicLinkRun.java && node tests/link.js /tmp/ml # та же проверка с дверью приложения
       - name: Сборка страниц
@@ -201,7 +201,9 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: SVET_PC=/tmp/el/node_modules/electron/dist/electron SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android xvfb-run -a node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk
+          script: |
+            SHOT=/tmp/android node tests/android-bar.mjs android/native/app/build/outputs/apk/debug/app-debug.apk
+            SVET_PC=/tmp/el/node_modules/electron/dist/electron SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android xvfb-run -a node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android, path: 'out/*.apk', if-no-files-found: ignore }

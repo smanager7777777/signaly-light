@@ -7,6 +7,7 @@
   function start() {
     const $ = (id) => document.getElementById(id), el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
     const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), Host = root.Host, APP = Host.app, PHONE = Host.kind === 'android' || (!APP && matchMedia('(max-width: 700px)').matches);
+    const NATIVE = PHONE && APP; // приложение на телефоне: лента — в шторке (ledbar.js, на пульте), здесь сверху — только развёртка; на пульт — «Назад» телефона
     const MOCK = /[?&]mock\b/.test(location.search);
     const LS = { get(k, d) { try { const v = localStorage.getItem('signaly-light.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('signaly-light.' + k, JSON.stringify(v)); } catch (e) { tip('Не сохранено: в памяти программы нет места', true); } } };
     const store = { get: LS.get, set: LS.set };
@@ -238,7 +239,7 @@
 
     // ---------- сцена: лента, части, дорожки ----------
     const led = $('led'), tl = $('tl'), lx = led.getContext('2d'), tx = tl.getContext('2d');
-    const view = { a: 0, b: 60000 }; let dirty = true, W = 0, laneOf = [], sel = null;
+    const view = { a: 0, b: 60000 }; let pinch = null, dirty = true, W = 0, laneOf = [], sel = null;
     const PARTC = { intro: '#4a5568', verse: '#3b6ea5', build: '#b7791f', drop: '#c0392b', chorus: '#9b3fb5', break: '#2f7d6b', bridge: '#5a6b2f', solo: '#a0762c', outro: '#4a5568' };
     const back = document.createElement('canvas'), bx = back.getContext('2d'), heat = document.createElement('canvas'), hx = heat.getContext('2d');
     let heatBusy = true, heatX = 0, heatN = 48, heatS = null, heatBuf = null, heatImg = null;
@@ -247,7 +248,7 @@
     function lanes() { return Score.ORDER.filter((k) => cur && cur.open && (cur.open.tracks[k] || []).length || (inEvents() && ['kick', 'snare', 'hat', 'bass', 'lead', 'vocal'].includes(k))); }
     const NARROW = matchMedia('(max-width: 860px)');
     function H() {
-      const small = PHONE || (NARROW.matches && !inEvents()), l = small ? [] : lanes(), q = { part: 24, heat: small ? 64 : 96, lane: 26, tall: 44, list: l }; if (!l.length || inEvents()) return q;
+      const small = PHONE || (NARROW.matches && !inEvents()), l = small ? [] : lanes(), q = { part: NATIVE ? 0 : 24, heat: NATIVE && innerHeight <= 480 ? 40 : small ? 64 : 96, lane: 26, tall: 44, list: l }; if (!l.length || inEvents()) return q;
       const n = l.filter((k) => Score.TRACKS[k].pitch).length, need = q.heat + (l.length - n) * q.lane + n * q.tall, k = clamp((innerHeight - 350 - q.part) / need, 0.56, 1); q.heat = Math.round(q.heat * Math.max(0.7, k)); q.lane = Math.round(q.lane * k); q.tall = Math.round(q.tall * k); return q;
     }
     function layoutStage() {
@@ -259,8 +260,9 @@
     function drawBack() {
       const h = layoutStage(); bx.clearRect(0, 0, W, h); if (!cur || !cur.open || live) return;
       const sc = cur.open, q = H();
-      sc.parts.forEach((p, i) => { const a = X(p.t), b = X(p.end); if (b < 0 || a > W) return; bx.fillStyle = PARTC[p.kind] || '#444'; bx.globalAlpha = 0.45 + 0.55 * p.energy / 100; bx.fillRect(a + 0.5, 2, b - a - 1, q.part - 4); bx.globalAlpha = 1; if (b - a > 26) { bx.fillStyle = '#fff'; bx.font = '12px system-ui'; bx.save(); bx.beginPath(); bx.rect(a, 0, b - a, q.part); bx.clip(); bx.fillText(Score.PARTS[p.kind] + ' ' + p.label, Math.max(a, 0) + 5, 16); bx.restore(); } if (sel && sel.part === i) { bx.strokeStyle = '#fff'; bx.lineWidth = 2; bx.strokeRect(a + 1, 2, b - a - 2, q.part - 4); } });
-      const y1 = q.part + q.heat; if (!laneOf.length) return;
+      if (!q.part) sc.parts.forEach((p) => { const a = X(p.t), b = X(p.end); if (b < 0 || a > W) return; bx.fillStyle = '#0b0c0e'; bx.fillRect(a, h - 4, b - a, 4); bx.fillStyle = PARTC[p.kind] || '#444'; bx.fillRect(a + 0.5, h - 3, b - a - 1, 3); }); // телефон: части песни — тонкой чертой по нижнему краю
+      else sc.parts.forEach((p, i) => { const a = X(p.t), b = X(p.end); if (b < 0 || a > W) return; bx.fillStyle = PARTC[p.kind] || '#444'; bx.globalAlpha = 0.45 + 0.55 * p.energy / 100; bx.fillRect(a + 0.5, 2, b - a - 1, q.part - 4); bx.globalAlpha = 1; if (b - a > 26) { bx.fillStyle = '#fff'; bx.font = '12px system-ui'; bx.save(); bx.beginPath(); bx.rect(a, 0, b - a, q.part); bx.clip(); bx.fillText(Score.PARTS[p.kind] + ' ' + p.label, Math.max(a, 0) + 5, 16); bx.restore(); } if (sel && sel.part === i) { bx.strokeStyle = '#fff'; bx.lineWidth = 2; bx.strokeRect(a + 1, 2, b - a - 2, q.part - 4); } });
+      const y1 = q.part + q.heat; if (!q.part) sc.moments.forEach((m) => { const x = X(m.t); if (m.kind === 'drop' && x >= 0 && x <= W) { bx.fillStyle = '#fff'; bx.fillRect(x - 1, h - 10, 2, 10); } }); if (!laneOf.length) return;
       // фразы — отметки под частями; сетка тактов
       bx.fillStyle = '#ffffff88'; (sc.phrases || []).forEach((i) => { const x = X(sc.beats[sc.bars[i]]); if (x >= 0 && x <= W) bx.fillRect(x, q.part - 2, 1.5, 5); });
       const per = view.b - view.a; bx.fillStyle = '#ffffff10'; if (per < 90000) sc.bars.forEach((b) => { const x = X(sc.beats[b]); if (x >= 0 && x <= W) bx.fillRect(x, y1, 1, h - y1); }); if (per < 16000) { bx.fillStyle = '#ffffff08'; sc.beats.forEach((t) => { const x = X(t); if (x >= 0 && x <= W) bx.fillRect(x, y1, 1, h - y1); }); }
@@ -281,25 +283,31 @@
       if (!heatImg) heatImg = hx.createImageData(1, heatN);
       const end = performance.now() + (playing() || show.wanted ? 4 : 14);
       while (heatX < heat.width && performance.now() < end) { heatS.render(view.a + (view.b - view.a) * (heatX + 0.5) / heat.width, heatBuf); const d = heatImg.data; for (let i = 0; i < heatN; i++) { const p = (heatN - 1 - i) * 4; d[p] = Stream.toSrgb(heatBuf[i * 3]); d[p + 1] = Stream.toSrgb(heatBuf[i * 3 + 1]); d[p + 2] = Stream.toSrgb(heatBuf[i * 3 + 2]); d[p + 3] = 255; } hx.putImageData(heatImg, heatX, 0); heatX++; }
+      if (NATIVE && heatX >= heat.width) { full.width = heat.width; full.height = heatN; full.getContext('2d').drawImage(heat, 0, 0); fullOf = { key: cur.key, a: view.a, b: view.b }; }
       return true;
     }
-    const liveCols = []; // развёртка живого звука бежит
+    const full = document.createElement('canvas'); let fullOf = null; // телефон: последняя готовая развёртка — пока пальцы меняют масштаб, растягивается она
+    // развёртка живого звука и света без музыки бежит: на кадр — один новый столбец
+    const RUN = 300, run = document.createElement('canvas'), rx = run.getContext('2d'); run.width = RUN; run.height = heatN; let runN = 0, runX = 0, runImg = null;
+    function runDraw(v, y, h) {
+      if (v) { if (!runImg) runImg = rx.createImageData(1, heatN); const d = runImg.data; for (let i = 0; i < heatN; i++) { const j = Math.min(v.n - 1, Math.floor(i * v.n / heatN)) * 3, p = (heatN - 1 - i) * 4; d[p] = Stream.toSrgb(v.rgb[j]); d[p + 1] = Stream.toSrgb(v.rgb[j + 1]); d[p + 2] = Stream.toSrgb(v.rgb[j + 2]); d[p + 3] = 255; } rx.putImageData(runImg, runX, 0); runX = (runX + 1) % RUN; runN = Math.min(RUN, runN + 1); }
+      if (!runN) return; tx.imageSmoothingEnabled = false; const a = runN < RUN ? 0 : runX, k = W / RUN, l = runN < RUN ? runN : RUN - a; tx.drawImage(run, a, 0, l, heatN, 0, y, l * k, h); if (a) tx.drawImage(run, 0, 0, a, heatN, l * k, y, a * k, h);
+    }
     function draw(t) {
       if (dirty) { drawBack(); dirty = false; heatBusy = true; }
-      if (heatBusy) heatBusy = drawHeat();
+      if (heatBusy && !pinch) heatBusy = drawHeat();
       const q = H(), v = show.view(t), h = tl.height / (devicePixelRatio || 1);
-      lx.fillStyle = '#000'; lx.fillRect(0, 0, W, 58);
-      if (v) { const n = v.n, w = W / n, r = Math.min(w * 0.46, 15); for (let i = 0; i < n; i++) { const R = v.rgb[i * 3], G = v.rgb[i * 3 + 1], B = v.rgb[i * 3 + 2], m = Math.max(R, G, B); if (m < 0.001) { if (w > 5) { lx.fillStyle = '#16181b'; lx.fillRect(i * w + w * 0.25, 26, w * 0.5, 6); } continue; } const c = Stream.toSrgb(R) + ',' + Stream.toSrgb(G) + ',' + Stream.toSrgb(B); lx.fillStyle = 'rgba(' + c + ',' + (0.35 * Math.min(1, m * 2)).toFixed(3) + ')'; lx.fillRect(i * w - w * 0.5, 4, w * 2, 50); lx.fillStyle = 'rgb(' + c + ')'; lx.fillRect(i * w + w / 2 - r, 29 - Math.min(16, r * 1.3), r * 2, Math.min(32, r * 2.6)); } }
+      lx.fillStyle = '#000'; if (!NATIVE) lx.fillRect(0, 0, W, 58);
+      if (v && !NATIVE) { const n = v.n, w = W / n, r = Math.min(w * 0.46, 15); for (let i = 0; i < n; i++) { const R = v.rgb[i * 3], G = v.rgb[i * 3 + 1], B = v.rgb[i * 3 + 2], m = Math.max(R, G, B); if (m < 0.001) { if (w > 5) { lx.fillStyle = '#16181b'; lx.fillRect(i * w + w * 0.25, 26, w * 0.5, 6); } continue; } const c = Stream.toSrgb(R) + ',' + Stream.toSrgb(G) + ',' + Stream.toSrgb(B); lx.fillStyle = 'rgba(' + c + ',' + (0.35 * Math.min(1, m * 2)).toFixed(3) + ')'; lx.fillRect(i * w - w * 0.5, 4, w * 2, 50); lx.fillStyle = 'rgb(' + c + ')'; lx.fillRect(i * w + w / 2 - r, 29 - Math.min(16, r * 1.3), r * 2, Math.min(32, r * 2.6)); } }
       tx.fillStyle = '#0b0c0e'; tx.fillRect(0, 0, W, h);
       if (live || amb) {
-        if (v) { const c = []; for (let i = 0; i < heatN; i++) { const j = Math.min(v.n - 1, Math.floor(i * v.n / heatN)) * 3; c.push('rgb(' + Stream.toSrgb(v.rgb[j]) + ',' + Stream.toSrgb(v.rgb[j + 1]) + ',' + Stream.toSrgb(v.rgb[j + 2]) + ')'); } liveCols.push(c); if (liveCols.length > 300) liveCols.shift(); }
-        const cw = W / 300, ch = q.heat / heatN; liveCols.forEach((c, x) => c.forEach((k, i) => { tx.fillStyle = k; tx.fillRect(x * cw, q.part + (heatN - 1 - i) * ch, cw + 1, ch + 1); }));
+        runDraw(v, q.part, q.heat); if (!q.part) return;
         if (amb) { tx.fillStyle = PARTC.verse; tx.fillRect(0, 2, W, q.part - 4); tx.fillStyle = '#fff'; tx.font = '12px system-ui'; tx.fillText('Без музыки · ' + modeName(), 6, 16); return; }
         const p = live.L.score.parts, z = p[p.length - 1]; tx.fillStyle = PARTC[z.kind]; tx.fillRect(0, 2, W, q.part - 4); tx.fillStyle = '#fff'; tx.font = '12px system-ui'; tx.fillText('Звук компьютера · ' + { A: 'тихо', B: 'средне', C: 'громко' }[z.label] + ' · ' + Math.round(live.L.bpm) + ' уд/мин', 6, 16);
         return;
       }
-      if (!cur || !cur.open) { if (cur) { tx.fillStyle = '#9a9ca3'; tx.font = '14px system-ui'; { const j = jobOf(cur.key); tx.fillText(j ? j.text : 'Трек ещё не разобран', 14, 60, W - 28); } } return; }
-      tx.imageSmoothingEnabled = false; { const hw = heatOld ? heat.width : Math.max(1, heatX); tx.drawImage(heat, 0, 0, hw, heatN, 0, q.part, W * hw / heat.width, q.heat); } tx.drawImage(back, 0, 0, W, h);
+      if (!cur || !cur.open) { if (cur) { tx.fillStyle = '#9a9ca3'; tx.font = '14px system-ui'; { const j = jobOf(cur.key); tx.fillText(j ? j.text : 'Трек ещё не разобран', 14, NATIVE ? h / 2 + 5 : 60, W - 28); } } return; }
+      tx.imageSmoothingEnabled = false; if (NATIVE && !heatOld && heatX < heat.width && fullOf && fullOf.key === cur.key) tx.drawImage(full, X(fullOf.a), q.part, X(fullOf.b) - X(fullOf.a), q.heat); { const hw = heatOld ? heat.width : Math.max(1, heatX); tx.drawImage(heat, 0, 0, hw, heatN, 0, q.part, W * hw / heat.width, q.heat); } tx.drawImage(back, 0, 0, W, h);
       const x = X(clock.heard()); if (x >= 0 && x <= W) { tx.fillStyle = '#fff'; tx.fillRect(x, 0, 1.5, h); }
     }
     function zoom(k, cx) { if (!cur || !cur.open) return; const L = cur.open.len, t = Tm(cx), w = clamp((view.b - view.a) * k, 2000, L); view.a = clamp(t - (t - view.a) * w / (view.b - view.a), 0, L - w); view.b = view.a + w; heatReset(); dirty = true; }
@@ -309,8 +317,15 @@
     // мышь: перемотка; на вкладке «События» — выбрать, добавить, сдвинуть
     let drag = null;
     const hitEv = (x, y) => { const L = laneOf.find((l) => y >= l.y && y < l.y + l.h); if (!L) return null; const l = cur.open.tracks[L.k] || [], T = Score.TRACKS[L.k]; let best = null, bd = 9; const i0 = Math.max(0, Score.last(l, Tm(x) - 6000, (e) => e[0])); for (let i = i0; i < l.length && X(l[i][0]) < x + 10; i++) { const e = l[i], a = X(e[0]), b = T.pitch ? Math.max(a + 3, X(e[0] + e[1])) : a + 4; let d = x < a ? a - x : x > b ? x - b : 0; if (T.pitch && e[3] >= 0) { const yy = L.y + 5 + (L.h - 9) * (1 - (e[3] - L.r[0]) / (L.r[1] - L.r[0])); d += Math.max(0, Math.abs(y - yy) - 5); } if (d < bd) { bd = d; best = { tr: L.k, t: e[0], p: e[3], e }; } } return best || { tr: L.k, none: true, L }; };
+    // телефон: два пальца на развёртке — масштаб и сдвиг
+    const fing = new Map(); const fx1 = (e) => e.clientX - tl.getBoundingClientRect().left, up1 = (e) => { fing.delete(e.pointerId); if (fing.size < 2 && pinch) { pinch = null; heatBusy = true; } };
+    if (NATIVE) {
+      tl.addEventListener('pointerdown', (e) => { if (!cur || !cur.open || live || amb || e.pointerType !== 'touch') return; if (e.isPrimary) fing.clear(); fing.set(e.pointerId, fx1(e)); if (fing.size === 2) { drag = null; const [a, b] = [...fing.values()]; pinch = { d: Math.max(24, Math.abs(a - b)), t: Tm((a + b) / 2), w: view.b - view.a }; [...fing.keys()].forEach((k) => { try { tl.setPointerCapture(k); } catch (x) { /* палец уже поднят */ } }); e.stopImmediatePropagation(); } });
+      tl.addEventListener('pointermove', (e) => { if (!fing.has(e.pointerId)) return; fing.set(e.pointerId, fx1(e)); if (!pinch) return; e.stopImmediatePropagation(); const [a, b] = [...fing.values()], L = cur.open.len, w = clamp(pinch.w * pinch.d / Math.max(24, Math.abs(a - b)), 2000, L); view.a = clamp(pinch.t - (a + b) / 2 / W * w, 0, L - w); view.b = view.a + w; heatReset(); dirty = true; });
+      ['pointerup', 'pointercancel'].forEach((n) => tl.addEventListener(n, (e) => { const p = pinch; up1(e); if (p) { drag = null; e.stopImmediatePropagation(); } }));
+    }
     tl.addEventListener('pointerdown', (e) => {
-      if (!cur || !cur.open || live) return; const x = e.offsetX, y = e.offsetY;
+      if (!cur || !cur.open || live || (NATIVE && (amb || pinch))) return; const x = e.offsetX, y = e.offsetY;
       if (inEvents()) { if (y < 24) { const i = cur.open.partAt(Tm(x)); if (i >= 0) { sel = { part: i }; dirty = true; renderEvent(); } } else { const q = hitEv(x, y); if (q && !q.none) { sel = q; drag = { x, y, q, moved: false }; tl.setPointerCapture(e.pointerId); dirty = true; renderEvent(); return; } if (q) { sel = null; dirty = true; renderEvent(); } } }
       if (e.pointerType === 'touch' && !inEvents()) { drag = { wait: true, x: e.clientX, to: x }; return; } // палец: сначала понять, не прокрутка ли это
       drag = { seek: true }; tl.setPointerCapture(e.pointerId); seek(Tm(x));
@@ -572,7 +587,7 @@
     $('pos').addEventListener('pointerdown', () => { seekHold = true; }); $('pos').addEventListener('change', () => { seekHold = false; }); $('pos').oninput = () => { if (cur) seek((+$('pos').value / 10000) * (aud().duration * 1000 || 0)); };
     document.addEventListener('keydown', (e) => { if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return; if (e.key === 'Escape' && $('dlg').style.display === 'flex') { closeDlg(); return; } if (e.code === 'Space') { e.preventDefault(); $('play').click(); } if (/^[123]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) { go(['play', 'light', 'tracks'][e.key - 1]); return; } if (!inEvents() || !cur) return; if (e.key === 'Delete' && evOf()) edit({ op: 'del', tr: sel.tr, t: sel.t, p0: sel.p }); if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); $('undo').click(); } if (/^Arrow(Left|Right)$/.test(e.key) && evOf()) { e.preventDefault(); const d = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 50 : 10); edit({ op: 'set', tr: sel.tr, t: sel.t, p0: sel.p, t1: sel.t + d }, { t: sel.t + d }); } });
     root.addEventListener('resize', () => { heatReset(); dirty = true; }); new ResizeObserver(() => { if ($('stage').clientWidth && Math.abs($('stage').clientWidth - W) > 1) dirty = true; }).observe($('stage'));
-    if (root.parent !== root && root.parent.__closeMusic) { $('back').style.display = ''; $('back').onclick = () => root.parent.__closeMusic(); } else if (!APP) { $('back').style.display = ''; $('back').onclick = () => { location.href = 'light.htm' + location.search; }; }
+    if (NATIVE) { /* на пульт — «Назад» телефона (__back) */ } else if (root.parent !== root && root.parent.__closeMusic) { $('back').style.display = ''; $('back').onclick = () => root.parent.__closeMusic(); } else if (!APP) { $('back').style.display = ''; $('back').onclick = () => { location.href = 'light.htm' + location.search; }; }
 
     // ---------- такт ----------
     // свет — по таймеру (идёт и когда окно свёрнуто), экран — по кадрам
@@ -586,7 +601,7 @@
     let secT = 0;
     function frame(ts) {
       if (document.visibilityState === 'visible') {
-        const t = live ? live.t : amb ? ambT() : clock.heard(); draw(t);
+        const t = live ? live.t : amb ? ambT() : clock.heard(); if (!NATIVE || sec !== 'tracks') draw(t);
         if (!live && cur) { const d = aud().duration * 1000 || (cur.open ? cur.open.len : 0); if (!seekHold) $('pos').value = d ? Math.round(clock.raw() / d * 10000) : 0; $('time').textContent = $('miniTime').textContent = fmt(clock.raw()) + ' / ' + fmt(d); if (playing() && view.b - view.a < d * 0.9 && (t > view.b || t < view.a) && !drag) { const w = view.b - view.a; view.a = clamp(t - w * 0.1, 0, Math.max(0, d - w)); view.b = view.a + w; heatReset(); dirty = true; } }
         if (sec === 'light' && tab === 'rules' && cur && cur.open && !live) { const v = show.view(t), a = v ? v.scene.active(t) : {}; document.querySelectorAll('#rules em').forEach((n) => { const k = a[n.dataset.r] || 0; n.style.background = k > 0.05 ? 'rgba(255,179,71,' + k.toFixed(2) + ')' : '#333'; }); }
         if (calOn) { const p = ((clock.heard() - off()) % 1000 + 1000) % 1000, k = Math.round(255 * Math.exp(-p / 90)); $('calFl').style.background = 'rgb(' + k + ',' + k + ',' + k + ')'; }
@@ -600,7 +615,7 @@
       show.layout({ strips: UI.strips, mode: UI.stripMode }); fleet.load(); if (MOCK && !fleet.devices.length) fleet.add('192.168.1.50');
       fleet.on((t) => { if (t === 'online' || t === 'offline') { renderLight(); if (sec === 'light' && tab === 'strips') renderStrips(); dirty = true; heatReset(); } });
       fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); fleet.start();
-      if (APP) { finder = Discover.createFinder({ fleet, native: Host, store, retryMs: 45000 }); if (root.Phone) root.Phone.banner($('main'), fleet, finder); if (!MOCK) finder.watch(); Host.ready.then(() => { $('ver').textContent = Host.version; }); }
+      if (APP) { finder = Discover.createFinder({ fleet, native: Host, store, retryMs: 45000 }); if (root.Phone) root.Phone.banner($('bar'), fleet, finder); if (!MOCK) finder.watch(); Host.ready.then(() => { $('ver').textContent = Host.version; }); }
       // список контроллеров поменяли на пульте
       root.addEventListener('storage', (e) => { if (e.key === 'signaly-light.music.tracks' || e.key === 'signaly-light.music.lists') { lib.reload(); lists.sync(); renderList(); if (!cur && lib.tracks[0]) open(lib.tracks[0].key, false); } if (e.key === 'signaly-light.colors.sets') { refresh(); return; } if (e.key !== 'signaly-light.devices') return; const want = (LS.get('devices', []) || []), have = fleet.devices.map((d) => d.ip + d.sel).sort().join(); if (want.map((d) => d.ip + !!d.sel).sort().join() !== have) { fleet.load(); fleet.devices.forEach((d) => { if (d.sel) fleet.connect(d); }); show.sync(); } });
       if (!lib.tracks.length) sec = 'play'; whichOut(); lists.sync(); renderList(); renderInfo(); renderOpts(); renderLight(); requestAnimationFrame(frame);

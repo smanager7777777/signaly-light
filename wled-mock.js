@@ -8,7 +8,8 @@
  * mockFetch.view(ip) — что горит на ленте: hex или 'fx<номер>' (эффект) по каждому светодиоду.
  * Файлы: POST /upload (FormData) и GET /<имя>; /json/si; mockFetch.setDown(ip, true) — «нет связи»,
  * mockFetch.reboot(ip) — перезагрузка (участки сбрасываются, uptime с нуля).
- * mockFetch.WebSocket — заглушка ws://<IP>/ws (канал живых команд): JSON → состояние, "p" → "pong";
+ * mockFetch.WebSocket — заглушка ws://<IP>/ws (канал живых команд): JSON → состояние, "p" → "pong",
+ *   {"lv":true} → двоичные кадры того, что горит (эффект № k — цвет k, 255−k, 7), раз в 40 мс, пока не придёт {"lv":false}; o.noLv — не отвечать;
  * o.noWs: [ip] — контроллеры без WebSocket (соединение закрывается). Розетки — o.plugs.
  * mockFetch.udp(ip, порт, байты) — живой поток (DRGB 21324, DDP 4048) как в WLED 0.15: поверх состояния, до таймаута;
  * "lor": 1 — поток не показывать; mockFetch.live(ip) → {on, frames, pixels}; o.noUdp: [ip] — приём выключен.
@@ -234,11 +235,18 @@
         const d = devices[this.host];
         if (data === 'p') { setTimeout(() => this.onmessage && this.onmessage({ data: 'pong' }), delay); return; }
         let b = {}; try { b = JSON.parse(data); } catch (e) { return; }
-        log.push({ url: 'ws://' + this.host + '/ws', host: this.host, path: '/ws', method: 'WS', body: b, at: Date.now() });
+        log.push({ url: 'ws://' + this.host + '/ws', host: this.host, path: '/ws', method: b.lv == null ? 'WS' : 'LV', body: b, at: Date.now() });
         if (d.down) return;
+        if (b.lv != null) { clearInterval(this.lv); if (b.lv && !o.noLv) this.lv = setInterval(() => this.look(), 40); return; }
         apply(d, b);
       }
-      close() { this.readyState = 3; setTimeout(() => this.onclose && this.onclose({}), 0); }
+      look() {
+        const d = devices[this.host]; if (this.readyState !== 1 || d.down) { clearInterval(this.lv); return; }
+        const v = view(this.host), out = new Uint8Array(2 + v.length * 3); out[0] = 76; out[1] = 1; mockFetch.looks = (mockFetch.looks || 0) + 1;
+        if (d.state.on !== false && d.state.bri) v.forEach((c, i) => { const f = /^fx(\d+)/.exec(c); out.set(f ? [+f[1], 255 - f[1], 7] : [0, 2, 4].map((k) => parseInt(c.substr(k, 2), 16)), 2 + i * 3); });
+        if (this.onmessage) this.onmessage({ data: out.buffer });
+      }
+      close() { clearInterval(this.lv); this.readyState = 3; setTimeout(() => this.onclose && this.onclose({}), 0); }
     }
     mockFetch.plugs = plugs;
     mockFetch.WebSocket = MockWS;

@@ -1,7 +1,7 @@
 /*
  * phone.js — телефон (Android): отступы под часы и кнопки телефона, клавиатура, прокрутка мимо ползунков.
- * Отступы даёт Android (Capacitor SystemBars, «css»): --safe-area-inset-* у пульта; env() — запасной путь.
- * Экраны «Музыка» и редактор открыты поверх пульта (iframe) — берут готовые числа у него.
+ * Страница занимает весь экран на любом Android; отступы даёт приложение (MainActivity): --safe-area-inset-* у пульта; env() — запасной путь.
+ * Экраны «Музыка» и редактор открыты поверх пульта (iframe) — берут готовые числа у него; в шторке — полоса ленты (ledbar.js).
  * На компьютере не делает ничего. Подключение — сразу после host.js.
  */
 (function (root) {
@@ -115,6 +115,14 @@
     fleet.on(() => draw()); root.setInterval(draw, 1000); draw();
   }
 
+  // кнопка срабатывает с первого касания: пока страница катится сама, Chrome тратит касание на остановку и нажатия не присылает
+  function first(b) {
+    let at = null, done = -1e9;
+    b.addEventListener('pointerdown', (e) => { at = e.isPrimary ? e.pointerId : null; });
+    b.addEventListener('pointerup', (e) => { if (at !== e.pointerId || b.disabled) return; at = null; const r = b.getBoundingClientRect(), k = 12; if (e.clientX < r.left - k || e.clientX > r.right + k || e.clientY < r.top - k || e.clientY > r.bottom + k) return; b.click(); done = root.performance.now(); });
+    root.addEventListener('click', (e) => { if (e.isTrusted && b.contains(e.target) && root.performance.now() - done < 700) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  }
+
   // ответ на нажатие виден сразу, где бы ни стояла страница: строка состояния пульта — внизу экрана на три секунды
   let sayBox = null, sayT = 0, tap = -1e9; root.addEventListener('pointerdown', () => { tap = root.performance.now(); }, true);
   function say(t, bad) {
@@ -122,5 +130,5 @@
     if (!sayBox) { sayBox = el('div', 'ph-say'); sayBox.setAttribute('role', 'status'); doc.body.appendChild(sayBox); }
     sayBox.textContent = t; sayBox.className = 'ph-say on' + (bad ? ' bad' : ''); root.clearTimeout(sayT); sayT = root.setTimeout(() => { sayBox.className = 'ph-say'; }, bad ? 6000 : 3000);
   }
-  root.Phone = { pult, fold, unfold, banner, say };
+  root.Phone = { pult, fold, unfold, banner, say, first };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
