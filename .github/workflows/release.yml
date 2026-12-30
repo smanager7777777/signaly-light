@@ -152,6 +152,9 @@ jobs:
           PATH="/c/Windows/System32:/c/Windows" SHOT="$RUNNER_TEMP/windows-clean" "$N" tests/windows-smoke.mjs "$EXE"
           echo "Запасной движок"
           PATH="/c/Windows/System32:/c/Windows" SVET_AI=wasm "$N" tests/windows-smoke.mjs "$EXE"
+          echo "Проверка видеокарты: процесс расчёта гибнет посреди WebGPU — причина записана, программа работает"
+          find "$(dirname "$EXE")" -name "dxcompiler.dll" -o -name "DirectML.dll" | grep -c . | grep -x 2
+          PATH="/c/Windows/System32:/c/Windows" KILL=1 "$N" tests/gpu-app.mjs "$EXE"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows, path: 'windows/out/*.exe', if-no-files-found: ignore }
