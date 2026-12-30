@@ -39,6 +39,8 @@
     let n = 0; const take = new Set(); for (const x of m.items.slice().sort((a, b) => (b.by === 'me') - (a.by === 'me') || b.at - a.at)) { const l = x.text.length + 12; if (n + l > max) break; n += l; take.add(x); }
     const q = key(text), rest = m.items.filter((x) => !take.has(x)), extra = !q.length ? [] : rest.map((x) => ({ x, s: share(key(x.text), q) + share(q, key(x.text)) })).filter((r) => r.s >= 0.3).sort((a, b) => b.s - a.s || b.x.at - a.x.at).slice(0, 6).map((r) => line(r.x, now)); return { mem: m.items.filter((x) => take.has(x)).sort((a, b) => a.at - b.at).map((x) => line(x, now)), extra };
   }
-  const id = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), Memory = { blank, norm, apply, find, best, pick, id, tidy, alike, MAX, LEN };
+  // запись опирается на сказанное? Модель иногда «вспоминает» людей из примеров подсказки
+  const based = (text, said) => { const k = key(text), s = key((Array.isArray(said) ? said : [said]).join(' ')); return k.some((x) => s.some((y) => eq(x, y))); };
+  const id = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), Memory = { blank, norm, apply, find, best, pick, based, id, tidy, alike, MAX, LEN };
   if (typeof module !== 'undefined' && module.exports) module.exports = Memory; else root.Memory = Memory;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
