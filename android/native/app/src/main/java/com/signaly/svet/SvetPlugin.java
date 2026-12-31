@@ -97,7 +97,7 @@ public class SvetPlugin extends Plugin {
         if (wifiWatch != null) try { cm.unregisterNetworkCallback(wifiWatch); } catch (Exception e) { /* уже снят */ }
         PlayService.off = null;
         play = rule.on = false;
-        PlayService.set(getContext(), false, false, false, "");
+        PlayService.set(getContext(), false, false, false, false, "");
         rule.close();
         stopVoice();
         pool.shutdownNow();
@@ -531,7 +531,7 @@ public class SvetPlugin extends Plugin {
         KeepWebView.playing = play || rule.on;
         String h = voice == null ? "" : voice.held();
         // запустить службу с микрофоном можно только с экрана; уже запущенная живёт и в фоне
-        PlayService.set(getContext(), play, rule.on && (rule.front || PlayService.earUp), "wifi".equals(h) || "battery".equals(h), h.isEmpty() ? "Начните с обращения: «" + wake + ", …»" : heldText(h));
+        PlayService.set(getContext(), play, rule.on && (rule.front || PlayService.earUp), !h.isEmpty(), "wifi".equals(h) || "battery".equals(h), h.isEmpty() ? "Начните с обращения: «" + wake + ", …»" : heldText(h));
     }
 
     private void heard(JSObject o) {

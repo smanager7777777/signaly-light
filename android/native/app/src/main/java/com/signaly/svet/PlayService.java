@@ -27,7 +27,7 @@ public class PlayService extends Service {
 
     private static final int ID = 1, TOLD = 2;
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static boolean play = false, ear = false, rest = false, asked = false;
+    private static boolean play = false, ear = false, quiet = false, rest = false, asked = false;
     private static String text = "";
     private static PlayService me = null;
     /** Служба слушания запущена: с этой минуты микрофон доступен и в фоне. */
@@ -39,11 +39,12 @@ public class PlayService extends Service {
     private WifiManager.WifiLock wifi = null;
     private int type = -1;
 
-    /** p — идёт показ, e — слушание в фоне включено, r — сейчас не слушает (не дома, мало заряда): процессор не держать, t — строка уведомления. */
-    static void set(final Context c, final boolean p, final boolean e, final boolean r, final String t) {
+    /** p — идёт показ, e — слушание в фоне включено, q — сейчас микрофон отпущен, r — надолго (не дома, мало заряда): процессор не держать, t — строка уведомления. */
+    static void set(final Context c, final boolean p, final boolean e, final boolean q, final boolean r, final String t) {
         main.post(() -> {
             play = p;
             ear = e;
+            quiet = q;
             rest = r;
             text = t;
             if (me != null) me.apply();
@@ -82,7 +83,7 @@ public class PlayService extends Service {
     private Notification note() {
         String ch = ear ? "ear" : "play";
         if (Build.VERSION.SDK_INT >= 26) ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(new NotificationChannel(ch, ear ? "Слушаю в фоне" : "Показ", NotificationManager.IMPORTANCE_LOW));
-        NotificationCompat.Builder b = new NotificationCompat.Builder(this, ch).setSmallIcon(R.drawable.ic_stat).setContentTitle(!ear ? "Свет: идёт показ" : rest ? "Пока не слушаю" : "Слушаю").setContentIntent(open(this)).setOngoing(true).setSilent(true);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, ch).setSmallIcon(R.drawable.ic_stat).setContentTitle(!ear ? "Свет: идёт показ" : quiet ? "Пока не слушаю" : "Слушаю").setContentIntent(open(this)).setOngoing(true).setSilent(true);
         if (ear) {
             String t = text + (play ? " · идёт показ" : "");
             b.setContentText(t).setStyle(new NotificationCompat.BigTextStyle().bigText(t)).addAction(0, "Выключить", self(1, "off"));
