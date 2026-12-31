@@ -1,6 +1,6 @@
 /*
  * llm.js — языковая модель для свободных фраз: llama.cpp (llama-server, MIT) отдельной программой на этом же компьютере; слушает только 127.0.0.1, интернет не нужен.
- * create({bin, models(busy) → [пути] лучшая первой, heads: {вид: () => тело запроса}, off(k), mark(k, почему), busy()}) → {info(), ready(вид), ask(тело, вид, мс) → {r, ms, by, model, n}, release(), dispose()}
+ * create({bin, models(busy) → [пути] лучшая первой, heads: {вид: () => тело запроса}, off(k), mark(k, почему), busy()}) → {info(), ready(вид), swap(вид) — выбор модели поменялся, ask(тело, вид, мс, on — текст ответа по мере счёта) → {r, ms, by, model, n}, release(), dispose()}
  *   видеокарта (Vulkan) — если нашлась и busy() не говорит, что её занял разбор музыки; не запустилась, упала или медленнее 6 слов-кусочков в секунду — процессор (помнится до следующей версии программы).
  *   Моделей может быть две (С-153): большая — «Беседа», она же понимает и просьбы о свете; не поместилась на видеокарту или карта занята — малая из «Моделей голоса». В памяти всегда одна.
  *   Начало подсказки у всех фраз одного вида (свет, беседа) одно: первый раз модель его читает (на процессоре — десяток секунд и больше), дальше берёт готовым из файла в work() — и при следующем запуске тоже.
@@ -17,6 +17,11 @@ function create(o) {
   // видеокарты глазами llama.cpp: отдельная — раньше встроенной
   const listCards = () => cards || (cards = new Promise((res) => { execFile(exe(), ['--list-devices'], { windowsHide: true, timeout: 20000, cwd: path.dirname(exe()) }, (e, a, b) => { const l = [], re = /^\s*(\w+\d+):\s*(.+?)\s*\((\d+) MiB,\s*(\d+) MiB free\)/gm; let m; const t = String(a) + String(b); while ((m = re.exec(t))) if (!/^CPU/i.test(m[1])) l.push({ id: m[1], name: m[2], mb: +m[3], free: +m[4] }); const w = (c) => (/nvidia|geforce|rtx|gtx|radeon rx|arc a/i.test(c.name) ? 1e6 : /llvmpipe|swiftshader|basic render/i.test(c.name) ? (process.env.SVET_LLM_SOFT ? 0 : -1e6) : 0) + c.mb; res(l.filter((c) => w(c) > 0).sort((x, y) => w(y) - w(x))); }); }));
   const post = (p, body, ms, sig) => new Promise((res, rej) => { const d = body ? Buffer.from(JSON.stringify(body)) : null, q = http.request({ host: '127.0.0.1', port: p.port, path: p.path, method: d ? 'POST' : 'GET', headers: d ? { 'Content-Type': 'application/json', 'Content-Length': d.length } : {} }, (r) => { let t = ''; r.setEncoding('utf8'); r.on('data', (c) => { t += c; }); r.on('end', () => { if (r.statusCode !== 200) { rej(new Error('ответ ' + r.statusCode + ' ' + t.slice(0, 200))); return; } try { res(JSON.parse(t)); } catch (e) { rej(e); } }); }); q.setTimeout(ms, () => q.destroy(new Error('не ответила за ' + Math.round(ms / 1000) + ' с'))); q.on('error', rej); if (sig) sig.stop = () => q.destroy(new Error('остановлено')); q.end(d || undefined); });
+  // ответ по мере счёта (строки «data: …»): on(текст, сколько уже есть); в конце — то же, что даёт обычный запрос
+  const flow = (p, body, ms, sig, on) => new Promise((res, rej) => { const d = Buffer.from(JSON.stringify(Object.assign({}, body, { stream: true }))), q = http.request({ host: '127.0.0.1', port: p.port, path: p.path, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': d.length } }, (r) => {
+    let buf = '', text = '', timings = null, bad = ''; r.setEncoding('utf8'); r.on('data', (c) => { if (r.statusCode !== 200) { bad += c; return; } buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!l.startsWith('data:') || l === 'data: [DONE]') continue; let x; try { x = JSON.parse(l.slice(5)); } catch (e) { continue; } if (x.error) { bad = String(x.error.message || x.error); continue; } if (x.timings) timings = x.timings; const t = x.choices && x.choices[0] && x.choices[0].delta && x.choices[0].delta.content; if (t) { text += t; try { on(text); } catch (e) { /* чужая ошибка ответу не мешает */ } } } });
+    r.on('end', () => { if (r.statusCode !== 200 || (bad && !text)) rej(new Error('ответ ' + r.statusCode + ' ' + bad.slice(0, 200))); else res({ choices: [{ message: { role: 'assistant', content: text } }], timings }); }); r.on('error', rej);
+  }); q.setTimeout(ms, () => q.destroy(new Error('не ответила за ' + Math.round(ms / 1000) + ' с'))); q.on('error', rej); if (sig) sig.stop = () => q.destroy(new Error('остановлено')); q.end(d); });
   function kill() { gen++; clearTimeout(timer); const s = srv; srv = null; warm = null; st.state = 'off'; if (s && s.p) { s.dead = true; try { s.p.kill(); } catch (e) { /* уже закрыта */ } } }
   // первый счёт на видеокарте бывает мусором (так вышло на программной карте, Свет-16): сначала простой вопрос с известным ответом, и только потом — подсказка, которая ляжет в файл
   async function sane(s) { for (let k = 0; k < 3; k++) { const r = await post({ port: s.port, path: '/v1/chat/completions' }, { messages: [{ role: 'user', content: 'Повтори одно слово: море' }], max_tokens: 12, temperature: 0, cache_prompt: false, chat_template_kwargs: { enable_thinking: false } }, 60000 * (o.slow || 1)); if (/море/i.test(r.choices[0].message.content)) return k; } throw new Error('видеокарта считает неверно'); }
@@ -57,16 +62,18 @@ function create(o) {
   const idle = () => { clearTimeout(timer); timer = setTimeout(kill, IDLE); if (timer.unref) timer.unref(); };
   return {
     has, info: () => Object.assign({ has: has(), off: o.off('llm') }, st), ready: (kind) => ready(kind).then(() => { idle(); return true; }),
-    async ask(body, kind, ms) {
+    async ask(body, kind, ms, on) {
       kind = kind || Object.keys(heads)[0]; const t = Date.now();
       for (let k = 0; ; k++) {
         const s = await ready(kind); idle();
         try { // разговор продолжается — модель помнит его начало сама; не помнит (так устроены не все) — вернуть готовое начало
-          await prepare(s, kind); if (s.last !== kind || !s.stick || kind === 'light') await restore(s, kind); const same = s.last === kind; s.last = kind; const r = await post({ port: s.port, path: '/v1/chat/completions' }, body, ms || 25000, s), g = r.timings || {}; st.tps = g.predicted_per_second || st.tps; if (same && s.stick && kind !== 'light' && !(g.cache_n > 0)) s.stick = false;
+          await prepare(s, kind); if (s.last !== kind || !s.stick || kind === 'light') await restore(s, kind); const same = s.last === kind; s.last = kind; const at = { port: s.port, path: '/v1/chat/completions' }, r = on ? await flow(at, body, ms || 25000, s, on) : await post(at, body, ms || 25000, s), g = r.timings || {}; st.tps = g.predicted_per_second || st.tps; if (same && s.stick && kind !== 'light' && !(g.cache_n > 0)) s.stick = false;
           return { r: { choices: r.choices }, ms: Date.now() - t, by: s.by, card: st.card, model: path.basename(s.model), n: [g.cache_n, g.prompt_n, g.predicted_n, Math.round(g.prompt_ms), Math.round(g.predicted_ms)] };
         } catch (e) { s.last = ''; if (!k && !s.dead) await Promise.race([s.gone, new Promise((r) => setTimeout(r, 700))]); if (k || !s.dead) throw e; } // упала на видеокарте — ещё раз на процессоре
       }
     },
+    // выбрали другую модель (С-192): прежняя — вон из памяти, новая готовится сразу
+    async swap(kind) { const l = list(); if (warm) kill(); else if (srv && srv.model !== l[0]) kill(); if (has()) { await ready(kind); idle(); } },
     release() { if (srv && srv.by === 'gpu' || st.state === 'load' && st.by === 'gpu') kill(); }, dispose: kill,
   };
 }

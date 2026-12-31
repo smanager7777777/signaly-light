@@ -6,6 +6,7 @@
  * body({text, now, hist, mem, extra}, {char, own, from, to}) → тело запроса /v1/chat/completions
  *   now: {music, track, vol, look: {colors, scene, bri}, time, done — что программа уже сделала сама}; hist: [{q, a — прежний ответ строкой, say}]; mem: [записи памяти], extra: [вспомнилось к этой фразе]
  * read(ответ, {from, to}) → {kind: 'talk' | 'alarm', light: приказ | null, vol: приказ | null, mem: '' | 'текст', say, raw} или null
+ * early(начало ответа, {from, to}) → предложения для голоса, которые уже не изменятся: их можно считать, пока модель договаривает
  * alarm(текст) → '' | 'life' | 'harm' | 'health' | 'fire' — настоящая беда узнаётся и без модели; HELP[вид] — готовый ответ, без роли
  * kinLine({name, tel}) → {show, say} — «Кому позвонить: …» после готового ответа в беде
  * fit(текст, от, до) → целые предложения в пределах; parts(текст) → куски для голоса по очереди
@@ -130,6 +131,7 @@ ${tone(c)}
     warm: (c) => ChatAi.body({ text: 'Привет', now: {}, mem: [] }, c),
     // начало подсказки, одинаковое для всех фраз (до памяти): его модель читает один раз (windows/llm.js)
     head(c) { const b = ChatAi.warm(c), i = b.messages.findIndex((m) => m.content.startsWith('[Память')); b.messages = b.messages.slice(0, i).concat({ role: 'user', content: '[Память' }); b.max_tokens = 8; delete b.grammar; return b; },
+    early(raw, c) { if (/(^|\n)вид: ?беда/.test(raw)) return []; const m = /(?:^|\n)ответ: ?([^\n]*)(\n)?/.exec(raw); if (!m) return []; const k = norm(c), l = parts(m[1]).slice(0, -1), all = []; let n = 0; for (const x of l) { n += x.length + (n ? 1 : 0); if (n > k.to) break; all.push(x); } return all; },
     read(r, c, care) {
       let t = ''; try { t = r.choices[0].message.content; } catch (e) { return null; } c = norm(c); const g = (k) => { const m = new RegExp('(?:^|\\n)' + k + ': ?([^\\n]*)').exec(t); return m ? m[1].trim() : ''; }, l = g('свет'), v = VOLS[g('музыка')], mem = g('запомнить'), say = fit(calm(g('ответ'), care), c.from, c.to); if (!say) return null;
       const light = l && l !== 'нет' ? TalkAi.read({ choices: [{ message: { content: 'свет | ' + l } }] }) : null, bad = g('вид') === 'беда';

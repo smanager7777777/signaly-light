@@ -22,7 +22,7 @@
     function help(kind, text) { const say = A.HELP[kind] || A.HELP.other; fresh(); talk.care = talk.at = Date.now(); talk.list = talk.list.concat({ q: String(text).slice(0, 500), a: 'вид: беда\nсвет: нет\nмузыка: нет\nзапомнить: нет\nответ: ' + say }).slice(-6); keepTalk(); return say; }
     const kin = () => A.kinLine(cfg.kin);
     async function turn(text, d, done) {
-      fresh(); const x = api.ctx(), serious = !!talk.care, r = await V.chat({ text, now: { time: Date.now(), music: x.music, track: x.track, vol: x.vol, look: x.look, done: done || '' }, hist: talk.list, care: serious, cfg: { from: cfg.from, to: cfg.to, char: cfg.char, own: cfg.own } }); if (!r || !r.say) throw new Error('пустой ответ');
+      fresh(); const x = api.ctx(), serious = !!talk.care, r = await V.chat({ text, now: { time: Date.now(), music: x.music, track: x.track, vol: x.vol, look: x.look, done: done || '' }, hist: talk.list, care: serious, voice: !!speak.cfg.voice, cfg: { from: cfg.from, to: cfg.to, char: cfg.char, own: cfg.own } }); if (!r || !r.say) throw new Error('пустой ответ');
       if (r.kind === 'alarm' && !serious) return Object.assign(r, { say: help(A.alarm(text) || 'other', text), light: null, vol: null, noted: null, alarm: true }); // беду узнала модель — говорим проверенными словами, а не её
       talk.list = talk.list.concat({ q: text.slice(0, 500), a: r.raw }).slice(-6); talk.at = Date.now(); keepTalk(); if (serious || done) { r.light = r.vol = null; }
       if (r.light && d.order.do === 'look' && !d.order.theme && !d.order.name) r.light = root.TalkAi.join(d.order, r.light); // цвет назван в самой фразе

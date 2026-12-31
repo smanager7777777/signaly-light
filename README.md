@@ -179,7 +179,7 @@
 ## Проверки и сборка
 ```
 node tools/check.mjs                         # синтаксис
-for t in unit core plug audio app net colors music ledbar say chat voicelight parts; do node tests/$t.js; done
+for t in unit core plug audio app net colors music ledbar say chat llm voicelight parts; do node tests/$t.js; done
 node tests/measure.js                       # таблица точности разбора на выдуманных треках (tests/tracks.js)
 # настоящая музыка (RWC Music Database, CC BY-NC 4.0; M. Goto, AIST): ветка real-* → журнал сборки; python3 tests/real-score.py, node tests/real-tune.js
 node tools/build.mjs [версия]                # страницы → dist/, windows/www, android/www
