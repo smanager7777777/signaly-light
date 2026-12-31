@@ -1,4 +1,4 @@
-# Сколько тратит программа для компьютера (Свет-22, С-190): ветки power-*. Прежняя версия (коммит в power-base.txt) и новая — на одной машине, по очереди, по три прогона; строки «POWER» и таблица — в журнале.
+# Сколько тратит программа для компьютера (Свет-22, С-190): ветки power-* (power-…-say — голос, -ai — разбор на процессоре, -lm — загрузка модели беседы). Прежняя версия (коммит в power-base.txt) и новая — на одной машине, по очереди, по три прогона; строки «POWER» и таблица — в журнале.
 name: power
 on:
   push:
@@ -11,6 +11,7 @@ env:
   GH_TOKEN: '${{ github.token }}'
 jobs:
   power:
+    if: ${{ !endsWith(github.ref_name, '-lm') && !endsWith(github.ref_name, '-ai') && !endsWith(github.ref_name, '-say') }}
     runs-on: windows-latest
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
@@ -33,6 +34,7 @@ jobs:
           node tests/power-table.mjs power.txt
   # голос помощника: запас памяти движка и потоки, которые ждут впустую
   say:
+    if: endsWith(github.ref_name, '-say')
     runs-on: windows-latest
     timeout-minutes: 40
     defaults: { run: { shell: bash } }
@@ -45,9 +47,23 @@ jobs:
           node -e "require('./windows/modelpack.js').create({ root: () => 'm' }).install(require('fs').readdirSync('packs').map((n) => 'packs/' + n), () => {}).then(() => console.log('модели готовы'))"
           cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null 2>&1; cd ..; node tests/fake-voice.js golos 48000 8000
           node tests/say-cost.js m/golos-pomoshchnik golos/proba 2; node tests/say-cost.js m/golos-pomoshchnik golos/proba 4
+  # разбор музыки на процессоре: ждущие потоки крутятся или спят
+  ai:
+    if: endsWith(github.ref_name, '-ai')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@v4
+        with: { path: windows/models, key: "models-${{ hashFiles('tools/models.py') }}", fail-on-cache-miss: true }
+      - run: |
+          for f in analyze score grid; do cp $f.js windows/; done; (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null 2>&1)
+          for k in 1 2 3; do SPIN=1 node tests/ai-time.js windows/models 120; SPIN=0 node tests/ai-time.js windows/models 120; done
   # как загружать модель беседы на видеокарту: рабочая память и время; видеокарта — программная (lavapipe)
   lm:
-    if: contains(github.ref_name, 'lm')
+    if: endsWith(github.ref_name, '-lm')
     runs-on: windows-latest
     timeout-minutes: 40
     defaults: { run: { shell: bash } }

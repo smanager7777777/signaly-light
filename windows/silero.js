@@ -16,7 +16,7 @@ function kind(s) {
 }
 
 function create(o) {
-  const { ort, dir } = o, json = (n) => JSON.parse(fs.readFileSync(path.join(dir, n + '.json'), 'utf8')), opt = { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 2, logSeverityLevel: 3 };
+  const { ort, dir } = o, json = (n) => JSON.parse(fs.readFileSync(path.join(dir, n + '.json'), 'utf8')), opt = { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 2, extra: { session: { intra_op: { allow_spinning: '0' } } }, logSeverityLevel: 3 };
   const S = {}, sess = (n) => S[n] || (S[n] = ort.InferenceSession.create(path.join(dir, n + '.onnx'), opt)), I64 = (d, dims) => new ort.Tensor('int64', BigInt64Array.from(d, (x) => BigInt(x)), dims), F32 = (d, dims) => new ort.Tensor('float32', d, dims);
   const sym = json('symbols').symbol_to_id, voices = Object.fromEntries(Object.entries(json('speakers')).map(([k, v]) => [k, v.id[0]])); let tab = null;
   function tables() {

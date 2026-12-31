@@ -63,7 +63,7 @@ function createAi(o) {
   const note = { low: '', fine: false }; // чем разобран последний трек
   const arena = !!o.arena; // общий запас памяти: быстрее процентов на десять, но памяти вдвое больше (1,3 ГБ против 0,6 на трек в 4 минуты)
   const free = async (f) => { const s = sess[f]; delete sess[f]; if (s) try { await s.release(); } catch (e) { /* уже закрыта */ } }; // модели — по очереди: вместе не нужны, а память занимают
-  const ses = async (f) => sess[f] || (sess[f] = await ort.InferenceSession.create(at(f), { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 0, graphOptimizationLevel: 'all', enableCpuMemArena: arena, enableMemPattern: arena })); // запас растёт вдвое кусками до 2 ГБ: в Electron для Linux процесс на этом падает (Свет-10)
+  const ses = async (f) => sess[f] || (sess[f] = await ort.InferenceSession.create(at(f), { executionProviders: ['cpu'], intraOpNumThreads: o.threads || 0, graphOptimizationLevel: 'all', enableCpuMemArena: arena, enableMemPattern: arena, extra: { session: { intra_op: { allow_spinning: o.spin ? '1' : '0' } } } })); // запас растёт вдвое кусками до 2 ГБ: в Electron для Linux процесс на этом падает (Свет-10)
 
   // ---------- разделение: маски Spleeter на спектр смеси ----------
   async function separate(a, tick) {

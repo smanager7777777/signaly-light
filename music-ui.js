@@ -229,7 +229,7 @@
     // ---------- без музыки: тот же движок, вместо партитуры — спокойный счёт времени (ambient.js) ----------
     const ambSet = () => Object.assign({ id: Ambient.DEFAULT, simple: {}, palette: '', colors: null, pid: '' }, LS.get('music.amb', {})), ambOwn = () => lib.presets().filter((p) => p.amb), ambBase = (id) => Ambient.get(id) || ambOwn().find((p) => p.id === id) || Ambient.get(Ambient.DEFAULT);
     function ambPreset() { let s = ambSet(); const b = JSON.parse(JSON.stringify(ambBase(s.id))); if (amb && amb.col) s = Object.assign({}, s, { palette: 'custom', colors: amb.col, pid: '' }); if (b.pid) Object.assign(b, palOf(b)); b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) Object.assign(b, palOf(s)); return Fx.normPreset(b); }
-    function ambPut(x) { if (amb && ('palette' in x || 'id' in x)) amb.col = null; LS.set('music.amb', Object.assign(ambSet(), x)); }
+    function ambPut(x) { if (amb && ('palette' in x || 'id' in x)) amb.col = null; LS.set('music.amb', Object.assign(ambSet(), x)); if (parts) parts.draw(); }
     function ambShow() { const p = ambPreset(); if (!amb.open || amb.calm !== p.simple.calm) { amb.open = Ambient.score(p.simple.calm); amb.calm = p.simple.calm; } amb.preset = p; show.set({ score: amb.open, preset: p, solo: null, mute: {} }); }
     // музыка закончилась сама, свет включён: лента плавно темнеет и загорается последним видом «без музыки» в цветах этого трека (В-54 Б)
     let tail = null; const T_OUT = 1200, T_IN = 2500;
@@ -580,7 +580,12 @@
       const s = parts.snap(), some = s.cfg.on && s.cfg.list.some((p) => p.on), off = all && some && !only; if (off) parts.clear(); const r = runLook(o2); if (r) { if (off) parts.back(s); return r; }
       if (all && some && only) { parts.dim(o2); return { where: 'на всей ленте, вместе с частями', touched: true }; } return { where: 'на всей ленте' + (off ? ', части убрала' : parts.shown() ? ', кроме частей' : ''), touched: off };
     }
-    parts = root.PartsUi.create({ store, show, over, layers, fleet, lib, colorSets, dialog, tip, changed: awake, goPlay: () => go('play'), time: () => (live ? live.t : amb ? ambT() : clock.heard()),
+    // свет остальной ленты в наборе частей: запомнить и включить; играет музыка — остальная лента под музыку, её не трогаем
+    const restApi = {
+      free: () => !(live || playing()), now: () => (amb ? Object.assign(ambSet(), amb.col ? { palette: 'custom', colors: amb.col, pid: '' } : null) : null),
+      use(r) { if (!r || !restApi.free()) return null; const s = voiceApi.snap(); if (amb) amb.col = null; LS.set('music.amb', r); if (amb) { amb.calm = -1; refresh(); } else startAmb(); return () => voiceApi.back(s, true); },
+    };
+    parts = root.PartsUi.create({ store, rest: restApi, show, over, layers, fleet, lib, colorSets, dialog, tip, changed: awake, goPlay: () => go('play'), time: () => (live ? live.t : amb ? ambT() : clock.heard()),
       music: () => (live ? { score: live.L.score, t: live.t } : !amb && !calOn && cur && cur.open && playing() ? { score: cur.open, t: lightAt() } : null),
       base: () => (amb || (show.wanted && (live || cur)) ? '«' + modeName() + '»' : show.wanted ? 'темно' : 'что включено на пульте') });
     const voiceApi = {
@@ -609,7 +614,7 @@
     };
     const lamp = VoiceLight.create({ store, over, layers, music: () => show.wanted && hasMusic(), lag: () => show.lagMs(), shift: () => (Host.kind === 'android' ? 0 : off()), phone: Host.kind === 'android', example: () => (speak ? speak.example() : lamp.demo()) });
     const notice = root.Notice.create({ mem: Host.mem || null, store });
-    const speak = root.Speak && Host.say ? root.Speak.create({ lamp, notice, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)).concat(root.ChatAi.common(root.ChatAi.norm(LS.get('chat', {})).kin)) }) : null;
+    const speak = root.Speak && Host.say ? root.Speak.create({ lamp, notice, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name), { done: notice.rule('done').v === 'mute', where: notice.rule('where').v === 'mute' }).concat(root.ChatAi.common(root.ChatAi.norm(LS.get('chat', {})).kin)) }) : null;
     const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip, speak }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
     if (Host.spend) root.Spend.create({ Host, box: $('spendBox'), tip, voice: speak, state: () => [hasMusic() ? 'музыка играет' : amb ? 'свет без музыки' : 'музыка не играет', show.wanted ? 'свет горит' : 'свет выключен', job ? 'идёт разбор трека' : '', voice && voice.state.mode === 'always' ? 'слушаю постоянно' : ''].filter(Boolean) });
 

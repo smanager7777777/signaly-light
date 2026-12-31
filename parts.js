@@ -6,7 +6,7 @@
  *   col: {palette, colors, pid} — цвета (пусто — как у режима), c — цвет для «Один цвет», bri 5…100, speed 0…100 | null — как у вида, hear [HEAR…] — что слушать (пусто — всё), soft — без вспышек, rev — с конца;
  *   для «бегущего света»: every — раз в сколько секунд, dur — за сколько пробегает, len — длина, % места, c — цвет, tail — цвет хвоста, share — сколько занимает хвост, %, dir (DIRS)}
  * Настройки: {on, list: [часть…]}; прежний список waves (до Свет-21) norm() сам превращает в части. Кто ниже в списке — лежит поверх; речь помощника (voicelight.js) — поверх частей.
- * normSets([{id, name, list}]) — наборы частей под именем; paces(части) — как часто бегущие бегут на самом деле: вместе не чаще трёх раз в секунду.
+ * normSets([{id, name, list, rest — свет остальной ленты без музыки}]) — наборы частей под именем; paces(части) — как часто бегущие бегут на самом деле: вместе не чаще трёх раз в секунду.
  *
  * createParts({now(), music() → {score, t} | null — что играет и какое место должно быть видно, preset(часть, score) → набор fx.js, color(часть) → {palette, colors} | null, changed(why)}) →
  *   layers — два слоя для overlay.js; set(настройки), cfg; run(да / нет, почему) — показывать или остановлено; mark(id, мс) — подсветить края части; feed(дорожка, событие) — живой звук; touch() — режимы или наборы цветов поменялись снаружи; restart(id) — пустить бегущий свет сейчас
@@ -70,7 +70,9 @@
   const own = (l) => { const seen = new Set(); return l.filter((p) => !seen.has(p.id) && seen.add(p.id)); };
   function norm(x) { x = x && typeof x === 'object' ? x : {}; const list = own((Array.isArray(x.list) ? x.list : []).slice(0, LIMIT.parts).map(normPart)); return { on: x.on !== false, list: waves(list, x.waves) }; }
   // наборы частей под именем: [{id, name, list}]
-  function normSets(l) { return own((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object' && String(x.name || '').trim()).slice(0, LIMIT.sets).map((x) => ({ id: /^[\w-]{1,40}$/.test(String(x.id || '')) ? String(x.id) : uid('s'), name: String(x.name).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40), list: norm({ list: x.list, waves: x.waves }).list }))); }
+  // свет остальной ленты в наборе (С-213): вид без музыки, цвета, яркость — как в настройке «Без музыки»
+  function normRest(r) { if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id) return null; const s = {}, hex = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c); Object.keys(r.simple || {}).slice(0, 12).forEach((k) => { if (/^[a-z]{2,12}$/i.test(k) && isFinite(r.simple[k])) s[k] = +r.simple[k]; }); return { id: r.id.slice(0, 60), simple: s, palette: String(r.palette || '').slice(0, 60), colors: Array.isArray(r.colors) && r.colors.length === 5 && r.colors.every(hex) ? r.colors.slice() : null, pid: String(r.pid || '').slice(0, 60) }; }
+  function normSets(l) { return own((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object' && String(x.name || '').trim()).slice(0, LIMIT.sets).map((x) => ({ id: /^[\w-]{1,40}$/.test(String(x.id || '')) ? String(x.id) : uid('s'), name: String(x.name).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40), ...(normRest(x.rest) ? { rest: normRest(x.rest) } : null), list: norm({ list: x.list, waves: x.waves }).list }))); }
   // бегущие части, что задевают друг друга, вместе бегут не чаще трёх раз в секунду: → {номер части: раз в сколько секунд на самом деле}
   function paces(list) {
     const l = list.filter((p) => p.on && p.kind === 'run'), hit = (a, b) => a.leds.some(([x, y]) => b.leds.some(([u, v]) => x / a.n < v / b.n - 1e-9 && u / b.n < y / a.n - 1e-9)), r = {};
@@ -156,7 +158,7 @@
     return api;
   }
 
-  const Parts = { KINDS, HEAR, DIRS, LIMIT, norm, normPart, normSets, paces, parseLeds, tellLeds, tidy, fit, count, rest, alike, limit, basePreset, createParts, uid };
+  const Parts = { KINDS, HEAR, DIRS, LIMIT, norm, normPart, normSets, normRest, paces, parseLeds, tellLeds, tidy, fit, count, rest, alike, limit, basePreset, createParts, uid };
   if (typeof module !== 'undefined' && module.exports) module.exports = Parts;
   else root.Parts = Parts;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

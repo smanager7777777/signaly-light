@@ -230,7 +230,9 @@ const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () =>
 function chatModel(v) { if (v !== 'best' && v !== 'fast') throw new Error('?'); if (!canPick()) throw new Error('Для выбора нужны оба файла — «Беседа» и «Модели голоса».'); const was = fastChat(); setConf('fast', v === 'fast'); if (was !== fastChat()) { llm.swap('chat').catch(() => {}); tellSay({ ev: 'model' }); } return { fast: fastChat() }; }
 const smart = async (q) => { const r = await llm.ask(TalkAi.body(String(q.text || '').slice(0, 300), q.ctx || {}, { prev: (Array.isArray(q.prev) ? q.prev : []).map(Talk.norm).filter(Boolean).slice(-3) }), 'light'), o = TalkAi.read(r.r, q.ctx || {}); return { order: o, ms: r.ms, card: r.by === 'gpu' ? r.card || 'видеокарта' : '' }; };
 // ---------- беседа (chat-ai.js) и память помощника (mem-file.js): считает и помнит этот компьютер, телефон спрашивает по той же связи ----------
-const mem = require('./mem-file.js').create({ root: path.join(app.getPath('userData'), 'pamyat'), changed: () => tellSay({ ev: 'mem' }) });
+const mem = require('./mem-file.js').create({ root: path.join(app.getPath('userData'), 'pamyat'), changed: () => { tellSay({ ev: 'mem' }); aheadBase(); } });
+// частые ответы готовятся заранее; то, что настроено показывать только на экране (notice.js), готовить незачем
+let ahead0; function aheadBase() { if (ahead0 === undefined) return; const r = require('./notice.js').rulesOf(mem.get()), off = (g) => !!r[g] && r[g].v === 'mute', k = [off('done'), off('where')].join(); if (k === ahead0) return; ahead0 = k; speech.common('base', Talk.phrases(null, { done: off('done'), where: off('where') }).concat(ChatAi.common())); }
 const memOp = (a) => { const r = a ? mem.op(a) : { mem: mem.get() }; return { mem: r.mem, item: r.item || null, same: !!r.same }; };
 async function chat(q) {
   q = q || {}; const c = ChatAi.norm(q.cfg), text = String(q.text || '').slice(0, 500), hist = (Array.isArray(q.hist) ? q.hist : []).slice(-6).filter((h) => h && typeof h.q === 'string' && typeof h.a === 'string'), care = !!q.care; if (!text.trim()) throw new Error('Пустая фраза');
@@ -293,7 +295,7 @@ cmd.voice = async (w, what, a) => {
   if (what === 'think') return smart(a || {}); if (what === 'file' && process.env.SVET_TEST) { await vInit(); return vAsk({ cmd: 'file', x: a }); } throw new Error('?');
 };
 ipcMain.on('svet:voiceAudio', (e, x) => { if (mine(e) && x instanceof Float32Array && x.length <= 16000) vPost({ cmd: 'audio', x }); });
-app.whenReady().then(() => { link.start(); setTimeout(() => speech.common('base', Talk.phrases().concat(ChatAi.common())), 60000); }); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
+app.whenReady().then(() => { link.start(); setTimeout(() => { ahead0 = null; aheadBase(); }, 60000); }); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
 app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); speech.dispose(); llm.dispose(); link.stop(); jobs.stop(); using.watch(false); back.dispose(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;
