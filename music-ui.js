@@ -37,7 +37,7 @@
     let cur = null;       // {key, t, score, open, preset}
     let live = null;      // {engine, L, preset} — звук компьютера
     let amb = null;       // {open, preset, calm, t0} — свет без музыки (ambient.js)
-    let solo = null, mute = {}, calOn = false, seekHold = false, parts = null; // parts — части ленты и волны (parts-ui.js)
+    let solo = null, mute = {}, calOn = false, seekHold = false, parts = null; // parts — части ленты (parts-ui.js)
 
     // ---------- звук: два проигрывателя (плавный переход) через Web Audio — ради задержки вывода и громкости ----------
     let ctx = null; const decks = ['audA', 'audB'].map((id) => ({ a: $(id), url: '', g: null })); let dk = 0, hall = null; const quiet = { mic: 1, say: 1 };
@@ -553,7 +553,7 @@
     const clean = (n) => String(n || '').replace(/\.[a-z0-9]{2,5}$/i, ''), hasMusic = () => !amb && (playing() || !!live);
     function lookNow() {
       const P = curPreset(), id = amb ? ambSet().id : live ? lib.common : cur ? setId() : lib.common; let c = null; if (P) { if (P.palette === 'custom') c = P.colors; else if (P.palette === 'auto') { const l = cur && cur.open && !amb && !live ? Fx.autoPalettes(cur.open) : ['neon'], q = cur && cur.open ? cur.open.parts[Math.max(0, cur.open.partAt(clock.heard()))] : null; c = (Colors.READY[l[(q ? q.label.charCodeAt(0) - 65 : 0) % l.length]] || {}).c; } else c = (Colors.READY[P.palette] || {}).c; }
-      return { colors: c && c.length === 5 && c.every(Colors.hex) ? c.slice() : Colors.READY.gold.c.slice(), scene: Talk.SCENES[id] ? id : amb ? 'a-glow' : 'uni', bri: P ? P.simple.bri : 100, speed: P ? 100 - P.simple.calm : 40, melody: P ? P.simple.melody : 50, music: hasMusic() };
+      return { colors: c && c.length === 5 && c.every(Colors.hex) ? c.slice() : Colors.READY.gold.c.slice(), scene: Talk.SCENES[id] ? id : amb ? 'a-glow' : 'uni', bri: P ? P.simple.bri : 100, speed: P ? 100 - P.simple.calm : 40, id: id || 'auto', melody: P ? P.simple.melody : 50, music: hasMusic() };
     }
     // громкость трека голосом: плавно, за полсекунды; посреди перехода между треками — после него
     function setVol(v) { UI.vol = Math.min(100, Math.max(0, Math.round(v))); saveUI(); $('vol').value = UI.vol; if (ctx && !xf) decks.forEach((d) => { d.g.gain.cancelScheduledValues(0); d.g.gain.setTargetAtTime(UI.vol / 100, ctx.currentTime, 0.17); }); }
@@ -572,13 +572,19 @@
       }
       if (!show.wanted) light(true); return null;
     }
+    // приказ голосом: где сменился свет. Место не названо — вся лента, кроме частей; «всю ленту сделай…» — части убираются; части закрыли всё — тоже, иначе просьбы не было бы видно. own — свет выбрала беседа сама: под частями его не видно — не менять
+    function lookAll(o2) {
+      const full = parts.full(), only = !['colors', 'scene', 'mode', 'set', 'add', 'drop', 'shift', 'melody', 'name'].some((k) => o2[k]) && o2.music == null, all = o2.all || full; if (o2.own && full) return { skip: true };
+      const s = parts.snap(), some = s.cfg.on && s.cfg.list.some((p) => p.on), off = all && some && !only; if (off) parts.clear(); const r = runLook(o2); if (r) { if (off) parts.back(s); return r; }
+      if (all && some && only) { parts.dim(o2); return { where: 'на всей ленте, вместе с частями', touched: true }; } return { where: 'на всей ленте' + (off ? ', части убрала' : parts.shown() ? ', кроме частей' : ''), touched: off };
+    }
     parts = root.PartsUi.create({ store, show, over, layers, fleet, lib, colorSets, dialog, tip, changed: awake, goPlay: () => go('play'), time: () => (live ? live.t : amb ? ambT() : clock.heard()),
       music: () => (live ? { score: live.L.score, t: live.t } : !amb && !calOn && cur && cur.open && playing() ? { score: cur.open, t: lightAt() } : null),
       base: () => (amb || (show.wanted && (live || cur)) ? '«' + modeName() + '»' : show.wanted ? 'темно' : 'что включено на пульте') });
     const voiceApi = {
       ctx: () => ({ ...parts.state(), music: hasMusic(), lists: (lib.lists || []).map((l) => l.name), modes: [{ id: 'auto', name: 'Режиссёр' }].concat(lib.presets().map((p) => ({ id: p.id, name: p.name })), Ambient.LIST.map((p) => ({ id: p.id, name: p.name }))), sets: colorSets.list().map((s) => ({ id: s.id, name: s.name })), tracks: lib.tracks.map((t) => clean(t.name)), look: lookNow(), vol: UI.vol, track: cur && playing() ? clean((lib.track(cur.key) || {}).name) : '' }),
       async run(o2) {
-        const d = o2.do; if (d === 'look') return runLook(o2); if (d === 'mode') return modeOrder(o2); if (d === 'part' || d === 'wave') return parts.order(o2);
+        const d = o2.do; if (d === 'look') return lookAll(o2); if (d === 'mode') return modeOrder(o2); if (d === 'part' || d === 'wave') return parts.order(o2);
         if (d === 'on') { if (show.wanted) return { say: 'Свет уже включён' }; if (hasMusic() || (cur && playing())) light(true); else startAmb(); return null; }
         if (d === 'off') { if (amb) stopAmb(true); await blast('off', true); return { say: 'Погасила свет' }; }
         if (d === 'vol') { if (live) return { bad: 'Сейчас слышен звук другой программы — его громкость меняется в Windows.' }; const was = UI.vol; setVol(o2.to != null ? o2.to : was + o2.by); return UI.vol === was ? { say: was >= 100 ? 'Громче музыку уже не сделать.' : was <= 0 ? 'Музыка и так без звука.' : 'Громкость музыки и так ' + was + ' %.' } : { say: o2.to != null ? Talk.speak({ do: 'vol', to: UI.vol }) : Talk.speak(o2), show: 'Музыка ' + (UI.vol > was ? 'громче' : 'тише') + ': ' + was + ' → ' + UI.vol + ' %' }; }
@@ -590,8 +596,9 @@
         return { bad: 'Не поняла — свет не меняю.' };
       },
       vol(v) { if (v != null) setVol(v); return UI.vol; },
-      snap: () => ({ tune: LS.get('music.commonTune', {}), mode: lib.common, amb: LS.get('music.amb', {}), on: !!amb, light: show.wanted, key: cur ? cur.key : '', sett: cur ? JSON.parse(JSON.stringify(lib.sett(cur.key) || null)) : null }),
-      back(s) { LS.set('music.amb', s.amb); lib.common = s.mode; setCommon('commonTune', s.tune); if (s.key && lib.track(s.key)) lib.setSett(s.key, s.sett); if (s.on) { if (amb) { amb.calm = -1; refresh(); } else startAmb(); } else if (amb) stopAmb(true); refresh(); if (show.wanted !== s.light) light(s.light); },
+      snap: () => ({ parts: parts.snap(), tune: LS.get('music.commonTune', {}), mode: lib.common, amb: LS.get('music.amb', {}), on: !!amb, light: show.wanted, key: cur ? cur.key : '', sett: cur ? JSON.parse(JSON.stringify(lib.sett(cur.key) || null)) : null }),
+      // части — тоже, если их меняла сама просьба (all); иначе только показать снова, если их спрятал выключенный свет
+      back(s, all) { const em = parts.alarmed() === 'light'; /* горит аварийный свет: вернуть настройки, но не гасить его */ LS.set('music.amb', s.amb); lib.common = s.mode; setCommon('commonTune', s.tune); if (s.key && lib.track(s.key)) lib.setSett(s.key, s.sett); if (s.on) { if (amb) { amb.calm = -1; refresh(); } else if (!em) startAmb(); } else if (amb) stopAmb(true); refresh(); if (show.wanted !== s.light && !(em && s.light)) light(s.light); if (s.parts) parts.back(s.parts, !all); },
       save(name) { const P = curPreset(); if (!P || !name) return ''; const l = lib.presets().map((p) => p.name); let n = name, k = 2; while (l.includes(n)) n = name + ' ' + k++; const x = lookNow(), p = lib.savePreset(Object.assign({}, JSON.parse(JSON.stringify(P)), { id: 'my-' + Date.now().toString(36), name: n, note: 'мой режим', palette: 'custom', colors: x.colors, pid: '' }, amb ? { amb: true } : {})); if (amb) { ambPut({ id: p.id, simple: {}, palette: '', colors: null, pid: '' }); refresh(); } else chooseSet(p.id); return n; },
       // тише, пока слушаем (да/нет) или пока говорит помощник (0…1, мс): побеждает тот, кому нужнее тишина
       duck(v, ms) { quiet[typeof v === 'number' ? 'say' : 'mic'] = typeof v === 'number' ? v : v ? 0.15 : 1; if (hall) { hall.gain.cancelScheduledValues(0); hall.gain.setTargetAtTime(Math.min(quiet.say, quiet.mic), ctx.currentTime, (ms || 240) / 3000); } },

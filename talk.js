@@ -5,14 +5,14 @@
  * Приказ (order):
  *   {do: 'look', …}        новый вид; меняется только то, что названо:
  *       colors ['#RRGGBB'…] до пяти, scene (SCENES), music true/false (под музыку / без неё), bri 5–100, speed 0–100, melody 0–100,
- *       briBy, speedBy — насколько прибавить; shift 'warm'|'cool'|'soft'|'vivid'; add, drop — добавить / убрать цвет; mode, set — свой режим и набор по имени; name — подпись
+ *       briBy, speedBy — насколько прибавить; shift 'warm'|'cool'|'soft'|'vivid'; add, drop — добавить / убрать цвет; mode, set — свой режим и набор по имени; name — подпись; all — «всю ленту сделай…»: части убрать
  *   {do: 'on'|'off'|'next'|'prev'|'play'|'pause'|'undo'|'other'}, {do: 'save', name}, {do: 'mode', act: 'del' | 'ren', name, to} — удалить или переименовать свой режим (name пустое — тот, что сейчас), {do: 'list', name}, {do: 'track', name}, {do: 'none'}
  *   {do: 'ear'} — «не слушай»: выключить постоянное слушание
  *   {do: 'part', …}, {do: 'wave', …} — части ленты и бегущие волны (part-talk.js)
  *   {do: 'vol', to | by} — громкость трека; {do: 'set', key, to | by | on, from} — настройка голосом (KEYS); {do: 'mem', act: 'add'|'drop'|'clear'|'show', text} — память помощника
  *
  * chatty(текст) → похоже на разговор, а не на приказ («мне грустно», «как дела»)
- * parse(текст, {music, lists, modes, sets, tracks}) → {order, sure, left} — sure: понято всё до слова, умную модель спрашивать незачем
+ * parse(текст, {music, lists, modes, sets, tracks}) → {order, sure, left, place, all} — sure: понято всё до слова, умную модель спрашивать незачем; place — места на ленте из фразы, понятой не вся ([место…] | 'many', part-talk.js); all — сказано «вся лента»
  * other(приказ, прежние, {music}) → заметно иной приказ; norm(приказ) → проверенный или null (ответ умной модели разбирает talk-ai.js)
  */
 (function (root) {
@@ -51,7 +51,7 @@
 =лето =летом летн =луг =лугу =поле полян =трава =траве =травы|Лето|салатовый,жёлтый,голубой,оранжевый/a-glow/90/30;зелёный,лимонный,лазурный/a-waves/85/35
 весн цветущ сакур цветы цветок цветов цветами букет сад саду|Весна|розовый,нежно-розовый,салатовый,белый/a-glow/75/25;мятный,розовый,лимонный/a-stars/70/30;сиреневый,салатовый,нежно-розовый/a-waves/70/25
 осен листопад|Осень|оранжевый,бордовый,золотой,коричневый/a-glow/65/25;янтарный,красный,оливковый/a-waves/60/25;коричневый,оранжевый,жёлтый/a-stars/60/30
-зим снег снеж метел вьюг мороз =лед =льде =льда =льды ледян арктик север|Зима|голубой,холодный белый,лазурный/a-stars/65/25;белый,синий,бирюзовый/a-glow/70/20;холодный белый,сиреневый,голубой/a-waves/60/25
+зим снег снеж метел вьюг мороз =лед =льде =льда =льды =льдом ледян арктик север|Зима|голубой,холодный белый,лазурный/a-stars/65/25;белый,синий,бирюзовый/a-glow/70/20;холодный белый,сиреневый,голубой/a-waves/60/25
 =море =моря =морем морск =морю океан прибо|Море|синий,бирюзовый,голубой/a-waves/65/30;тёмно-синий,лазурный,мятный/a-glow/55/20;бирюзовый,индиго,холодный белый/a-lines/65/30
 пляж курорт|Пляж|лазурный,бирюзовый,золотой,персиковый/a-waves/90/30;голубой,жёлтый,коралловый/a-glow/85/25
 подводн аквариум глубин|Под водой|тёмно-синий,бирюзовый,лазурный,изумрудный/a-glow/50/20;синий,мятный,фиолетовый/a-waves/50/25
@@ -63,12 +63,12 @@
 =вечер =вечера =вечером =вечеру вечерн|Вечер|янтарный,коралловый,сиреневый/a-glow/45/18;оранжевый,бордовый,тёплый белый/a-breathe/40/15
 ноч|Ночь|тёмно-синий,индиго,сиреневый/a-stars/30/15;синий,тёмно-фиолетовый,голубой/a-glow/25/12
 солн =день дневн полдень полдн|Солнце|жёлтый,тёплый белый,золотой/a-glow/95/20;лимонный,голубой,белый/a-glow/95/20
-=небо =небе =неба облак|Небо|голубой,белый,лазурный/a-glow/80/18;лазурный,нежно-розовый,холодный белый/a-waves/75/20
+=небо =небе =неба =небом облак|Небо|голубой,белый,лазурный/a-glow/80/18;лазурный,нежно-розовый,холодный белый/a-waves/75/20
 звезд созвезд|Звёзды|белый,голубой,индиго/a-stars/55/20;холодный белый,сиреневый,тёмно-синий/a-stars/50/15
 космос косми галакт вселенн планет|Космос|индиго,фиолетовый,бирюзовый,розовый/a-stars/55/25;тёмно-фиолетовый,фуксия,синий/a-glow/50/20;синий,белый,пурпурный/a-lines/60/35
 =луна =луны =луной лунн|Луна|холодный белый,голубой,тёмно-синий/a-breathe/35/12;белый,индиго,сиреневый/a-glow/35/15
 сияни аврор полярн|Северное сияние|изумрудный,бирюзовый,фиолетовый/a-waves/65/25;мятный,синий,пурпурный/a-glow/60/20
-=огонь =огня огнен =огне костер костр камин|Огонь|оранжевый,красный,янтарный/a-fire/70/45;красный,золотой,бордовый/a-fire/75/55;янтарный,коралловый,коричневый/a-fire/55/35
+=огонь =огня огнен =огне =огнем =огню костер костр камин|Огонь|оранжевый,красный,янтарный/a-fire/70/45;красный,золотой,бордовый/a-fire/75/55;янтарный,коралловый,коричневый/a-fire/55/35
 свеч|Свечи|янтарный,оранжевый,тёплый белый/a-fire/35/28;золотой,персиковый/a-breathe/30/20
 вулкан =лава =лавы =лавой =лаву =лаве магм =ад =аду адск|Лава|красный,оранжевый,бордовый/a-fire/85/50;алый,янтарный,коричневый/a-waves/80/40
 пустын песок песч =песка =песке сафари египет|Пустыня|золотой,персиковый,оранжевый/a-glow/80/18;янтарный,коричневый,жёлтый/a-waves/75/22
@@ -181,11 +181,13 @@
   }
   // разговор, а не приказ: о себе, о чувствах, вопрос — и без просьбы в начале
   const FEEL = /^(я|мне|меня|мной|у меня|мой|моя|мое|мои|ты|тебе|тебя|мы|нам|он|она|они|сегодня|вчера|завтра|привет|здравствуй|доброе|добрый|доброй|спокойной|спасибо|пока|как дела|как ты|как думаешь|почему|зачем|кто|что|когда|где|куда|сколько|расскажи|скажи|представь|грустно|скучно|страшно|устала|устал|одиноко|тревожно|обидно|больно|плохо|весело|счастлив[а-я]*|эх|ох|ах|ура|увы)( |$)/, ORDER = /^(сделай|включи|включай|поставь|ставь|давай|хочу|пусть|добавь|убери|выключи|погаси|вруби|устрой|покажи|переключи|запусти|верни|отмени|сохрани|мне (бы |нужен |нужно |хочется )|хотелось бы|можно)( |$)?/;
+  // о свете ли просьба: сказано прямо — «сделай», «свет», «цвет»; иначе свет в разговоре помощник выбирает сам
+  const asks = (t) => { const l = words(t).join(' '); return ORDER.test(l) || / (свет[а-я]*|лент[а-я]*|цвет[а-я]*|подсветк[а-я]*|ярче|темнее|зажги|гори|горит) /.test(' ' + l + ' '); };
   const chatty = (t) => { const l = words(t).join(' '); return FEEL.test(l) && !ORDER.test(l) && !/^что (то|нибудь) /.test(l); };
 
   function parse(text, ctx) {
-    ctx = ctx || {}; const w = words(text), used = new Array(w.length).fill(false), has = (l) => { const s = l.split(' '); let r = false; w.forEach((x, i) => { if (!used[i] && any(x, s)) { used[i] = true; r = true; } }); return r; }, seen = (l) => w.some((x) => any(x, l.split(' '))), line = w.join(' '), say = (re) => { const m = re.exec(line); if (!m) return null; const a = line.slice(0, m.index).split(' ').filter(Boolean).length, n = m[0].trim().split(' ').length; for (let i = a; i < a + n; i++) used[i] = true; return m; };
-    const done = (o, sure) => { const left = w.filter((x, i) => !used[i] && !STOP.has(x)); return { order: norm(o) || { do: 'none' }, sure: sure == null ? !left.length : sure, left }; }, orig = String(text || '').trim().replace(/[.!?…\s]+$/, '');
+    ctx = ctx || {}; let whole = false, spot = null; const w = words(text), used = new Array(w.length).fill(false), has = (l) => { const s = l.split(' '); let r = false; w.forEach((x, i) => { if (!used[i] && any(x, s)) { used[i] = true; r = true; } }); return r; }, seen = (l) => w.some((x) => any(x, l.split(' '))), line = w.join(' '), say = (re) => { const m = re.exec(line); if (!m) return null; const a = line.slice(0, m.index).split(' ').filter(Boolean).length, n = m[0].trim().split(' ').length; for (let i = a; i < a + n; i++) used[i] = true; return m; };
+    const done = (o, sure) => { const left = w.filter((x, i) => !used[i] && !STOP.has(x)), r = { order: norm(o) || { do: 'none' }, sure: sure == null ? !left.length : sure, left }; if (whole) { r.all = true; if (r.order.do === 'look') r.order.all = true; } else if (spot && /^(look|none)$/.test(r.order.do)) { r.place = spot; r.sure = false; } return r; }, orig = String(text || '').trim().replace(/[.!?…\s]+$/, '');
     if (!w.length) return done({ do: 'none' }, true);
     const tail = (re) => { const m = re.exec(orig); return m ? m[1].trim().replace(/^[«"“„]+|[»"”]+$/g, '') : ''; };
     if (/^((пожалуйста|все|больше|ладно) )*(не слушай|не подслушивай|перестань (меня )?(слушать|подслушивать)|хватит (меня )?(слушать|подслушивать)|(выключи|отключи|закрой) (свой )?микрофон)( меня| больше| пожалуйста| сейчас)*$/.test(line)) return done({ do: 'ear' }, true); // выключить постоянное слушание; включить голосом нельзя
@@ -198,7 +200,7 @@
       const x = new RegExp('^\\s*' + V + '(?:удали(?:ть)?|сотри|стереть|уничтожь)\\s+' + M + '(?:\\s+(?:под названием\\s+|с названием\\s+)?(.+?))?(?:,?\\s+пожалуйста)?$', 'i').exec(orig); if (x) return done({ do: 'mode', act: 'del', name: x[2] ? the(x[2]) : '', now: !!x[1] }, true);
       const y = new RegExp('^\\s*' + V + '(?:переименуй|переименовать|назови|переназови)\\s+' + M + '(?:\\s+(.+))?$', 'i').exec(orig);
       if (y) { const cut = [], re = /(?:^|\s)(?:в|на|как)\s+/gi, t = y[2] || ''; let k; while ((k = re.exec(t))) { cut.push([t.slice(0, k.index).trim(), t.slice(re.lastIndex).trim()]); re.lastIndex = k.index + 1; } const good = cut.filter((c) => c[1]), exact = good.filter((c) => c[0] && names.some((n) => words(n).join(' ') === words(c[0]).join(' '))), hit2 = exact[exact.length - 1] /* «Вечер в лесу» раньше, чем «Вечер» */ || good.find((c) => c[0] && same(names, c[0])) || good[0], bare = (s) => { s = s.replace(/^[«"“„]+|[»"”]+$/g, '').trim(); return s.charAt(0).toUpperCase() + s.slice(1); }; return done({ do: 'mode', act: 'ren', name: hit2 ? (hit2[0] ? the(hit2[0]) : '') : the(t), to: hit2 ? bare(hit2[1]) : '', now: !!y[1] || !!(hit2 && !hit2[0]) }, true); } }
-    { const q = lamp(line, w, ctx) || (PartTalk && !ctx.noParts && !chatty(text) && PartTalk.parse(w, ctx, Talk)) || tune(line, w, ctx); if (q) return done(q, true); }
+    { const q = lamp(line, w, ctx) || (PartTalk && !ctx.noParts && !chatty(text) && PartTalk.parse(w, ctx, Talk, orig)) || tune(line, w, ctx); if (q) return done(q, true); }
     // ---------- сохранить, отменить, другой вариант ----------
     if (/^(сохрани|запомни|запиши)/.test(line)) { const n = tail(/(?:под названием|под именем|с названием|с именем|назови(?: его| её| ее)?|назвав|как)\s+(.+)$/i); return done({ do: 'save', name: n }, true); }
     if (/^(отмен|верни (все )?(как|назад|обратно)|верни$|как было|сделай как было|назад$|убери это|нет верни)/.test(line)) return done({ do: 'undo' }, true);
@@ -212,6 +214,8 @@
     if (/^(играй|продолж|поехали$|включи (музык|песн|трек|звук)[а-я]*$|запусти (музык|песн|трек)[а-я]*$|включай (музык|песн)[а-я]*$|сними с паузы)/.test(line)) return done({ do: 'play' }, true);
     m = /(?:включи|поставь|запусти|найди) (?:песн|трек|композици|мелоди)[а-я]* (.+)$/.exec(line); if (m) { const n = match(ctx.tracks, m[1]); if (n) return done({ do: 'track', name: n }, true); }
 
+    // ---------- где: вся лента названа прямо или место есть, а остальное понято не всё ----------
+    if (say(/(^| )((на|по|во) )?(вся|всю|всей|весь) (длин[а-я]* )?лент[а-я]*( целиком| полностью)?(?= |$)/) || say(/(^| )лент[а-я]* (целиком|полностью|вся|всю)(?= |$)/) || say(/(^| )(везде|повсюду)(?= |$)/)) whole = true; else if (PartTalk && !ctx.noParts) spot = PartTalk.spot(w, ctx, chatty(text));
     // ---------- приметы вида ----------
     const o = { do: 'look' }, off = /^(все )?(выключ|погас|гаси|туши|потуш|отключ|выруб|вырубай|погаси)/.test(line) || /(свет|ленту|все) (выключи|погаси)/.test(line);
     const calmDown = say(/(убери|без|не надо|хватит|меньше|отключи|выключи|не нужны?) (эт[а-я]+ )?(миган|вспыш|строб|мельтеш|мерцан|морган|молни)[а-я]*/) || say(/(не (мига|морга|мельтеш|мерца)[а-я]*)/) || say(/(хватит|перестань|прекрати|пусть не) (мига|морга|мельтеш|мерца)[а-я]*/);
@@ -285,9 +289,9 @@
     if (o.do === 'set') { if (!KEYS.includes(o.key)) return null; r.key = o.key; if (o.key === 'who' || o.key === 'char') { if (!/^(f|m|mem|dark|warm|witty|own)$/.test(o.to)) return null; r.to = o.to; return r; } if (o.key === 'brain') { if (!/^(fast|best)$/.test(o.to)) return null; r.to = o.to; return r; } if (['lampview', 'lampwhere', 'lampcol'].includes(o.key)) { const t = String(o.to || ''); if (!(o.key === 'lampview' ? /^(center|waves|twinkle|flash|column|edges|breathe|string)$/ : o.key === 'lampwhere' ? /^(auto|all|start|mid|end)$/ : /^(mood|#[0-9a-f]{6})$/i).test(t)) return null; r.to = t; return r; } if (o.key === 'lamplate') { n('by', -500, 500); return r.by ? r : null; } if (typeof o.on === 'boolean') r.on = o.on; n('from', 1, 999); if (o.key === 'pitch') { if (isFinite(o.to) && o.to != null) r.to = clamp(+o.to, -24, 24); if (o.by) r.by = clamp(+o.by, -24, 24); } else { n('to', 0, 999); n('by', -200, 200); } return Object.keys(r).length > 2 ? r : null; }
     if (o.do !== 'look') return r;
     cl('colors', 5); cl('add', 3); cl('drop', 3); if (SCENES[o.scene]) r.scene = o.scene; if (typeof o.music === 'boolean') r.music = o.music;
-    n('bri', 5, 100); n('speed', 0, 100); n('melody', 0, 100); n('briBy', -90, 90); n('speedBy', -90, 90); if (['warm', 'cool', 'soft', 'vivid'].includes(o.shift)) r.shift = o.shift; str('name'); str('mode', 60); str('set', 60); str('theme'); n('variant', 0, 99); if (Array.isArray(o.said)) r.said = o.said.filter((k) => ['colors', 'bri', 'speed', 'scene'].includes(k));
+    n('bri', 5, 100); n('speed', 0, 100); n('melody', 0, 100); n('briBy', -90, 90); n('speedBy', -90, 90); if (['warm', 'cool', 'soft', 'vivid'].includes(o.shift)) r.shift = o.shift; str('name'); str('mode', 60); str('set', 60); str('theme'); n('variant', 0, 99); if (Array.isArray(o.said)) r.said = o.said.filter((k) => ['colors', 'bri', 'speed', 'scene'].includes(k)); if (o.all) r.all = true;
     if (r.scene && r.music === false && isMusic(r.scene)) delete r.scene; if (r.scene && r.music === true && !isMusic(r.scene)) delete r.scene; // вид не из той половины — выберет программа
-    return Object.keys(r).some((k) => !['do', 'name', 'theme', 'variant', 'said'].includes(k)) ? r : null;
+    return Object.keys(r).some((k) => !['do', 'name', 'theme', 'variant', 'said', 'all'].includes(k)) ? r : null;
   }
   // ---------- цвета ----------
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), hx = (a) => '#' + a.map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('').toUpperCase(), mix = (a, b, k) => { const x = rgb(a), y = rgb(b); return hx(x.map((v, i) => v + (y[i] - v) * k)); };
@@ -340,9 +344,11 @@
     const p = [], c = o.colors ? uniq(o.colors) : []; if (c.length) p.push((c.length > 1 ? 'цвета: ' : 'цвет — ') + and(c)); if (o.add) p.push('добавляю ' + and(uniq(o.add))); if (o.drop) p.push('убираю ' + and(uniq(o.drop))); if (o.shift) p.push({ warm: 'теплее', cool: 'холоднее', soft: 'нежнее', vivid: 'насыщеннее' }[o.shift]); if (o.scene) p.push('режим «' + SCENES[o.scene][0] + '»'); else if (o.music != null) p.push(o.music ? 'под музыку' : 'без музыки');
     if (o.bri != null) p.push('яркость ' + o.bri + ' %'); if (o.briBy) p.push(o.briBy > 0 ? 'ярче' : 'темнее'); if (o.speed != null) p.push(o.speed < 30 ? 'медленно' : o.speed > 65 ? 'быстро' : 'не спеша'); if (o.speedBy) p.push(o.speedBy > 0 ? 'быстрее' : 'медленнее'); const s = p.join(', '); return up(/^(ярче|темнее|быстрее|медленнее|теплее|холоднее|нежнее|насыщеннее|медленно|быстро|не спеша)/.test(s) ? 'делаю ' + s : s || 'готово') + '.';
   }
+  // где сменился свет — вслух, отдельным предложением: [после короткого ответа, после беседы]
+  const WHERE = ['на всей ленте', 'на всей ленте, кроме частей', 'на всей ленте, части убрала', 'на всей ленте, вместе с частями'], whereSay = (t) => [t.charAt(0).toUpperCase() + t.slice(1) + '.', 'Свет — ' + t + '.'];
   // частые ответы — их голос готовит заранее (windows/say.js); names — свои режимы
-  const phrases = (names) => { const l = ['on', 'off', 'next', 'prev', 'play', 'pause', 'undo', 'other', 'none'].map((d) => speak({ do: d })), look = (x) => l.push(speak(Object.assign({ do: 'look' }, x))); [1, -1].forEach((v) => { look({ briBy: v }); look({ speedBy: v }); }); ['warm', 'cool', 'soft', 'vivid'].forEach((v) => look({ shift: v })); Object.keys(SCENES).forEach((k) => look({ scene: k })); (names || []).forEach((n) => l.push('Режим «' + n + '».')); T.forEach((t) => look({ name: t.name })); Object.keys(COLORS).forEach((k) => look({ colors: [COLORS[k][0]] })); for (let b = 10; b <= 100; b += 10) look({ bri: b }); [1, -1].forEach((v) => l.push(speak({ do: 'vol', by: v }))); l.push('Запомнила.', 'Это я уже помню.', 'Забыла всё.', 'Показываю речь на ленте.', 'Речь на ленте больше не показываю.'); return l.filter((x, i) => l.indexOf(x) === i); };
-  const Talk = { KEYS, chatty, nums, COLORS, SCENES, THEMES: T, DO, parse, norm, other, apply, roles, shift, family, differs, tell, speak, phrases, nameOf, hexOf, isMusic, match, words };
+  const phrases = (names) => { const l = ['on', 'off', 'next', 'prev', 'play', 'pause', 'undo', 'other', 'none'].map((d) => speak({ do: d })), look = (x) => l.push(speak(Object.assign({ do: 'look' }, x))); [1, -1].forEach((v) => { look({ briBy: v }); look({ speedBy: v }); }); ['warm', 'cool', 'soft', 'vivid'].forEach((v) => look({ shift: v })); Object.keys(SCENES).forEach((k) => look({ scene: k })); (names || []).forEach((n) => l.push('Режим «' + n + '».')); T.forEach((t) => look({ name: t.name })); Object.keys(COLORS).forEach((k) => look({ colors: [COLORS[k][0]] })); for (let b = 10; b <= 100; b += 10) look({ bri: b }); [1, -1].forEach((v) => l.push(speak({ do: 'vol', by: v }))); l.push('Запомнила.', 'Это я уже помню.', 'Забыла всё.', 'Показываю речь на ленте.', 'Речь на ленте больше не показываю.', ...WHERE.flatMap((x) => whereSay(x))); return l.filter((x, i) => l.indexOf(x) === i); };
+  const Talk = { KEYS, chatty, asks, nums, COLORS, SCENES, THEMES: T, DO, parse, norm, other, apply, roles, shift, family, differs, tell, speak, whereSay, phrases, nameOf, hexOf, isMusic, match, same, words };
   if (typeof module !== 'undefined' && module.exports) module.exports = Talk;
   else root.Talk = Talk;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

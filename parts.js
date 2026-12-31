@@ -1,14 +1,15 @@
 /*
- * parts.js — части ленты и бегущие волны: у каждой части (или отдельных светодиодов) свой свет и свои ограничения, волны бегут поверх всего. Без DOM и сети.
+ * parts.js — части ленты: у каждой части (или отдельных светодиодов, или всей ленты) свой свет и свои ограничения. Без DOM и сети.
  * Подключение: после score.js, fx.js, presets.js, director.js, ambient.js; window.Parts / require('./parts.js').
  *
  * Часть: {id, name, on, leds: [[с, до)…] — номера с нуля из n светодиодов (лента другой длины — место то же по доле), n, kind (KINDS), set — режим для «под музыку» или вид для «без музыки»,
- *   col: {palette, colors, pid} — цвета (пусто — как у режима), c — цвет для «Один цвет», bri 5…100, speed 0…100 | null — как у вида, hear [HEAR…] — что слушать (пусто — всё), soft — без вспышек, rev — с конца}
- * Волна: {id, name, on, every, dur — секунды, len — % места, c — цвет, tail — цвет хвоста, share — сколько волны занимает хвост, %, dir (DIRS), where: 'all' | номер части, bri}
- * Настройки: {on, list: [часть…], waves: [волна…]}. Кто ниже в списке — лежит поверх; волны — поверх частей; речь помощника (voicelight.js) — поверх волн.
+ *   col: {palette, colors, pid} — цвета (пусто — как у режима), c — цвет для «Один цвет», bri 5…100, speed 0…100 | null — как у вида, hear [HEAR…] — что слушать (пусто — всё), soft — без вспышек, rev — с конца;
+ *   для «бегущего света»: every — раз в сколько секунд, dur — за сколько пробегает, len — длина, % места, c — цвет, tail — цвет хвоста, share — сколько занимает хвост, %, dir (DIRS)}
+ * Настройки: {on, list: [часть…]}; прежний список waves (до Свет-21) norm() сам превращает в части. Кто ниже в списке — лежит поверх; речь помощника (voicelight.js) — поверх частей.
+ * normSets([{id, name, list}]) — наборы частей под именем; paces(части) — как часто бегущие бегут на самом деле: вместе не чаще трёх раз в секунду.
  *
  * createParts({now(), music() → {score, t} | null — что играет и какое место должно быть видно, preset(часть, score) → набор fx.js, color(часть) → {palette, colors} | null, changed(why)}) →
- *   layers — два слоя для overlay.js; set(настройки), cfg; run(да / нет, почему) — показывать или остановлено; mark(id, мс) — подсветить края части; feed(дорожка, событие) — живой звук; touch() — режимы или наборы цветов поменялись снаружи; restart(id) — пустить волну сейчас
+ *   layers — два слоя для overlay.js; set(настройки), cfg; run(да / нет, почему) — показывать или остановлено; mark(id, мс) — подсветить края части; feed(дорожка, событие) — живой звук; touch() — режимы или наборы цветов поменялись снаружи; restart(id) — пустить бегущий свет сейчас
  * parseLeds('1–74, 100, 1–222 через 10', n) → куски или null; tellLeds(куски) → то же словами; rest(части, n) — всё, что не занято
  */
 (function (root) {
@@ -16,10 +17,10 @@
   const req = typeof require === 'function' ? require : null;
   const Fx = root.Fx || (req ? req('./fx.js') : null), Score = root.Score || (req ? req('./score.js') : null), Presets = root.Presets || (req ? req('./presets.js') : null), Director = root.Director || (req ? req('./director.js') : null), Ambient = root.Ambient || (req ? req('./ambient.js') : null);
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c || '')), ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
-  const KINDS = { music: ['Под музыку', 'свой режим, отзывается на музыку'], amb: ['Без музыки', 'светит сама, музыку не слышит'], color: ['Один цвет', 'ровный свет, не движется'], same: ['Как вся лента', 'только своя яркость'], dark: ['Темно', 'не горит никогда'] };
+  const KINDS = { music: ['Под музыку', 'свой режим, отзывается на музыку'], amb: ['Без музыки', 'светит сама, музыку не слышит'], color: ['Один цвет', 'ровный свет, не движется'], run: ['Бегущий свет', 'цвет пробегает по этому месту и повторяется; между проходами видно то, что под ним'], same: ['Как вся лента', 'только своя яркость'], dark: ['Темно', 'не горит никогда'] };
   const HEAR = { drums: ['Барабаны', ['kick', 'snare', 'hat', 'cym', 'tom', 'crash', 'fill']], bass: ['Бас', ['bass']], lead: ['Мелодия', ['lead', 'chord']], vocal: ['Голос', ['vocal']] };
   const DIRS = { fwd: 'Вперёд', back: 'Назад', alt: 'Туда и обратно', out: 'От середины', in: 'К середине' };
-  const LIMIT = { parts: 24, waves: 8, ranges: 300 }, FADE = 700;
+  const LIMIT = { parts: 32, ranges: 300, sets: 20, rate: 3 }, FADE = 700;
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
   // ---------- светодиоды: куски и запись словами ----------
@@ -54,13 +55,27 @@
   function normPart(x, i) {
     x = x && typeof x === 'object' ? x : {}; const n = Math.round(num(x.n, 1, 20000, 100)); let leds = tidy(x.leds, n); if (!leds.length) leds = [[0, n]]; const kind = KINDS[x.kind] ? x.kind : 'color';
     return { id: /^[\w-]{1,40}$/.test(String(x.id || '')) ? String(x.id) : uid('p'), name: String(x.name || '').trim().slice(0, 40) || 'Часть ' + ((i || 0) + 1), on: x.on !== false, leds, n, kind, set: String(x.set || (kind === 'amb' ? 'a-fire' : 'auto')).slice(0, 40), col: normCol(x.col), c: isHex(x.c) ? x.c.toUpperCase() : '#FF6A00',
-      bri: Math.round(num(x.bri, 5, 100, 100)), speed: x.speed == null ? null : Math.round(num(x.speed, 0, 100, 40)), hear: Object.keys(HEAR).filter((k) => Array.isArray(x.hear) && x.hear.includes(k)), soft: !!x.soft, rev: !!x.rev };
+      bri: Math.round(num(x.bri, 5, 100, 100)), speed: x.speed == null ? null : Math.round(num(x.speed, 0, 100, 40)), hear: Object.keys(HEAR).filter((k) => Array.isArray(x.hear) && x.hear.includes(k)), soft: !!x.soft, rev: !!x.rev,
+      every: r1(num(x.every, 0.5, 600, 5)), dur: r1(num(x.dur, 0.3, 60, 2)), len: Math.round(num(x.len, 3, 100, 33)), tail: isHex(x.tail) ? x.tail.toUpperCase() : '#1432FF', share: Math.round(num(x.share, 0, 90, 60)), dir: DIRS[x.dir] ? x.dir : 'fwd' };
   }
-  function normWave(x, i) {
-    x = x && typeof x === 'object' ? x : {}; const dur = r1(num(x.dur, 0.3, 60, 2));
-    return { id: /^[\w-]{1,40}$/.test(String(x.id || '')) ? String(x.id) : uid('w'), name: String(x.name || '').trim().slice(0, 40) || 'Волна ' + ((i || 0) + 1), on: x.on !== false, every: r1(num(x.every, 0.5, 600, 5)), dur, len: Math.round(num(x.len, 3, 100, 33)), c: isHex(x.c) ? x.c.toUpperCase() : '#FF6A00', tail: isHex(x.tail) ? x.tail.toUpperCase() : '#1432FF', share: Math.round(num(x.share, 0, 90, 60)), dir: DIRS[x.dir] ? x.dir : 'fwd', where: String(x.where || 'all').slice(0, 40), bri: Math.round(num(x.bri, 5, 100, 100)) };
+  // до Свет-21 волны лежали отдельным списком поверх частей (x.waves): каждая становится частью вида «Бегущий свет» на том же месте, сверху
+  function waves(list, l) {
+    (Array.isArray(l) ? l : []).slice(0, 8).forEach((w, i) => {
+      w = w && typeof w === 'object' ? w : {}; const at = w.where && w.where !== 'all' ? list.find((p) => p.id === w.where) : null, whole = [[0, (list[0] || {}).n || 100]];
+      const p = normPart(Object.assign({}, w, { id: list.some((q) => q.id === w.id) ? '' : w.id, kind: 'run', name: w.name || 'Волна ' + (i + 1), leds: at ? at.leds : whole, n: at ? at.n : whole[0][1] }), list.length);
+      if (at && at.kind === 'same' && at.bri === 100 && l.filter((q) => q && q.where === at.id).length === 1) { p.name = at.name; list.splice(list.indexOf(at), 1); } // такую часть заводил только голос — чтобы волне было где бежать
+      list.push(p);
+    }); return list;
   }
-  function norm(x) { x = x && typeof x === 'object' ? x : {}; const seen = new Set(), own = (l) => l.filter((p) => !seen.has(p.id) && seen.add(p.id)), list = own((Array.isArray(x.list) ? x.list : []).slice(0, LIMIT.parts).map(normPart)), waves = own((Array.isArray(x.waves) ? x.waves : []).slice(0, LIMIT.waves).map(normWave)); waves.forEach((w) => { if (w.where !== 'all' && !list.some((p) => p.id === w.where)) w.where = 'all'; }); return { on: x.on !== false, list, waves }; }
+  const own = (l) => { const seen = new Set(); return l.filter((p) => !seen.has(p.id) && seen.add(p.id)); };
+  function norm(x) { x = x && typeof x === 'object' ? x : {}; const list = own((Array.isArray(x.list) ? x.list : []).slice(0, LIMIT.parts).map(normPart)); return { on: x.on !== false, list: waves(list, x.waves) }; }
+  // наборы частей под именем: [{id, name, list}]
+  function normSets(l) { return own((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object' && String(x.name || '').trim()).slice(0, LIMIT.sets).map((x) => ({ id: /^[\w-]{1,40}$/.test(String(x.id || '')) ? String(x.id) : uid('s'), name: String(x.name).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40), list: norm({ list: x.list, waves: x.waves }).list }))); }
+  // бегущие части, что задевают друг друга, вместе бегут не чаще трёх раз в секунду: → {номер части: раз в сколько секунд на самом деле}
+  function paces(list) {
+    const l = list.filter((p) => p.on && p.kind === 'run'), hit = (a, b) => a.leds.some(([x, y]) => b.leds.some(([u, v]) => x / a.n < v / b.n - 1e-9 && u / b.n < y / a.n - 1e-9)), r = {};
+    l.forEach((p) => { const sum = l.reduce((s, q) => s + (q === p || hit(p, q) ? 1 / q.every : 0), 0); r[p.id] = p.every * Math.max(1, sum / LIMIT.rate); }); return r;
+  }
 
   // ---------- набор части: ограничения — правкой правил ----------
   const QUIET = { calm: 'a-breathe', melody: 'a-glow', club: 'a-lines', beat: 'a-lines', rock: 'a-glow' }; // музыка замолчала — спокойный вид теми же цветами
@@ -79,9 +94,9 @@
   function basePreset(p, score) { if (p.kind === 'amb') return Ambient.get(p.set) || Ambient.get(Ambient.DEFAULT); return p.set === 'auto' || !Presets.get(p.set) ? (score && !score.live ? Director.direct(score) : Presets.get('uni')) : Presets.get(p.set); }
 
   function createParts(o) {
-    const now = o.now || (() => Date.now()), pick = o.preset || basePreset, tint = o.color || ((p) => (p.col.palette ? p.col : null)), T0 = now(); let cfg = norm(o.cfg), run = false, why = '', marks = {}, scenes = {}, t0 = {}, ids = new WeakMap(), idN = 0, ver = 0;
+    const now = o.now || (() => Date.now()), pick = o.preset || basePreset, tint = o.color || ((p) => (p.col.palette ? p.col : null)), T0 = now(); let cfg = norm(o.cfg), run = false, why = '', marks = {}, scenes = {}, t0 = {}, ids = new WeakMap(), idN = 0, ver = 0, pace = paces(cfg.list);
     const calmScore = {}, idOf = (s) => { if (!ids.has(s)) ids.set(s, ++idN); return ids.get(s); }, quiet = (calm) => { const k = Math.round(calm / 5) * 5; return calmScore[k] || (calmScore[k] = Ambient.score(k)); };
-    const partOn = () => cfg.list.some((p) => p.on), waveOn = () => cfg.waves.some((w) => w.on), marked = (t) => Object.values(marks).some((x) => x > t);
+    const partOn = () => cfg.list.some((p) => p.on), marked = (t) => Object.values(marks).some((x) => x > t);
     // картинка части: {S, t()} по нынешнему набору; поменялось — прежняя 0,7 с перетекает в новую
     function build(p, len) {
       const m = p.kind === 'music' ? (o.music ? o.music() : null) : null, live = m && m.score, amb = !live, cl = tint(p); let b;
@@ -102,7 +117,7 @@
     function drawParts(t, n, px) {
       let any = false;
       cfg.list.forEach((p) => {
-        const f = gone[p.id + ':' + n] || (gone[p.id + ':' + n] = { v: 0, t: t - 16 }), to = p.on && run ? 1 : 0; f.v = clamp(f.v + clamp(t - f.t, 0, 100) / 400 * (to ? 1 : -1), 0, 1); f.t = t; if (!f.v) return; any = true;
+        const f = gone[p.id + ':' + n] || (gone[p.id + ':' + n] = { v: 0, t: t - 16 }), to = p.on && run ? 1 : 0; f.v = clamp(f.v + clamp(t - f.t, 0, 100) / 400 * (to ? 1 : -1), 0, 1); f.t = t; if (!f.v) { delete t0[p.id]; return; } any = true; if (p.kind === 'run') { if (to) f.v = 1; /* начинается сразу, уходит плавно */ const R = fit(p.leds, p.n, n); drawRun(p, R, count(R), ease(f.v), t, px); return; }
         const L = fit(p.leds, p.n, n), len = count(L), K = ease(f.v), g = Math.pow(p.bri / 100, 1.6), c = p.kind === 'color' ? Fx.lin(p.c) : null, pic = p.kind === 'music' || p.kind === 'amb' ? picture(p, len, t) : null; let k = 0;
         L.forEach(([a, b]) => { for (let i = a; i < b; i++, k++) {
           const q = i * 4, j = (p.rev ? len - 1 - k : k) * 3, al = p.kind === 'same' ? (1 - g) * K : K, z = 1 - al;
@@ -111,28 +126,28 @@
       });
       return any;
     }
-    // волна: d — сколько светодиод позади головы, в долях волны; голова — своим цветом, дальше хвост, к концу тает
-    function drawWaves(t, n, px) {
+    // бегущий свет: d — сколько светодиод позади головы, в долях длины; голова — своим цветом, дальше хвост, к концу тает; между проходами видно то, что под ним
+    function drawRun(w, L, N, K, t, px) {
+      if (t0[w.id] == null) t0[w.id] = t; const age = t - t0[w.id], every = (pace[w.id] || w.every) * 1000, dur = w.dur * 1000, k1 = Math.floor(age / every), head = Fx.lin(w.c), tail = Fx.lin(w.tail), g = Math.pow(w.bri / 100, 1.6), two = w.dir === 'out' || w.dir === 'in';
+      for (let k = Math.max(0, k1 - Math.ceil(dur / every)); k <= k1; k++) {
+        const x = (age - k * every) / dur; if (x < 0 || x >= 1) continue; const len = Math.max(w.len / 100, 2 / N) * (two ? 0.5 : 1), way = two ? 0.5 : 1, h = x * (way + len), back = w.dir === 'back' || (w.dir === 'alt' && k % 2); let m = 0;
+        L.forEach(([a, b]) => { for (let i = a; i < b; i++, m++) {
+          const u = (m + 0.5) / N, s = two ? (w.dir === 'out' ? Math.abs(u - 0.5) : 0.5 - Math.abs(u - 0.5)) : back ? 1 - u : u, d = (h - s) / len; if (d < 0 || d > 1) continue;
+          const S = w.share / 100, H = 1 - S, mixT = S ? ease((d - H * 0.8) / Math.max(0.08, 0.3 * S)) : 0, al = K * Math.min(1, d * len * N / 1.5) * (S ? (d <= H ? 1 : Math.pow(1 - (d - H) / S, 1.1)) : Math.min(1, (1 - d) * len * N / 1.5)), q = i * 4, z = 1 - al;
+          for (let e = 0; e < 3; e++) px[q + e] = px[q + e] * z + (head[e] + (tail[e] - head[e]) * mixT) * g * al; px[q + 3] = 1 - (1 - px[q + 3]) * z;
+        } });
+      }
+    }
+    function drawMarks(t, n, px) {
       let any = false;
-      cfg.waves.forEach((w) => {
-        if (!w.on || !run) { delete t0[w.id]; return; } if (t0[w.id] == null) t0[w.id] = t; const age = t - t0[w.id], every = w.every * 1000, dur = w.dur * 1000, k1 = Math.floor(age / every), p = w.where !== 'all' && cfg.list.find((x) => x.id === w.where), L = p ? fit(p.leds, p.n, n) : [[0, n]], N = count(L), head = Fx.lin(w.c), tail = Fx.lin(w.tail), g = Math.pow(w.bri / 100, 1.6), two = w.dir === 'out' || w.dir === 'in';
-        for (let k = Math.max(0, k1 - Math.ceil(dur / every)); k <= k1; k++) {
-          const x = (age - k * every) / dur; if (x < 0 || x >= 1) continue; any = true; const len = Math.max(w.len / 100, 2 / N) * (two ? 0.5 : 1), way = two ? 0.5 : 1, h = x * (way + len), back = w.dir === 'back' || (w.dir === 'alt' && k % 2); let m = 0;
-          L.forEach(([a, b]) => { for (let i = a; i < b; i++, m++) {
-            const u = (m + 0.5) / N, s = two ? (w.dir === 'out' ? Math.abs(u - 0.5) : 0.5 - Math.abs(u - 0.5)) : back ? 1 - u : u, d = (h - s) / len; if (d < 0 || d > 1) continue;
-            const S = w.share / 100, H = 1 - S, mixT = S ? ease((d - H * 0.8) / Math.max(0.08, 0.3 * S)) : 0, al = Math.min(1, d * len * N / 1.5) * (S ? (d <= H ? 1 : Math.pow(1 - (d - H) / S, 1.1)) : Math.min(1, (1 - d) * len * N / 1.5)), q = i * 4, z = 1 - al;
-            for (let e = 0; e < 3; e++) px[q + e] = px[q + e] * z + (head[e] + (tail[e] - head[e]) * mixT) * g * al; px[q + 3] = 1 - (1 - px[q + 3]) * z;
-          } });
-        }
-      });
       cfg.list.forEach((p) => { if (!(marks[p.id] > t)) return; any = true; fit(p.leds, p.n, n).forEach(([a, b]) => { const e = Math.max(1, Math.min(3, Math.round((b - a) / 12))); for (let i = a; i < b; i++) if (i < a + e || i >= b - e) { const q = i * 4; px[q] = px[q + 1] = px[q + 2] = px[q + 3] = 1; } }); });
       return any;
     }
     const fading = () => Object.keys(gone).some((k) => gone[k].v > 0 && now() - gone[k].t < 500);
     const api = {
-      layers: [{ id: 'parts', order: 10, on: () => (run && partOn()) || fading(), lit: () => run, draw: drawParts }, { id: 'waves', order: 20, on: () => run && (waveOn() || marked(now())), lit: () => run, draw: drawWaves }],
-      get cfg() { return cfg; }, get running() { return run; }, get why() { return why; }, any: () => cfg.on && (partOn() || waveOn()),
-      set(x) { const old = cfg; cfg = norm(x); ver++; const have = new Set(cfg.list.map((p) => p.id)); [scenes, gone].forEach((m) => Object.keys(m).forEach((k) => { if (!have.has(k.replace(/:\d+$/, ''))) delete m[k]; })); cfg.waves.forEach((w) => { const q = old.waves.find((y) => y.id === w.id); if (q && (q.every !== w.every || q.dur !== w.dur)) delete t0[w.id]; }); if (!cfg.on) api.run(false); },
+      layers: [{ id: 'parts', order: 10, on: () => (run && partOn()) || fading(), lit: () => run, draw: drawParts }, { id: 'marks', order: 20, on: () => run && marked(now()), lit: () => run, draw: drawMarks }],
+      get cfg() { return cfg; }, get running() { return run; }, get why() { return why; }, any: () => cfg.on && partOn(), get pace() { return pace; },
+      set(x) { const old = cfg; cfg = norm(x); ver++; const have = new Set(cfg.list.map((p) => p.id)); [scenes, gone].forEach((m) => Object.keys(m).forEach((k) => { if (!have.has(k.replace(/:\d+$/, ''))) delete m[k]; })); const was = pace; pace = paces(cfg.list); cfg.list.forEach((w) => { const q = old.list.find((y) => y.id === w.id); if (q && (q.every !== w.every || q.dur !== w.dur || q.kind !== w.kind || (was[w.id] && pace[w.id] && was[w.id] !== pace[w.id]))) delete t0[w.id]; }); if (!cfg.on) api.run(false); },
       // остановка сразу (аварийная кнопка) — без плавного угасания
       run(v, reason, fast) { v = !!v && cfg.on; if (v && !run) t0 = {}; const was = run; run = v; why = v ? '' : reason || ''; if (!v) marks = {}; if (fast) Object.keys(gone).forEach((k) => delete gone[k]); if (was !== v && o.changed) o.changed(why); return run; },
       touch() { ver++; }, mark(id, ms) { marks[id] = now() + (ms || 1500); }, restart(id) { t0[id] = now(); },
@@ -141,7 +156,7 @@
     return api;
   }
 
-  const Parts = { KINDS, HEAR, DIRS, LIMIT, norm, normPart, normWave, parseLeds, tellLeds, tidy, fit, count, rest, alike, limit, basePreset, createParts, uid };
+  const Parts = { KINDS, HEAR, DIRS, LIMIT, norm, normPart, normSets, paces, parseLeds, tellLeds, tidy, fit, count, rest, alike, limit, basePreset, createParts, uid };
   if (typeof module !== 'undefined' && module.exports) module.exports = Parts;
   else root.Parts = Parts;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

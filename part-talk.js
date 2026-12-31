@@ -1,13 +1,15 @@
 /*
- * part-talk.js — фраза → приказ частям ленты и волнам (parts.js). Без DOM и сети.
+ * part-talk.js — фраза → приказ частям ленты (parts.js): свет в названном месте, бегущий свет, «только слева», наборы частей. Без DOM и сети.
  * Подключение: до talk.js не обязательно, но на странице вместе с ним; window.PartTalk / require('./part-talk.js'). Спрашивает его Talk.parse, цвета и виды внутри фразы разбирает снова Talk.
  *
- * parse(строка слов, ctx, Talk) → приказ или null. ctx.parts — [{id, name}], ctx.waves — сколько волн.
+ * parse(слова, ctx, Talk, фраза как есть) → приказ или null. ctx.parts — [{id, name}], ctx.waves — сколько среди них бегущих, ctx.partSets — [{id, name}] наборы частей, ctx.sets — наборы цветов, ctx.last — свет только что меняли.
  *   {do: 'part', act: 'set', items: [{place, look}]} | {act: 'del', place} | {act: 'off' | 'on' | 'clear'} | {act: 'split', k}
  *     place: {name, frac: [[0…1, 0…1]…]} | {name, leds: [[с, по]…] — с единицы} | {last: N} | {every: N} | {rest: true} | {part: id}
  *     look: {kind, set, mode, colors, bri, briBy, speed, speedBy, hear, soft, off} — только то, что названо
  *   {do: 'wave', act: 'add' | 'change' | 'del' | 'off' | 'on', every, dur, len | leds, c, tail, share, dir, bri, briBy, more: {every, dur, len} — во сколько раз, place}
- * places(части словами) и tell(приказ) — подписи
+ *   {do: 'part', act: 'move', places: [место…] | all: true, copy} — «только слева», «то же самое справа», «теперь на всей ленте»: прежний приказ — на другое место
+ *   {do: 'part', act: 'save' | 'use' | 'ren' | 'drop' | 'sets', name, to} — наборы частей; place ещё {all: true} — вся лента, {list: [место…]} — несколько мест сразу
+ * spot(слова, ctx, разговор ли) → места, названные в фразе, которую словарь понял не всю, [место…] | 'many' | null; from(приказ look, Talk) → look для части
  */
 (function (root) {
   'use strict';
@@ -61,6 +63,16 @@
   // ---------- свет части ----------
   const HEARW = [['drums', /(барабан|ударн|бочк|ритм)[а-я]*/], ['bass', /бас(ы|а|у|ом|ам|ов)?(?= |$)/], ['lead', /(мелоди|гитар|клавиш)[а-я]*/], ['vocal', /(голос|вокал|пени[ею])[а-я]*/]];
   const TOMUS = { 'a-glow': 'auto', 'a-waves': 'calm', 'a-breathe': 'calm', 'a-stars': 'melody', 'a-fire': 'uni', 'a-lines': 'melody', 'a-storm': 'club', 'a-still': 'calm' };
+  // понятое словарём или моделью (приказ look) → свет части; no — «без музыки», yes — «под музыку»
+  function fill(r, o, T, no, yes) {
+    if (o.bri != null && (!o.name || (o.said || []).includes('bri'))) r.bri = o.bri; if (o.briBy) r.briBy = o.briBy; if (o.speed != null) r.speed = o.speed; if (o.speedBy) r.speedBy = o.speedBy; if (o.colors) r.colors = o.colors; if (o.name && o.colors) { r.theme = o.name; if (o.bri != null) r.bri = o.bri; } if (o.set) r.pal = o.set; if (o.mode) r.mode = o.mode; if (o.scene) r.set = o.scene;
+    return kindOf(r, T, no, yes);
+  }
+  function kindOf(r, T, no, yes) {
+    if (r.set && T.isMusic(r.set)) { if (no) { r.set = 'a-glow'; } else yes = true; } else if (r.set && yes) r.set = TOMUS[r.set] || 'auto';
+    if (yes) r.kind = 'music'; else if (no || r.set || r.theme) r.kind = 'amb'; else if (r.colors) r.kind = r.colors.length > 1 ? 'amb' : 'color'; return r;
+  }
+  const from = (o, T) => { if (!o || o.do !== 'look') return null; const r = fill({}, o, T, o.music === false, o.music === true); return Object.keys(r).length ? Object.assign(r, { src: o }) : null; };
   function look(text, ctx, T) {
     let s = ' ' + text + ' ', got = false; const r = {}, cut = (re) => { const m = re.exec(s); if (!m) return null; s = s.replace(re, ' '); got = true; return m; };
     if (cut(/ без (вспышек|вспышки|миганий|мигания|строба)(?= )/) || cut(/ (пусть )?не мига(ет|ют|й)(?= )/)) r.soft = true;
@@ -70,22 +82,19 @@
     if (cut(/ (?:погаси|погасить|потуши|выключи|отключи|выруби|темно(?! (?:син|зел|крас|фиол|голуб|оранж|роз|бирюз|сер|корич|сирен))|темнота|темнотой|темн(?:ый|ая|ое|ую|ой|ые|ым)|черн[а-я]*)(?= )/) || cut(/ (?:пусть )?(?:не (?:горит|горят|светит|светят|свети))(?= )/) || cut(/ без света(?= )/)) return { off: true, left: rest1(s, ctx, T) };
     const q = T.parse(s, Object.assign({}, ctx, { music: false, noParts: true })), o = q.order; let left = q.left;
     if (o.do === 'look') {
-      got = true; if (o.bri != null && (!o.name || (o.said || []).includes('bri'))) r.bri = o.bri; if (o.briBy) r.briBy = o.briBy; if (o.speed != null) r.speed = o.speed; if (o.speedBy) r.speedBy = o.speedBy; if (o.colors) r.colors = o.colors; if (o.name && o.colors) { r.theme = o.name; if (o.bri != null) r.bri = o.bri; } if (o.set) r.pal = o.set; if (o.mode) r.mode = o.mode;
-      if (o.scene) r.set = o.scene;
+      got = true; fill(r, o, T, no, yes); if (o.colors || o.scene) r.src = o;
     } else if (o.do !== 'none' && o.do !== 'on') return null;
-    if (!got) return null; if (r.set && T.isMusic(r.set)) { if (no) { r.set = 'a-glow'; } else yes = true; } else if (r.set && yes) r.set = TOMUS[r.set] || 'auto';
-    if (yes) r.kind = 'music'; else if (no || r.set || r.theme) r.kind = 'amb'; else if (r.colors) r.kind = r.colors.length > 1 ? 'amb' : 'color';
-    r.left = left; return r;
+    if (!got) return null; if (!r.kind) kindOf(r, T, no, yes); r.left = left; return r;
   }
   const rest1 = (s, ctx, T) => { const q = T.parse(s, Object.assign({}, ctx, { noParts: true })); return q.order.do === 'none' || q.order.do === 'on' ? q.left : q.left.concat('?'); };
 
   // ---------- волна ----------
   const N1 = '(\\d+(?:[.,]\\d+)?)', sec = (m) => (m ? (m[1] ? +m[1].replace(',', '.') : 1) * (/^минут/.test(m[2]) ? 60 : 1) : null);
   function wave(line, ctx, T) {
-    const has = (re) => re.test(' ' + line + ' '); if (!has(/ (волн(а|у|ы|ой|е)|комет(а|у|ы|ой)|полос(а|у|ка|ку|ой)) /)) return null; const many = +ctx.waves || 0, per = has(/ (кажд[а-я]*( \d+([.,]\d+)?)? (секунд|минут)[а-я]*|раз в( \d+([.,]\d+)?)? (секунд|минут)[а-я]*|(с )?интервал[а-я]*) /), tail = has(/ хвост[а-я]* /), one = has(/ волн(а|у|ой) | комет(а|у|ой) /);
-    if (!per && has(/ (убери|удали|убрать|удалить|сотри) /) && has(/ (волну|волны|комету|кометы) /) && !tail) return { do: 'wave', act: 'del', all: has(/ (волны|кометы|все) /) }; if (!per && !tail && has(/ (выключи|отключи|останови|хватит|не надо|без) /) && has(/ (волну|волны|волн|комету|кометы) /) && (many || one)) return { do: 'wave', act: 'off' };
+    const has = (re) => re.test(' ' + line + ' '); const run = has(/ бегущ[а-я]* (свет|цвет|огонек|огонь|картинк[а-я]*|полос[ауы]|полоск[ауи]) /); if (!run && !has(/ (волн(а|у|ы|ой|е)|комет(а|у|ы|ой)|полос(а|у|ка|ку|ой)) /)) return null; const many = +ctx.waves || 0, per = has(/ (кажд[а-я]*( \d+([.,]\d+)?)? (секунд|минут)[а-я]*|раз в( \d+([.,]\d+)?)? (секунд|минут)[а-я]*|(с )?интервал[а-я]*) /), tail = has(/ хвост[а-я]* /), one = run || has(/ волн(а|у|ой) | комет(а|у|ой) /);
+    if (!per && has(/ (убери|удали|убрать|удалить|сотри) /) && (run || has(/ (волну|волны|комету|кометы) /)) && !tail) return { do: 'wave', act: 'del', all: has(/ (волны|кометы|все) /) }; if (!per && !tail && has(/ (выключи|отключи|останови|хватит|не надо|без) /) && (run || has(/ (волну|волны|волн|комету|кометы) /)) && (many || one)) return { do: 'wave', act: 'off' };
     if (!per && !tail && has(/ (верни|включи) /) && has(/ (волну|волны) /) && many && line.split(' ').length <= 3) return { do: 'wave', act: 'on' };
-    const go = has(/ (пусти|запусти|пускай|пробеги|пробегает|пробежит|пробегала|пробегай|добавь|еще|беги|бежит|бегает|пронеси|проносится) /), more = {}; if (!(per || tail || (one && go) || (one && many))) return null;
+    const go = run || has(/ (пусти|запусти|пускай|пробеги|пробегает|пробежит|пробегала|пробегай|добавь|еще|беги|бежит|бегает|пронеси|проносится) /), more = {}; if (!(per || tail || (one && go) || (one && many))) return null;
     const r = { do: 'wave' }, L = ' ' + line + ' ', num = (re) => sec(re.exec(L)); let s = L; const cut = (re) => { s = s.replace(re, ' '); };
     const ev = num(new RegExp(' (?:кажд[а-я]*|раз в|(?:с )?интервал[а-я]*(?: в)?)(?: ' + N1 + ')? (секунд|минут)[а-я]*(?= )')); if (ev) r.every = ev; cut(new RegExp(' (?:через )?(?:кажд[а-я]*|раз в|(?:с )?интервал[а-я]*(?: в)?)(?: ' + N1 + ')? (секунд|минут)[а-я]*(?= )'));
     const du = num(new RegExp(' (?:за|в течение|длится|длительност[а-я]*|пробегает за)(?: ' + N1 + ')? (секунд|минут)[а-я]*(?= )')); if (du) r.dur = du; cut(new RegExp(' (?:за|в течение|длится|длительност[а-я]*)(?: ' + N1 + ')? (секунд|минут)[а-я]*(?= )'));
@@ -96,15 +105,47 @@
     if (/ без хвоста /.test(s)) { r.share = 0; cut(/ без хвоста(?= )/); } else if (tail) { const w = s.trim().split(' '), i = w.findIndex((x) => /^хвост/.test(x)); let a = i; while (a > 0 && !/^(с|со|и|а|у|волн[а-я]*|комет[а-я]*)$/.test(w[a - 1])) a--; let t = cols(w.slice(a, i).join(' ')), b = i + 1; if (!t.length) { while (b < w.length && b < i + 4 && (cols(w[b]).length || /^(темно|светло|ярко|и|у|волн[а-я]*|комет[а-я]*)$/.test(w[b]))) b++; t = cols(w.slice(i + 1, b).join(' ')); a = i; } else b = i + 1; if (t.length) { r.tail = t[0]; r.share = 60; } s = ' ' + w.slice(0, a).concat(w.slice(b)).join(' ').replace(/ (с|со|а|и|у)$/, '') + ' '; }
     const c = cols(s); if (c.length) { r.c = c[0]; if (c[1] && !r.tail) { r.tail = c[1]; r.share = 60; } }
     if (/ (по)?чаще /.test(s)) more.every = 0.6; if (/ (по)?реже /.test(s)) more.every = 1.6; if (/ (по)?быстрее | побыстрее /.test(s)) more.dur = 0.65; if (/ (по)?медленнее | помедленнее /.test(s)) more.dur = 1.5; if (/ (по)?длиннее | подлиннее | шире /.test(s)) more.len = 1.4; if (/ (по)?короче | покороче | уже /.test(s)) more.len = 0.7; if (Object.keys(more).length) r.more = more; if (/ (по)?ярче /.test(s)) r.briBy = 20; if (/ (по)?(темнее|тусклее) | потемнее /.test(s)) r.briBy = -20;
-    const pl = places(line, ctx).filter((x) => !x.p.rest && !/^(с|от|к|до|из) /.test(line.slice(x.a, x.b)) && !/(^| )(с|от|к|до|из) $/.test(line.slice(0, x.a)) && !/(длин|размер|ширин)[а-я]* ((в|на) )?$/.test(line.slice(0, x.a)) && !(x.p.frac && (r.len === 33 || r.len === 50 || r.len === 25) && /^(в |на )?(треть|половину|четверть) лент/.test(line.slice(x.a, x.b))) && !(r.leds && /\d/.test(line.slice(x.a, x.b)))); if (pl.length) r.place = pl[0].p;
-    const keys = Object.keys(r).filter((k) => k !== 'do'); if (!keys.length && !go) return null; r.act = many && !has(/ (добавь|еще|другую|вторую|новую|пусти|запусти) /) && !(r.c && r.every && r.dur) ? 'change' : 'add'; if (r.act === 'add' && r.more) return null; return r;
+    if (/ (на|по|во) всей (длине )?лент[а-я]* | везде | повсюду /.test(L)) r.place = { all: true }; const pl = r.place ? [] : places(line, ctx).filter((x) => !x.p.rest && !/^(с|от|к|до|из) /.test(line.slice(x.a, x.b)) && !/(^| )(с|от|к|до|из) $/.test(line.slice(0, x.a)) && !/(длин|размер|ширин)[а-я]* ((в|на) )?$/.test(line.slice(0, x.a)) && !(x.p.frac && (r.len === 33 || r.len === 50 || r.len === 25) && /^(в |на )?(треть|половину|четверть) лент/.test(line.slice(x.a, x.b))) && !(r.leds && /\d/.test(line.slice(x.a, x.b)))); if (pl.length) r.place = one1(pl.map((x) => x.p));
+    const keys = Object.keys(r).filter((k) => k !== 'do'); if (!keys.length && !go) return null; r.act = many && !run && !has(/ (добавь|еще|другую|вторую|новую|пусти|запусти) /) && !(r.c && r.every && r.dur) ? 'change' : 'add'; if (r.act === 'add' && r.more) return null; return r;
   }
 
   // ---------- фраза целиком ----------
   const JOIN = /^(а|и|но|зато|еще|пусть|сделай|поставь|включи|давай|там|будет|чтобы|потом|тогда|также) /;
-  function parse(words, ctx, T) {
-    if (!words.length || words.length > 60) return null; const line = digits(words), has = (re) => re.test(' ' + line + ' ');
-    const w = wave(line, ctx, T); if (w) return w;
+  function parse(words, ctx, T, orig) {
+    if (!words.length || words.length > 60) return null; const line = digits(words); return sets(orig || words.join(' '), ctx, T) || wave(line, ctx, T) || light(line, ctx, T) || move(line, ctx);
+  }
+  const one1 = (l) => (l.length > 1 ? { list: l } : l[0]), same1 = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  // ---------- «только слева», «то же самое справа», «а теперь на всей ленте»: в фразе только место ----------
+  const FILL = /^(только|лишь|лучше|нет|не|а|но|и|ну|давай|пусть|пускай|сделай|включи|это|этот|эту|все|весь|то|же|самое|такое|такой|так|тоже|также|еще|свет|теперь|потом|там|туда|сюда|перенеси|передвинь|перемести|сдвинь|переставь|оставь|будет|пожалуйста|хочу|именно|вот|на|в|во|по|с|у|ленте|ленты|ленту|лента)$/;
+  function move(line, ctx) {
+    if (line.split(' ').length > 12) return null; let s = ' ' + line + ' ', all = false, l = []; const ALL = / (?:(?:на|по|во) )?(?:вся|всю|всей) (?:длин[а-я]* )?лент[а-я]*(?= )| (?:везде|повсюду)(?= )/, mark = / (только|лишь|лучше|теперь|перенеси|передвинь|перемести|сдвинь|переставь|оставь|туда|тоже|также|то же|так же) /.test(s) || !!ctx.last;
+    if (ALL.test(s)) { all = true; s = s.replace(ALL, ' '); } else { l = places(line, ctx); if (!l.length) return null; let k = 0; s = ''; l.forEach((x) => { s += line.slice(k, x.a) + ' '; k = x.b; }); s += line.slice(k); }
+    if (s.split(' ').filter(Boolean).some((w) => !FILL.test(w))) return null; const yes = l.filter((x) => !/(^| )не (только )?$/.test(line.slice(0, x.a))); if (!all && !yes.length) return null; /* «не слева, а справа» */
+    if (!all && !mark && !yes.every((x) => x.strong || /^(слева|справа)$/.test(line.slice(x.a, x.b)))) return null; /* одно слово «конец» — ещё не место */
+    const r = { do: 'part', act: 'move' }; if (all) r.all = true; else r.places = yes.map((x) => x.p); if (/ (то же|тоже|также|так же|такое же|еще) |^ и /.test(' ' + line + ' ')) r.copy = true; return r;
+  }
+  // место в фразе, которую словарь понял не всю: свет подберёт модель, а место — отсюда. В разговоре («у меня справа болит») — только с «лентой» или «частью»
+  function spot(words, ctx, soft) {
+    const line = digits(words), l = places(line, ctx).filter((x) => { const t = line.slice(x.a, x.b); return /лент|диод|лампоч/.test(t) || (x.p.part && /част/.test(t)) || (!soft && (x.strong || /^(слева|справа)$/.test(t))); }); if (!l.length || / (яркост[а-я]* (на|в) половин[а-я]*|половин[а-я]* яркост[а-я]*) /.test(' ' + line + ' ')) return null;
+    return l.every((x, i) => !i || !strip(line.slice(l[i - 1].b, x.a))) ? l.map((x) => x.p) : 'many';
+  }
+
+  // ---------- наборы частей под именем ----------
+  function sets(orig, ctx, T) {
+    const t = String(orig).trim().replace(/[.!?…\s]+$/, '').replace(/^\s*(?:пожалуйста,?\s+)/i, ''), all = ctx.partSets || [], names = all.map((x) => x.name), bare = (s) => String(s || '').trim().replace(/^[«"“„]+|[»"”]+$/g, '').trim(), up = (s) => { s = bare(s); return s.charAt(0).toUpperCase() + s.slice(1); };
+    const the = (s, soft) => { const q = T.words(bare(s)); return q.length ? names.find((n) => same1(T.words(n), q)) || T.same(names, bare(s)) || (soft ? T.match(names, bare(s)) : '') || '' : ''; }, BY = '(?:(?:как|под\\s+(?:именем|названием)|с\\s+(?:именем|названием)|назови(?:\\s+его|\\s+их)?)\\s+)', NAB = 'набор(?:а|ы|ом)?(?!\\s+цвет)(?:\\s+част[а-яё]+)?', CH = '(?:част[ьи]|делени[ея])(?:\\s+ленты)?';
+    let m = new RegExp('^(?:сохрани|запомни|запиши)\\s+(?:(?:мои|эти|все|этот|мой|это|текущие|нынешние|новый)\\s+)*(?:' + NAB + '|' + CH + ')(?:\\s+' + BY + '?(.+))?$', 'i').exec(t); if (m) return { do: 'part', act: 'save', name: up(m[1]).slice(0, 40) };
+    if (/^(какие|перечисли|покажи|назови)\s+((у меня|есть|мои|все)\s+)*набор(ы|ов)(\s+част[а-яё]+)?(\s+(у меня|есть))*$/i.test(t)) return { do: 'part', act: 'sets' };
+    m = new RegExp('^(?:удали(?:ть)?|сотри|стереть)\\s+(?:(?:этот|мой)\\s+)?' + NAB + '(?:\\s+' + BY + '?(.+))?$', 'i').exec(t); if (m && !/^цвет/i.test(m[1] || '')) return { do: 'part', act: 'drop', name: the(m[1]) || bare(m[1]) };
+    m = new RegExp('^(?:переименуй|переименовать|переназови|назови)\\s+(?:(?:этот|мой)\\s+)?' + NAB + '(?:\\s+(.+))?$', 'i').exec(t);
+    if (m) { const s = ' ' + (m[1] || ''), cut = [], re = /\s(?:в|на|как)\s+/gi; let k; while ((k = re.exec(s))) { cut.push([s.slice(0, k.index).trim(), s.slice(re.lastIndex).trim()]); re.lastIndex = k.index + 1; } const good = cut.filter((c) => c[1]), hit = good.filter((c) => c[0] && the(c[0])).pop() || good[0]; return { do: 'part', act: 'ren', name: hit ? the(hit[0]) || bare(hit[0]) : the(s) || bare(s), to: hit ? up(hit[1]).slice(0, 40) : '' }; }
+    m = new RegExp('^(?:(включи|включай|поставь|запусти|верни|покажи|давай|сделай|хочу)\\s+)?(?:(?:мой|мои|свой)\\s+)?(' + NAB + '|' + CH + ')\\s+' + BY + '?(.+)$', 'i').exec(t); if (!m) return null; const nab = /^набор/i.test(m[2]); if (!nab && !m[1]) return null;
+    const n = the(m[3], true), q = T.words(bare(m[3])), col = nab && !/част/i.test(m[2]) && (ctx.sets || []).some((x) => same1(T.words(x.name), q)); if (n && !(col && !same1(T.words(n), q))) return { do: 'part', act: 'use', name: n }; return nab && /част/i.test(m[2]) ? { do: 'part', act: 'use', name: bare(m[3]) } : null;
+  }
+
+  function light(line, ctx, T) {
+    const has = (re) => re.test(' ' + line + ' ');
     if (/^(пожалуйста )?(убери|выключи|отключи|спрячь) (все )?(части|деление)( лент[а-я]*)?( и волны)?$/.test(line) || /^(сделай |пусть |верни )?(вся|всю) лент[ау] (снова |опять )?(одинаков[а-я]*|целиком|целой|целая|без частей)$/.test(line)) return { do: 'part', act: 'off' };
     if (/^(включи|верни|покажи) (все )?(части|деление)( лент[а-я]*)?( и волны)?$/.test(line)) return { do: 'part', act: 'on' }; if (/^(удали|сотри) (все )?части( лент[а-я]*)?$/.test(line)) return { do: 'part', act: 'clear' };
     const sp = /^(?:раздели|разбей|подели|разделить) лент[а-я]* (?:(пополам)|на (\d+)(?: (?:равн[а-я]* )?част[а-я]*)?)$/.exec(line); if (sp) return { do: 'part', act: 'split', k: sp[1] ? 2 : clamp(+sp[2], 2, 12) };
@@ -124,8 +165,8 @@
   }
   function strip(t) { t = String(t || '').replace(/ +/g, ' ').trim(); let q; do { q = t; t = (t + ' ').replace(JOIN, '').trim(); t = (' ' + t).replace(/ (а|и|но|в|на|с|у|по|пусть|сделай|поставь|включи)$/, '').trim(); } while (q !== t); return t; }
 
-  function norm(o) { if (!o || typeof o !== 'object') return null; if (o.do === 'part') return ['set', 'del', 'off', 'on', 'clear', 'split'].includes(o.act) && (o.act !== 'set' || (Array.isArray(o.items) && o.items.length)) ? o : null; return o.do === 'wave' && ['add', 'change', 'del', 'off', 'on'].includes(o.act) ? o : null; }
-  const PartTalk = { parse, norm, digits, places, look };
+  function norm(o) { if (!o || typeof o !== 'object') return null; if (o.do === 'part') return ['set', 'del', 'off', 'on', 'clear', 'split', 'move', 'save', 'use', 'ren', 'drop', 'sets'].includes(o.act) && (o.act !== 'set' || (Array.isArray(o.items) && o.items.length)) && (o.act !== 'move' || o.all || (Array.isArray(o.places) && o.places.length)) ? o : null; return o.do === 'wave' && ['add', 'change', 'del', 'off', 'on', 'move'].includes(o.act) ? o : null; }
+  const PartTalk = { parse, norm, digits, places, look, spot, from };
   if (typeof module !== 'undefined' && module.exports) module.exports = PartTalk;
   else root.PartTalk = PartTalk;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
