@@ -66,6 +66,8 @@ public class SvetPlugin extends Plugin {
     static final int PORT = 47811;
     static final String SERVICE = "_svet._tcp";
     private final ExecutorService pool = Executors.newFixedThreadPool(48);
+    /** Команды, у которых важен порядок («стоп», следом «играй» или «слушай»): в общем пуле «стоп» изредка выполнялся вторым и глушил ответ. */
+    private final ExecutorService order = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private PackServer server = null;
     private NsdManager.RegistrationListener advert = null;
@@ -101,6 +103,7 @@ public class SvetPlugin extends Plugin {
         rule.close();
         stopVoice();
         pool.shutdownNow();
+        order.shutdownNow();
         udpPool.shutdownNow();
     }
 
@@ -664,7 +667,7 @@ public class SvetPlugin extends Plugin {
             } else earSet(call);
             return;
         }
-        pool.execute(() -> {
+        (java.util.Arrays.asList("begin", "end", "stop", "mute").contains(call.getString("cmd")) ? order : pool).execute(() -> {
             try {
                 startVoice();
                 call.resolve(voiceDo(call.getString("cmd", ""), call));
@@ -731,7 +734,7 @@ public class SvetPlugin extends Plugin {
 
     @PluginMethod
     public void say(final PluginCall call) {
-        pool.execute(() -> {
+        order.execute(() -> {
             try {
                 synchronized (this) { if (speaker == null) speaker = new Speaker(getContext(), o -> main.post(() -> notifyListeners("say", o))); }
                 switch (call.getString("cmd", "")) {
