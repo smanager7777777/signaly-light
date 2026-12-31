@@ -710,7 +710,7 @@ public class SvetPlugin extends Plugin {
             case "mute": voice.mute = Boolean.TRUE.equals(call.getBoolean("on", false)); break;
             case "warm":
                 if (link.on()) try { link.ask("{\"warm\":true}", 3000); } catch (IOException e) { /* ноутбук отошёл */ } // пусть и ноутбук готовит модель
-                voice.load();
+                voice.warm();
                 if (g != null && !link.on()) llm.ready(g, call.getString("body", ""));
                 break;
             case "llm":
@@ -770,6 +770,11 @@ public class SvetPlugin extends Plugin {
     }
 
     // ---------- файлы моделей ----------
+    /** Файлы моделей поменялись — постоянное слушание продолжается, уже с новыми. */
+    private void again() {
+        if (voice != null && want && !voice.on() && (rule.front || (rule.on && PlayService.earUp))) voice.begin(true);
+    }
+
     private JSObject modelsInstall(List<Uri> l) throws Exception {
         if (voice != null) voice.drop();
         if (llm != null) llm.stop();
@@ -784,8 +789,9 @@ public class SvetPlugin extends Plugin {
                     main.post(() -> notifyListeners("models", new JSObject().put("v", (n + v) / l.size())));
                 });
                 for (String q : new String[] { "done", "need" }) for (int i = 0; i < r.getJSONArray(q).length(); i++) out.getJSONArray(q).put(r.getJSONArray(q).get(i));
-            } catch (Exception e) { throw new IOException(nameOf(l.get(k)) + ": " + msg(e)); }
+            } catch (Exception e) { again(); throw new IOException(nameOf(l.get(k)) + ": " + msg(e)); }
         }
+        again();
         return out;
     }
 
@@ -804,6 +810,7 @@ public class SvetPlugin extends Plugin {
                     if (voice != null) voice.drop();
                     if (llm != null) llm.stop();
                     packs().remove(call.getString("id", ""));
+                    again();
                 } else if ("page".equals(cmd) && call.getString("url", "").startsWith("https://github.com/smanager7777777/signaly-light/releases/")) getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(call.getString("url"))));
                 else if ("file".equals(cmd)) r = modelsInstall(Collections.singletonList(Uri.fromFile(new File(getContext().getFilesDir(), PackServer.cleanName(call.getString("name")))))); // проверка на эмуляторе
                 else throw new IOException("?");
