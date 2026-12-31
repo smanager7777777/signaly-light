@@ -96,4 +96,4 @@ function createGpu(o) {
   }
   return { pick, check, run, rest, fail, body, plans, state: st };
 }
-module.exports = { createGpu, WAYS, GOOD, V, off };
+module.exports = { createGpu, word, WAYS, GOOD, V, off };

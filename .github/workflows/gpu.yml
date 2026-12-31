@@ -23,6 +23,17 @@ jobs:
           node -e "require('./windows/modelpack.js').create({ root: () => 'say' }).install([require('fs').readdirSync('packs').map((n) => 'packs/' + n)[0]], () => {}).then(() => console.log('модели готовы'))"; ls say
           cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null && cd ..; node tests/fake-voice.js golos 48000 8000
           node tests/gpu/say-ways.js say/golos-pomoshchnik golos/proba 2>&1 | sed 's/^/gpu: /'
+      # DirectML не берёт программную карту сам — ему её даёт warp.exe; сеть звука, черты и высота, со слиянием слоёв и без
+      - name: warp.exe
+        shell: pwsh
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse --branch v1.31.1 https://github.com/microsoft/onnxruntime ort; git -C ort sparse-checkout set include
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /O2 /utf-8 /std:c++17 /Iort\include\onnxruntime\core\session /Iort\include\onnxruntime\core\providers\dml tests\gpu\warp.cpp /Fe:warp.exe"
+      - name: DirectML на WARP
+        timeout-minutes: 30
+        run: |
+          node tests/gpu/say-ref.js say/golos-pomoshchnik golos/proba.pth w > list.txt; cat list.txt; ./warp.exe "$(cygpath -wa windows/node_modules/onnxruntime-node/bin/napi-v6/win32/x64)" list.txt | sed 's/^/gpu: /'
   warp:
     if: ${{ !endsWith(github.ref_name, '-golos') }}
     runs-on: windows-latest
