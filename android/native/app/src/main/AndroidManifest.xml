@@ -77,7 +77,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- шрифт эмодзи библиотека берёт у сервисов Google: они обновляются — и Android закрывает вместе с ними «Свет», посреди слушания в фоне. Страницам он не нужен -->
+        <!-- шрифт эмодзи библиотека берёт у сервисов Google; обновятся они в эту минуту — Android закроет и «Свет». Страницам он не нужен (свой шрифт WebView берёт сам, в первые секунды) -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

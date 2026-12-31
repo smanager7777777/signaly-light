@@ -4,7 +4,7 @@
  *
  * createMusicLib({store {get(k, d), set(k, v)}, media, scores}) — media: звук (media.js, своя база), scores: то же для партитур.
  *   list() → [{key, name, len, at, sum, bad}]; add(File) → {key, name}; audio(key) → Blob|null; score(key) / putScore(s); remove(key)
- *   presets() — готовые + свои; savePreset(p); removePreset(id); copyPreset(id, имя)
+ *   presets() — готовые + свои; savePreset(p); removePreset(id) → снимок для putBack(снимок); renamePreset(id, имя) → '' или почему нельзя; copyPreset(id, имя)
  *   sett(key) → {preset, simple, palette, colors, rules} — исключение для трека; setSett(key, x|null); presetFor(key) → набор с исключением
  *   lists — плейлисты (С-102): [{id, name, keys[], updated}] поверх общей библиотеки: трек может быть в нескольких, удаление списка треки не трогает;
  *     addList(имя, keys), renameList, removeList, listAdd(id, keys), listDrop(id, key), listMove(id, откуда, куда), keysOf(id) — '' = вся музыка
@@ -95,13 +95,16 @@
       preset: (id) => own().find((p) => p.id === id) || Presets.get(id) || null,
       savePreset(p) { const n = Fx.normPreset(p); if (Presets.get(n.id)) { n.id = 'my-' + now().toString(36); } n.updated = now(); const l = own(), i = l.findIndex((x) => x.id === n.id); if (i >= 0) l[i] = n; else l.push(n); set('presets', l); emit('presets', n.id); return n; },
       copyPreset(id, name) { const p = api.preset(id); if (!p) return null; return api.savePreset(Object.assign({}, JSON.parse(JSON.stringify(p)), { id: 'my-' + now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name || p.name + ' — копия' })); },
-      removePreset(id) { set('presets', own().filter((p) => p.id !== id)); emit('presets', id); },
+      // у треков, где он выбран, запись остаётся: пока режима нет, они играют общим, вернули — снова им
+      removePreset(id) { const l = own(), i = l.findIndex((p) => p.id === id); if (i < 0) return null; const p = l[i]; l.splice(i, 1); set('presets', l); emit('presets', id); return { p, i }; },
+      putBack(q) { if (!q || !q.p) return; const l = own(); if (l.some((x) => x.id === q.p.id)) return; l.splice(Math.min(q.i, l.length), 0, q.p); set('presets', l); emit('presets', q.p.id); },
+      renamePreset(id, name) { const l = own(), p = l.find((x) => x.id === id), n = String(name || '').replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60); if (!p) return 'Готовый режим переименовать нельзя.'; if (!n) return 'Напишите новое название.'; p.name = n; p.updated = now(); set('presets', l); emit('presets', id); return ''; },
       sett(key) { return normSett((get('sett', {}) || {})[key]) || null; },
       setSett(key, x) { const s = get('sett', {}) || {}; const n = normSett(x); if (n) { n.updated = now(); s[key] = n; } else delete s[key]; set('sett', s); emit('sett', key); },
       get common() { return get('common', 'auto'); }, set common(id) { set('common', id); set('commonAt', now()); emit('sett', ''); },
       // набор для трека: общий (или свой) + исключения. 'auto' — решает режиссёр (director.js), сюда приходит готовый base
       presetFor(key, base) {
-        const s = api.sett(key) || {}, p = JSON.parse(JSON.stringify(base || api.preset(s.preset || (api.common === 'auto' ? Presets.DEFAULT : api.common)) || Presets.get(Presets.DEFAULT)));
+        const s = api.sett(key) || {}, p = JSON.parse(JSON.stringify(base || api.preset(s.preset) /* удалён — общий */ || api.preset(api.common === 'auto' ? Presets.DEFAULT : api.common) || Presets.get(Presets.DEFAULT)));
         if (s.rules) p.rules = s.rules; if (s.simple) p.simple = s.simple; if (s.palette) { p.palette = s.palette; p.colors = s.colors || null; }
         return Fx.normPreset(p);
       },

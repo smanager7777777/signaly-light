@@ -14,7 +14,7 @@
     if (APP) document.documentElement.classList.add('app');
     if (PHONE) document.documentElement.classList.add('phone');
     const fmt = (ms) => { ms = Math.max(0, Math.floor(ms / 1000)); return Math.floor(ms / 60) + ':' + String(ms % 60).padStart(2, '0'); };
-    let tipT = 0; function tip(t, bad) { const n = $('tip'); n.textContent = t; n.classList.toggle('bad', !!bad); n.style.display = 'block'; clearTimeout(tipT); tipT = setTimeout(() => { n.style.display = 'none'; }, bad ? 7000 : 3500); }
+    let tipT = 0; function tip(t, bad, act) { const n = $('tip'); n.textContent = ''; n.appendChild(el('span', '', t)); if (act) { const b = el('button', 'on', act.text); b.id = 'tipAct'; b.onclick = () => { n.style.display = 'none'; act.fn(); }; n.appendChild(b); } n.classList.toggle('bad', !!bad); n.style.display = act ? 'flex' : 'block'; clearTimeout(tipT); tipT = setTimeout(() => { n.style.display = 'none'; }, act ? 9000 : bad ? 7000 : 3500); }
     const msg = (t, bad) => { $('msg').textContent = t || ''; $('msg').classList.toggle('bad', !!bad); };
 
     // ---------- хранилище, контроллеры, показ ----------
@@ -88,7 +88,7 @@
     }
     async function removeTrack(key) { dropJob(key); if (pc) pc.cancel(key); if (cur && cur.key === key) { stopAudio(); cur = null; show.set({ score: null }); dirty = true; renderOpts(); renderInfo(); } await lib.remove(key); lists.sync(); renderList(); }
     // окошко поверх экрана: заголовок, содержимое, «Готово»
-    function dialog(title, build) { const box = $('dlgBody'), again = () => { box.textContent = ''; build(box, again); }; $('dlgT').textContent = title; again(); $('dlg').style.display = 'flex'; const f = box.querySelector('input,button'); if (f && !PHONE) f.focus(); }
+    function dialog(title, build, close) { $('dlgX').textContent = close || 'Готово'; $('dlgX').classList.toggle('on', !close); const box = $('dlgBody'), again = () => { box.textContent = ''; build(box, again); }; $('dlgT').textContent = title; again(); $('dlg').style.display = 'flex'; const f = box.querySelector('input,button'); if (f && !PHONE) f.focus(); }
     const closeDlg = () => { $('dlg').style.display = 'none'; $('dlgBody').textContent = ''; };
     $('dlgX').onclick = closeDlg; $('dlg').onclick = (e) => { if (e.target === $('dlg')) closeDlg(); };
     const lists = root.MusicLists.create({ $, el, lib, UI, saveUI, tip, fmt, dialog, open: (k, p) => open(k, p), cur: () => cur && cur.key, live: () => !!live, jobOf, remove: removeTrack, left, cancel: PHONE ? cancelJob : null, late: (k) => !!pc && pc.late(k) });
@@ -378,11 +378,51 @@
     SL.forEach(([k, a, b, f], n) => { const e = el('div', 'ends dim'), i = el('input'); e.append(el('span', '', a), el('span', '', b)); i.type = 'range'; i.min = k === 'bri' ? 5 : 0; i.max = 100; i.id = 's_' + k; i.setAttribute('aria-label', a + ' — ' + b); let tm = 0; i.addEventListener('input', () => { setSimple(k, f(+i.value)); clearTimeout(tm); tm = setTimeout(() => refresh('draw'), 90); }); i.addEventListener('change', () => refresh()); $(n < 2 ? 'sl1' : 'sl2').append(e, i); });
     const curPreset = () => (live ? live.preset : amb ? amb.preset : cur && cur.preset);
     function renderModes() {
-      const id = amb ? ambSet().id : live ? lib.common : setId(), box = $('sets'); box.textContent = '';
-      const card = (pid, name, note, own) => { const b = el('button', pid === id ? 'on' : ''); b.append(name); if (note) b.appendChild(el('small', '', note)); b.onclick = () => (amb ? (ambPut({ id: pid, simple: {}, palette: '', colors: null, pid: '' }), refresh()) : chooseSet(pid)); b.dataset.set = pid; box.appendChild(b); };
-      $('modesT').textContent = amb ? 'Вид света без музыки' : 'Режим'; if (amb) { Ambient.LIST.concat(ambOwn()).forEach((p) => card(p.id, p.name, p.note)); $('again').style.display = 'none'; return; }
-      card('auto', 'Режиссёр', cur && cur.open && !live ? Director.direct(cur.open).note : 'сам подбирает под каждый трек'); lib.presets().filter((p) => !p.amb).forEach((p) => card(p.id, p.name, p.note));
+      const id = amb ? ambSet().id : live ? lib.common : setId(), box = $('sets'); box.textContent = ''; let mine = false;
+      const card = (pid, name, note, own) => { const b = el('button', pid === id ? 'on' : ''); b.append(name); if (note) b.appendChild(el('small', '', note)); b.onclick = () => (amb ? (ambPut({ id: pid, simple: {}, palette: '', colors: null, pid: '' }), refresh()) : chooseSet(pid)); b.dataset.set = pid; if (ownPreset(pid)) { holdable(b, pid); mine = true; } box.appendChild(b); }, hint = () => { const h = $('setsHint'); h.style.display = mine ? '' : 'none'; h.textContent = PHONE ? 'Долгое нажатие на свой режим — переименовать или удалить' : 'Долгое нажатие или правая кнопка мыши на своём режиме — переименовать или удалить'; };
+      $('modesT').textContent = amb ? 'Вид света без музыки' : 'Режим'; if (amb) { Ambient.LIST.concat(ambOwn()).forEach((p) => card(p.id, p.name, p.note)); $('again').style.display = 'none'; hint(); return; }
+      card('auto', 'Режиссёр', cur && cur.open && !live ? Director.direct(cur.open).note : 'сам подбирает под каждый трек'); lib.presets().filter((p) => !p.amb).forEach((p) => card(p.id, p.name, p.note)); hint();
       $('again').style.display = id === 'auto' && !live ? '' : 'none';
+    }
+    // ---------- свои режимы: переименовать, удалить (долгое нажатие, правая кнопка мыши, голос) ----------
+    const norm1 = (s) => Talk.words(s).join(' '), READY = () => [{ id: 'auto', name: 'Режиссёр' }].concat(Presets.LIST, Ambient.LIST), ownPreset = (id) => (Presets.get(id) || Ambient.get(id) ? null : lib.preset(id));
+    // горит то, что поменяется, — лента плавно гаснет и загорается уже новым; dip — множитель яркости для такта
+    let dip = null; const D_OUT = 700, D_IN = 1300; const dipGain = () => { if (!dip) return 1; const p = performance.now() - dip.at; if (!dip.done) return Math.max(0, 1 - p / D_OUT); if (p >= D_IN) { dip = null; return 1; } return (p / D_IN) ** 1.5; };
+    async function soft(lit, fn) { while (dip && !dip.done) await dip.wait; if (!lit || !show.wanted) return fn(); const d = dip = { at: performance.now(), done: false }; d.wait = new Promise((r) => setTimeout(r, D_OUT)); await d.wait; try { return fn(); } finally { d.done = true; d.at = performance.now(); } }
+    const litBy = (id) => (amb ? ambSet().id === id : live ? lib.common === id : !!cur && setId() === id);
+    // → снимок для возврата: сам режим и что было выбрано
+    async function removeMode(id) {
+      const p = ownPreset(id); if (!p) return null;
+      return soft(litBy(id), () => { const q = lib.removePreset(id); if (!q) return null; if (lib.common === id) { q.tune = common(); lib.common = 'auto'; setCommon('commonTune', {}); q.common = true; } if (ambSet().id === id) { q.amb = ambSet(); ambPut({ id: Ambient.DEFAULT, simple: {}, palette: '', colors: null, pid: '' }); if (amb) amb.calm = -1; } refresh(); return q; });
+    }
+    // вернуть; то, что с тех пор выбрали сами, не трогать
+    function returnMode(q) {
+      const mine = (q.common && lib.common === 'auto' && !amb) || (q.amb && amb && ambSet().id === Ambient.DEFAULT) || (!amb && cur && (lib.sett(cur.key) || {}).preset === q.p.id);
+      return soft(mine, () => { lib.putBack(q); if (q.common && lib.common === 'auto') { lib.common = q.p.id; setCommon('commonTune', q.tune); } if (q.amb && ambSet().id === Ambient.DEFAULT) { ambPut(q.amb); if (amb) amb.calm = -1; } refresh(); });
+    }
+    function renameMode(id, name) { const n = norm1(name), twin = READY().concat(lib.presets()).find((p) => p.id !== id && norm1(p.name) === n && n); if (twin) return 'Режим «' + twin.name + '» уже есть — выберите другое название.'; const bad = lib.renamePreset(id, name); if (!bad) refresh(); return bad; }
+    async function dropMode(id) { $('tip').style.display = 'none'; const q = await removeMode(id); if (q) tip('Режим «' + q.p.name + '» удалён', false, { text: 'Вернуть', fn: () => returnMode(q).then(() => tip('Режим «' + q.p.name + '» снова в списке')) }); }
+    function modeMenu(id) {
+      const p = ownPreset(id); if (!p) return;
+      dialog('Режим «' + p.name + '»', (box) => {
+        const f = el('form', 'row'), i = el('input', 'grow'), ok = el('button', 'on', 'Переименовать'), why = el('div', 'dim bad'), del = el('button', '', 'Удалить режим'); i.type = 'text'; i.id = 'mdName'; i.maxLength = 60; i.value = p.name; i.setAttribute('aria-label', 'Новое название'); ok.id = 'mdRename'; del.id = 'mdDel'; del.type = 'button'; why.id = 'mdWhy'; f.append(i, ok); f.style.flexWrap = 'wrap'; i.style.flexBasis = '150px';
+        f.onsubmit = (e) => { e.preventDefault(); if (i.value.trim() === p.name) { closeDlg(); return; } const bad = renameMode(id, i.value); if (bad) { why.textContent = bad; return; } closeDlg(); tip('Теперь режим называется «' + lib.preset(id).name + '»', false, { text: 'Вернуть', fn: () => { lib.renamePreset(id, p.name); refresh(); } }); };
+        del.onclick = () => { closeDlg(); dropMode(id); }; box.append(f, why, del);
+      }, 'Закрыть');
+    }
+    // голосом; → {bad} или {say, back}
+    async function modeOrder(o2) {
+      const own = lib.presets().filter((p) => !p.ready), nm = norm1(o2.name || ''), what = o2.act === 'del' ? 'удалить' : 'переименовать'; let p = null;
+      if (nm) { p = own.find((x) => norm1(x.name) === nm); if (!p) { const r = READY().find((x) => norm1(x.name) === nm); return { bad: r ? '«' + r.name + '» — готовый режим, его нельзя ' + what + '.' : 'Режима «' + o2.name + '» нет.' }; } }
+      else if (o2.now) { p = ownPreset(amb ? ambSet().id : live ? lib.common : setId()); if (!p) return { bad: '«' + modeName() + '» — готовый режим, его нельзя ' + what + '.' }; } else return { bad: 'Какой режим ' + what + '? Скажите с названием: «' + (o2.act === 'del' ? 'Удали режим Вечер' : 'Переименуй режим Вечер в Закат') + '».' };
+      if (o2.act === 'ren') { if (!o2.to) return { bad: 'Как назвать? Скажите: «Переименуй режим ' + p.name + ' в …».' }; const was = p.name, bad = renameMode(p.id, o2.to); return bad ? { bad } : { say: 'Режим «' + was + '» теперь называется «' + lib.preset(p.id).name + '».', back: () => { lib.renamePreset(p.id, was); refresh(); } }; }
+      const q = await removeMode(p.id); return q ? { say: 'Удалила режим «' + p.name + '».', back: () => returnMode(q) } : { bad: 'Режима «' + p.name + '» уже нет.' };
+    }
+    // долгое нажатие пальцем или мышью; палец поехал — это прокрутка
+    function holdable(b, id) {
+      let t = 0, at = null, held = false; const off2 = () => { clearTimeout(t); at = null; }, fire = () => { off2(); held = true; setTimeout(() => { held = false; }, 700); if ($('dlg').style.display !== 'flex') modeMenu(id); }; b.dataset.own = '1';
+      b.addEventListener('pointerdown', (e) => { if (e.button) return; off2(); held = false; at = [e.clientX, e.clientY]; t = setTimeout(fire, 550); }); b.addEventListener('pointermove', (e) => { if (at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) off2(); }); ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => b.addEventListener(n, off2));
+      b.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!held) fire(); }); b.addEventListener('click', (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
     }
     const modeName = () => { if (amb) return ambBase(ambSet().id).name; const id = live ? lib.common : setId(); return id === 'auto' ? (live ? 'Универсальный (режиссёру нужен разобранный трек)' : 'Режиссёр') : (lib.preset(id) || {}).name || ''; };
     function renderTune() { const P = curPreset(); ['sl2more'].forEach((k) => { if ($(k)) $(k).style.display = amb ? 'none' : ''; }); $('s_melody').style.display = $('s_melody').previousSibling.style.display = $('s_dyn').style.display = $('s_dyn').previousSibling.style.display = $('s_density').style.display = $('s_density').previousSibling.style.display = amb ? 'none' : ''; $('modeNow').textContent = modeName(); if (P) SL.forEach(([k, , , f]) => { const i = $('s_' + k); if (document.activeElement !== i) i.value = f(P.simple[k]); }); }
@@ -457,7 +497,7 @@
     $('setSel').onchange = () => chooseSet($('setSel').value);
     $('setName').onchange = () => { const p = lib.preset(setId()); if (p && !Presets.get(p.id)) { p.name = $('setName').value.trim() || p.name; lib.savePreset(p); refresh(); } };
     $('setCopy').onclick = () => { if (!cur) return; const n = lib.savePreset(Object.assign({}, cur.preset, { id: 'my-' + Date.now().toString(36), name: (setId() === 'auto' ? cur.t.name.replace(/\.\w+$/, '').slice(0, 40) : lib.preset(setId()).name) + ' — мой', rules: cur.preset.rules.map((r) => Object.assign({}, r, { src: Object.assign({}, r.src, { at: [] }) })) })); lib.common = n.id; const s = lib.sett(cur.key); if (s) { delete s.rules; delete s.preset; lib.setSett(cur.key, s); } refresh(); tip('Набор «' + n.name + '» — теперь общий для всех треков'); };
-    $('setDel').onclick = () => { const id = setId(); lib.removePreset(id); if (lib.common === id) lib.common = 'auto'; refresh(); };
+    $('setDel').onclick = () => dropMode(setId());
     $('setSave').onclick = () => { if (!cur) return; const p = cur.preset, a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lib.presetFile(p)], { type: 'application/json' })); a.download = 'Набор ' + p.name.replace(/[^\p{L}\p{N} ._-]/gu, '') + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
     $('setOpen').onclick = () => $('setFile').click(); $('setFile').onchange = async () => { const f = $('setFile').files[0]; $('setFile').value = ''; if (!f) return; try { const p = lib.takePreset(await f.text()); lib.common = p.id; refresh(); tip('Набор «' + p.name + '» добавлен'); } catch (e) { tip(e.message, true); } };
 
@@ -531,7 +571,7 @@
     const voiceApi = {
       ctx: () => ({ music: hasMusic(), lists: (lib.lists || []).map((l) => l.name), modes: [{ id: 'auto', name: 'Режиссёр' }].concat(lib.presets().map((p) => ({ id: p.id, name: p.name })), Ambient.LIST.map((p) => ({ id: p.id, name: p.name }))), sets: colorSets.list().map((s) => ({ id: s.id, name: s.name })), tracks: lib.tracks.map((t) => clean(t.name)), look: lookNow(), vol: UI.vol, track: cur && playing() ? clean((lib.track(cur.key) || {}).name) : '' }),
       async run(o2) {
-        const d = o2.do; if (d === 'look') return runLook(o2);
+        const d = o2.do; if (d === 'look') return runLook(o2); if (d === 'mode') return modeOrder(o2);
         if (d === 'on') { if (show.wanted) return { say: 'Свет уже включён' }; if (hasMusic() || (cur && playing())) light(true); else startAmb(); return null; }
         if (d === 'off') { if (amb) stopAmb(true); await blast('off', true); return { say: 'Погасила свет' }; }
         if (d === 'vol') { if (live) return { bad: 'Сейчас слышен звук другой программы — его громкость меняется в Windows.' }; const was = UI.vol; setVol(o2.to != null ? o2.to : was + o2.by); return UI.vol === was ? { say: was >= 100 ? 'Громче музыку уже не сделать.' : was <= 0 ? 'Музыка и так без звука.' : 'Громкость музыки и так ' + was + ' %.' } : { say: o2.to != null ? Talk.speak({ do: 'vol', to: UI.vol }) : Talk.speak(o2), show: 'Музыка ' + (UI.vol > was ? 'громче' : 'тише') + ': ' + was + ' → ' + UI.vol + ' %' }; }
@@ -607,7 +647,7 @@
     function beat() {
       over.tick();
       if (xf) xfTick();
-      if (show.wanted) { const g = tailGain(), idle = !live && !amb && !playing() && !calOn; show.frame(now0(), g != null ? g : idle ? 0.35 * xfGain() : xfGain()); }
+      if (show.wanted) { const g = tailGain(), idle = !live && !amb && !playing() && !calOn; show.frame(now0(), (g != null ? g : idle ? 0.35 * xfGain() : xfGain()) * dipGain()); }
       if (!live && !calOn && cur && playing() && UI.auto && UI.xfade && !xf && aud().duration > 30 && aud().duration - aud().currentTime < XF / 1000 + 0.1) crossfade();
     }
     // свет не горит, музыка не играет — считать нечего: такт реже, чтобы слушание в фоне не тратило батарею
