@@ -200,6 +200,7 @@
     function dim(k) { const c = copy(); c.list.filter((p) => p.on).forEach((p) => { if (k.bri != null) p.bri = k.bri; if (k.briBy) p.bri = clamp(k.briBy === -50 ? Math.round(p.bri / 2) : p.bri + k.briBy, 5, 100); if (p.kind === 'amb') { if (k.speed != null) p.speed = k.speed; if (k.speedBy) p.speed = clamp((p.speed == null ? 40 : p.speed) + k.speedBy, 0, 100); } }); save(c); draw(); }
     return {
       show(b) { box = b; draw(); }, draw, order, start, alarmed, clear, dim, full, snap, back, shown: () => parts.running && cfg().list.some(solid), state: () => ({ parts: cfg().list.map((p) => ({ id: p.id, name: p.name })), waves: cfg().list.filter(isRun).length, partSets: packs.map((x) => ({ id: x.id, name: x.name })) }), get packs() { return packs; }, lit() { if (parts.any()) { parts.run(true); draw(); } }, stop(why, fast) { if (parts.running) parts.run(false, why, fast); }, touch: parts.touch, feed: parts.feed, addPart, save, set: (x) => { save(x); draw(); }, parts,
+      tell: () => (parts.running ? cfg().list.filter((p) => p.on).map((p) => ({ solid: solid(p), say: '«' + p.name + '» — ' + about(p).replace(/[«»]/g, '') })) : []),
       brief() { const c = cfg(), a = c.list.filter((p) => p.on).length, b = packNow(); return parts.running && a ? ' · частей ленты ' + a + (b ? ', набор «' + b.name + '»' : '') : ''; }, get cfg() { return parts.cfg; }, get running() { return parts.running; }, get open() { return openId; },
     };
   }

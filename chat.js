@@ -12,7 +12,7 @@
   const A = root.ChatAi, T = root.Talk, HOUR = 3600e3, KEEP = 0.5 * HOUR, CARE = HOUR; // разговор помнится полчаса, серьёзный тон после беды — час
   const num = (n, a, b, c) => { const k = Math.abs(n) % 100, d = k % 10; return n + ' ' + (k > 10 && k < 20 ? c : d === 1 ? a : d > 1 && d < 5 ? b : c); };
   function create(o) {
-    const { Host, store, speak, api, tip } = o, V = Host.voice, M = Host.mem, phone = Host.kind === 'android', el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
+    const { Host, store, speak, api, tip } = o, note = speak.notice, V = Host.voice, M = Host.mem, phone = Host.kind === 'android', el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
     const cfg = A.norm(store.get('chat', A.DEF)), talk = Object.assign({ list: [], at: 0, care: 0 }, store.get('chat.talk', {})), st = { ask: 0, mem: null, err: '', q: '', edit: '', gone: null, sure: false, add: '' }; let setBox = null, memBox = null, sig = '';
     const keep = () => { store.set('chat', cfg); o.redraw(); }, keepTalk = () => store.set('chat.talk', talk), put = (x) => { Object.assign(cfg, A.norm(Object.assign({}, cfg, x))); keep(); };
     const fresh = () => { if (Date.now() - talk.at > KEEP) talk.list = []; if (Date.now() - talk.care > CARE) talk.care = 0; }, reset = () => { talk.list = []; talk.care = 0; keepTalk(); };
@@ -32,6 +32,7 @@
     }
     // ---------- настройки голосом: что изменила и как вернуть ----------
     async function tune(ord) {
+      if (ord.key === 'notice') return Object.assign(await note.order(ord), { ask: true }); // настройка самих уведомлений: ответ — вслух, иначе не понять, послушалась ли
       if (ord.do === 'mem') return memory(ord); const k = ord.key, yes = (v, a, b) => (v ? a : b);
       if (k === 'simple' || k === 'chat' || k === 'self') { const f = { simple: 'simple', chat: 'on', self: 'self' }[k], was = cfg[f], on = ord.on !== false; put({ [f]: on }); return { say: { simple: yes(on, 'Простой режим включён: на приказы отвечаю коротко.', cfg.on ? 'Простой режим выключен: теперь только беседа.' : 'Простой режим выключен.'), chat: yes(on, 'Беседа включена. Говорите со мной о чём угодно.', 'Беседа выключена.'), self: yes(on, 'Буду сама менять громкость, когда это к месту.', 'Громкость сама больше не меняю.') }[k], back: () => put({ [f]: was }) }; }
       if (k === 'brain') { const i = await V.info(), L = i.link || {}, can = L.can || '', fast = phone ? /fast/.test(can) : !!(i.llm && i.llm.fast), to = ord.to, say = (v) => (v === 'fast' ? 'Отвечаю быстрее: думает модель поменьше.' : 'Отвечаю точнее: думает большая модель. Первый ответ — чуть позже, она загружается.'); if (phone && !L.on) return { bad: 'Ноутбук не на связи: модель беседы выбирается на нём.' }; if (!(phone ? /pick/.test(can) : i.llm && i.llm.pick)) return { bad: 'Для выбора нужны оба файла на ноутбуке — «Беседа» и «Модели голоса».' }; if (fast === (to === 'fast')) return { say: fast ? 'И так отвечаю быстрее.' : 'И так отвечаю точнее.' }; await V.brain(to); o.redraw(true); return { say: say(to), back: async () => { await V.brain(fast ? 'fast' : 'best'); o.redraw(true); } }; }
@@ -41,15 +42,16 @@
       return speak.change(ord);
     }
     // ---------- память ----------
-    async function load() { try { st.mem = await M.get(); st.err = ''; } catch (e) { st.err = e.message || String(e); if (!st.mem) st.mem = { mem: root.Memory.blank(), off: true }; } drawMem(); return st.mem; }
-    async function op(a) { const r = await M.op(a); st.mem = r; drawMem(); return r; }
+    async function load() { try { st.mem = await M.get(); st.err = ''; note.take(st.mem.mem); } catch (e) { st.err = e.message || String(e); if (!st.mem) st.mem = { mem: root.Memory.blank(), off: true }; } drawMem(); return st.mem; }
+    async function op(a) { const r = await M.op(a); st.mem = r; note.take(r.mem); drawMem(); return r; }
     const add = (text, by) => op({ op: 'add', id: root.Memory.id(), text, at: Date.now(), by: by || 'me' }), del = (x) => op({ op: 'del', id: x.id, at: Date.now() }), again = (x) => op({ op: 'add', id: root.Memory.id(), text: x.text, at: x.at, by: x.by });
+    const rules = (m) => m.items.some((x) => x.rule), low1 = (t) => t.charAt(0).toLowerCase() + t.slice(1);
     async function memory(ord) {
       const { mem } = await load();
-      if (ord.act === 'add') { const r = await add(ord.text); if (r.same) return { say: 'Это я уже помню.' }; return { say: 'Запомнила.' + (mem.on ? '' : ' Но память сейчас выключена — в разговоре я её не использую.'), noted: r.item, back: () => del(r.item) }; }
-      if (ord.act === 'show') return { say: mem.items.length ? 'Помню ' + num(mem.items.length, 'запись', 'записи', 'записей') + '. Вот они.' : 'Пока ничего не помню.', show: true };
-      if (ord.act === 'clear') { if (!mem.items.length) return { say: 'Забывать нечего: память пуста.' }; st.ask = Date.now() + 25000; st.sure = true; return { say: 'Точно забыть всё? Вернуть будет нельзя. Скажите «да» или «нет».', show: true }; }
-      const x = ord.text ? root.Memory.best(mem.items, ord.text) : mem.items[mem.items.length - 1]; if (!x) return { bad: 'Такого в памяти нет.' }; await del(x); return { say: 'Забыла: ' + x.text.charAt(0).toLowerCase() + x.text.slice(1) + '.', back: () => again(x) };
+      if (ord.act === 'add') { const r = await add(ord.text); if (r.item && r.item.rule) return { say: r.same ? 'Это я уже помню.' : 'Запомнила: ' + low1(r.item.text) + '.', noted: r.item, back: r.same ? null : () => del(r.item), ask: true }; if (r.same) return { say: 'Это я уже помню.' }; return { say: 'Запомнила.' + (mem.on ? '' : ' Но память сейчас выключена — в разговоре я её не использую.'), noted: r.item, back: () => del(r.item) }; }
+      if (ord.act === 'show') return { say: mem.items.length ? 'Помню ' + num(mem.items.length, 'запись', 'записи', 'записей') + '. Вот они.' : 'Пока ничего не помню.', show: true, ask: true };
+      if (ord.act === 'clear') { if (!mem.items.length) return { say: 'Забывать нечего: память пуста.' }; st.ask = Date.now() + 25000; st.sure = true; return { say: 'Точно забыть всё?' + (rules(mem) ? ' Настройки уведомлений тоже станут обычными.' : '') + ' Вернуть будет нельзя. Скажите «да» или «нет».', show: true, ask: true }; }
+      const x = ord.text ? root.Memory.best(mem.items, ord.text) : mem.items[mem.items.length - 1]; if (!x) return { bad: 'Такого в памяти нет.' }; await del(x); return { say: 'Забыла: ' + low1(x.text) + '.' + (x.rule ? ' Теперь говорю вслух, как обычно.' : ''), back: () => again(x) };
     }
     const wipe = async () => { st.ask = 0; st.sure = false; await op({ op: 'clear', at: Date.now() }); reset(); };
     // «да» и «нет» после вопроса; что-то другое — вопрос снят, фраза идёт обычным путём
@@ -78,7 +80,7 @@
       const f = el('form', 'row'), t = el('input', 'grow'), ok = el('button', 'on', 'Добавить'); t.type = 'text'; t.id = 'meAdd'; t.maxLength = root.Memory.LEN; t.placeholder = 'Добавить: люблю чай с мятой'; t.setAttribute('aria-label', 'Новая запись'); f.append(t, ok); f.onsubmit = (e) => { e.preventDefault(); const v = t.value.trim(); if (!v) return; t.value = ''; t.blur(); add(v).then((r) => { if (r.same) tip('Такая запись уже есть'); }, oops); }; b.appendChild(f);
       if (m.items.length > 3 || st.q) { const q = el('input'); q.type = 'text'; q.id = 'meFind'; q.value = st.q; q.placeholder = 'Найти'; q.setAttribute('aria-label', 'Найти в памяти'); q.oninput = () => { st.q = q.value; list(); }; b.appendChild(q); }
       const l = el('div'); l.id = 'meList'; b.appendChild(l); list();
-      if (st.sure) { const w = el('div', 'bad', 'Забыть все записи — ' + m.items.length + '? Вернуть будет нельзя.'), r = el('div', 'row'); w.id = 'meSure'; U.btn(r, 'meYes', 'Да, забыть всё', () => wipe().then(() => tip('Память пуста'), oops), 'grow'); U.btn(r, 'meNo', 'Нет', () => { st.sure = false; st.ask = 0; drawMem(); }, 'on grow'); b.append(w, r); } else if (m.items.length) U.btn(b, 'meClear', 'Забыть всё…', () => { st.sure = true; drawMem(); });
+      if (st.sure) { const w = el('div', 'bad', 'Забыть все записи — ' + m.items.length + '?' + (rules(m) ? ' Настройки уведомлений тоже станут обычными.' : '') + ' Вернуть будет нельзя.'), r = el('div', 'row'); w.id = 'meSure'; U.btn(r, 'meYes', 'Да, забыть всё', () => wipe().then(() => tip('Память пуста'), oops), 'grow'); U.btn(r, 'meNo', 'Нет', () => { st.sure = false; st.ask = 0; drawMem(); }, 'on grow'); b.append(w, r); } else if (m.items.length) U.btn(b, 'meClear', 'Забыть всё…', () => { st.sure = true; drawMem(); });
     }
     const oops = (e) => { st.err = e.message || String(e); drawMem(); };
     function list() {
@@ -87,11 +89,11 @@
       if (!L.length) l.appendChild(el('div', 'dim', st.q ? 'Ничего не нашлось.' : 'Пока пусто. Скажите «запомни, что…» или просто поговорите.'));
       L.slice(0, 300).forEach((x) => {
         const w = el('div', 'meItem'); w.dataset.id = x.id;
-        if (st.edit === x.id) { const f = el('form', 'row'), t = el('input', 'grow'), ok = el('button', 'on', 'Готово'); t.type = 'text'; t.maxLength = root.Memory.LEN; t.value = x.text; t.setAttribute('aria-label', 'Исправить запись'); f.append(t, ok); f.onsubmit = (e) => { e.preventDefault(); const v = t.value.trim(); st.edit = ''; t.blur(); if (v && v !== x.text) op({ op: 'edit', id: x.id, text: v, at: Date.now() }).catch(oops); else drawMem(); }; w.appendChild(f); l.appendChild(w); setTimeout(() => t.focus(), 0); return; }
-        w.append(el('div', '', x.text)); const r = el('div', 'row'); r.append(el('span', 'grow dim', (x.by === 'ai' ? 'записала сама' : 'ваша запись') + (x.at ? ', ' + day(x.at) : ''))); U.btn(r, '', 'Исправить', () => { st.edit = x.id; list(); }, 'spDef'); U.btn(r, '', 'Удалить', () => { st.gone = x; del(x).catch(oops); }, 'spDef'); w.appendChild(r); l.appendChild(w);
+        if (st.edit === x.id) { const f = el('form', 'row'), t = el('input', 'grow'), ok = el('button', 'on', 'Готово'); t.type = 'text'; t.maxLength = root.Memory.LEN; t.value = x.text; t.setAttribute('aria-label', 'Исправить запись'); f.append(t, ok); f.onsubmit = (e) => { e.preventDefault(); const v = t.value.trim(); st.edit = ''; t.blur(); if (v && v !== x.text && x.rule && !root.Notice.plain(v)) { tip('Не поняла эту настройку — оставила прежнюю. Например: «Не говорить, где сменился свет», «Говорить, где сменился свет, не чаще раза в 10 минут»', true); drawMem(); } else if (v && v !== x.text) op({ op: 'edit', id: x.id, text: v, at: Date.now() }).catch(oops); else drawMem(); }; w.appendChild(f); l.appendChild(w); setTimeout(() => t.focus(), 0); return; }
+        w.append(el('div', '', x.text)); const r = el('div', 'row'); r.append(el('span', 'grow dim', (x.rule ? 'что говорить вслух' : x.by === 'ai' ? 'записала сама' : 'ваша запись') + (x.at ? ', ' + day(x.at) : ''))); U.btn(r, '', 'Исправить', () => { st.edit = x.id; list(); }, 'spDef'); U.btn(r, '', 'Удалить', () => { st.gone = x; del(x).catch(oops); }, 'spDef'); w.appendChild(r); l.appendChild(w);
       }); if (L.length > 300) l.appendChild(el('div', 'dim', 'Показаны 300 из ' + L.length + ' — ищите словами.'));
     }
-    if (M && M.on) M.on(() => { if (memBox && memBox.isConnected && memBox.style.display !== 'none') load(); });
+    note.on(() => { if (memBox && memBox.isConnected && memBox.style.display !== 'none') load(); }); if (M && M.on) M.on(() => { if (memBox && memBox.isConnected && memBox.style.display !== 'none') load(); });
     return { cfg, state: st, talk, takes, turn, help, kin, care, tune, confirm, settings, reset, put, load, op, drop: (x) => del(x), memory(b) { memBox = b; st.edit = ''; st.gone = null; drawMem(); return load(); } };
   }
   root.Chat = { create };

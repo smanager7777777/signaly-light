@@ -595,6 +595,8 @@
         if (d === 'track') { const n = Talk.match(lib.tracks.map((t) => clean(t.name)), o2.name), t = n && lib.tracks.find((x) => clean(x.name) === n); if (!t) return { bad: 'Трека «' + o2.name + '» нет.' }; open(t.key, true); return { say: 'Играет «' + n + '»' }; }
         return { bad: 'Не поняла — свет не меняю.' };
       },
+      // «где сейчас свет?»: что на всей ленте и что на каждой части
+      where() { if (parts.alarmed() === 'light') return 'Горит аварийный свет.'; const l = parts.tell(), base = amb || (show.wanted && (live || cur)) ? '«' + modeName() + '»' : ''; if (!show.wanted && !l.length) return 'Сейчас светом управляет пульт: музыка света выключена.'; const rest = l.some((p) => p.solid); return (base ? 'На всей ленте' + (rest ? ', кроме частей,' : '') + ' — ' + base + '.' : l.length ? 'На ленте — то, что включено на пульте.' : 'Свет включён, но показывать пока нечего: музыка не играет.') + (l.length ? ' Части: ' + l.slice(0, 6).map((p) => p.say).join('; ') + (l.length > 6 ? ' и ещё ' + (l.length - 6) : '') + '.' : ''); },
       vol(v) { if (v != null) setVol(v); return UI.vol; },
       snap: () => ({ parts: parts.snap(), tune: LS.get('music.commonTune', {}), mode: lib.common, amb: LS.get('music.amb', {}), on: !!amb, light: show.wanted, key: cur ? cur.key : '', sett: cur ? JSON.parse(JSON.stringify(lib.sett(cur.key) || null)) : null }),
       // части — тоже, если их меняла сама просьба (all); иначе только показать снова, если их спрятал выключенный свет
@@ -604,7 +606,8 @@
       duck(v, ms) { quiet[typeof v === 'number' ? 'say' : 'mic'] = typeof v === 'number' ? v : v ? 0.15 : 1; if (hall) { hall.gain.cancelScheduledValues(0); hall.gain.setTargetAtTime(Math.min(quiet.say, quiet.mic), ctx.currentTime, (ms || 240) / 3000); } },
     };
     const lamp = VoiceLight.create({ store, over, layers, music: () => show.wanted && hasMusic(), lag: () => show.lagMs(), shift: () => (Host.kind === 'android' ? 0 : off()), phone: Host.kind === 'android', example: () => (speak ? speak.example() : lamp.demo()) });
-    const speak = root.Speak && Host.say ? root.Speak.create({ lamp, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)).concat(root.ChatAi.common(root.ChatAi.norm(LS.get('chat', {})).kin)) }) : null;
+    const notice = root.Notice.create({ mem: Host.mem || null, store });
+    const speak = root.Speak && Host.say ? root.Speak.create({ lamp, notice, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)).concat(root.ChatAi.common(root.ChatAi.norm(LS.get('chat', {})).kin)) }) : null;
     const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip, speak }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
 
     // ---------- совпадение: щелчок и вспышка ----------
