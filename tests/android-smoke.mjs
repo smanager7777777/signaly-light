@@ -15,6 +15,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fail = (m) => { console.error('android: FAIL —', m); process.exitCode = 1; };
 // картинка в журнал сборки (файлы сборки сессии недоступны): уменьшенная, base64
 const shot = (name) => { if (!process.env.SHOT) return; const f = process.env.SHOT + '-' + name + '.png'; fs.writeFileSync(f, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 })); try { console.log('SHOT ' + name + ' ' + execFileSync('convert', [f, '-resize', '360x', '-quality', '45', 'jpg:-'], { maxBuffer: 1e7 }).toString('base64')); } catch (e) { /* нет ImageMagick */ } };
+// предел времени и «где стоим»: зависшая проверка сама говорит, на чём (14 минут — вдвое больше обычного)
+let here = 'начало'; const T0 = Date.now(), log0 = console.log; console.log = (...a) => { here = String(a[0]).slice(0, 120); log0(...(/^android:/.test(here) ? ['[' + Math.round((Date.now() - T0) / 1000) + ' с] ' + a[0], ...a.slice(1)] : a)); };
+setTimeout(() => { console.error('android: FAIL — вышло время; последнее — ' + here); try { console.error(execFileSync('adb', ['logcat', '-d', '-t', '1500'], { encoding: 'utf8', maxBuffer: 1e8, timeout: 20000 }).split('\n').filter((x) => /svet|Capacitor|chromium|AndroidRuntime|Console|ANR/i.test(x)).slice(-80).join('\n').slice(-12000)); } catch (e) { console.error(String(e).slice(0, 300)); } process.exit(1); }, 14 * 60000).unref();
 const until = async (fn, ms, what) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) { fail('не дождались: ' + what); return null; } await sleep(100); } };
 
 const wled = createServer({ udp: true, udpHost: '0.0.0.0' }), addr = HOST + ':' + (await wled.listen(0, '0.0.0.0')).split(':')[1];

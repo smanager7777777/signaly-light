@@ -225,7 +225,7 @@ jobs:
         with: { name: shots-windows, path: '${{ runner.temp }}/windows-*.png', if-no-files-found: ignore }
 
   android:
-    timeout-minutes: 80
+    timeout-minutes: 45
     needs: [models, say] # модели программы — для проверки «телефон ↔ ноутбук»; в ветке droid-* — из кэша main
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
