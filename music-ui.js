@@ -610,7 +610,10 @@
       if (show.wanted) { const g = tailGain(), idle = !live && !amb && !playing() && !calOn; show.frame(now0(), g != null ? g : idle ? 0.35 * xfGain() : xfGain()); }
       if (!live && !calOn && cur && playing() && UI.auto && UI.xfade && !xf && aud().duration > 30 && aud().duration - aud().currentTime < XF / 1000 + 0.1) crossfade();
     }
-    setInterval(beat, 8);
+    // свет не горит, музыка не играет — считать нечего: такт реже, чтобы слушание в фоне не тратило батарею
+    let beatT = 0, idle8 = 0, slow = false; const pace = () => { clearInterval(beatT); beatT = setInterval(pulse, slow ? 40 : 8); };
+    function pulse() { beat(); idle8 = show.wanted || xf || over.on || layers.active() || playing() ? 0 : idle8 + 1; const s = idle8 > 250; if (s !== slow) { slow = s; pace(); } }
+    pace();
     let secT = 0;
     function frame(ts) {
       if (document.visibilityState === 'visible') {

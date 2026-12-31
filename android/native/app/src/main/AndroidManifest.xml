@@ -10,6 +10,10 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- слушание в фоне: микрофон у службы, уведомление «Слушаю», просьба не усыплять -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:allowBackup="true"
@@ -57,10 +61,10 @@
         <service
             android:name=".PlayService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Показ светового сценария: команды контроллеру ленты по локальной сети, пока экран занят другим" />
+                android:value="Показ светового сценария: команды контроллеру ленты по локальной сети, пока экран занят другим или погашен" />
         </service>
 
         <provider

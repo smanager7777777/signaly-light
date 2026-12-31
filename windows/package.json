@@ -35,6 +35,8 @@
       "onnx-fix.js",
       "modelpack.js",
       "voice-proc.js",
+      "tray.js",
+      "mic-use.js",
       "say.js",
       "say-proc.js",
       "say-text.js",

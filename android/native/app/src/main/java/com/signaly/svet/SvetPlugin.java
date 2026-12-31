@@ -60,7 +60,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Мост страниц к телефону (host.js): поиск в сети, запросы мимо WebView, экран и служба показа, пакеты .svetpack. */
-@CapacitorPlugin(name = "Svet", permissions = @Permission(alias = "mic", strings = { Manifest.permission.RECORD_AUDIO }))
+@CapacitorPlugin(name = "Svet", permissions = { @Permission(alias = "mic", strings = { Manifest.permission.RECORD_AUDIO }), @Permission(alias = "note", strings = { "android.permission.POST_NOTIFICATIONS" }) })
 public class SvetPlugin extends Plugin {
 
     static final int PORT = 47811;
@@ -74,6 +74,8 @@ public class SvetPlugin extends Plugin {
 
     @Override
     public void load() {
+        rule = new Ear(getContext(), () -> { Voice v = voice; if (v != null) v.poke(); });
+        PlayService.off = () -> earOff("note");
         bindWifi();
         for (String d : new String[] { "out", "in" }) { // остатки прошлых запусков
             File[] l = dir(d).listFiles();
@@ -93,7 +95,10 @@ public class SvetPlugin extends Plugin {
         stopReceive();
         ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
         if (wifiWatch != null) try { cm.unregisterNetworkCallback(wifiWatch); } catch (Exception e) { /* уже снят */ }
-        PlayService.set(getContext(), false);
+        PlayService.off = null;
+        play = rule.on = false;
+        PlayService.set(getContext(), false, false, false, "");
+        rule.close();
         stopVoice();
         pool.shutdownNow();
         udpPool.shutdownNow();
@@ -127,7 +132,13 @@ public class SvetPlugin extends Plugin {
                 if (n.equals(cur)) {
                     cur = null;
                     cm.bindProcessToNetwork(null);
+                    rule.wifi(null);
                 }
+            }
+
+            @Override
+            public void onLinkPropertiesChanged(Network n, android.net.LinkProperties p) {
+                if (n.equals(cur)) rule.wifi(p);
             }
         };
         try {
@@ -328,8 +339,8 @@ public class SvetPlugin extends Plugin {
                 if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
-            KeepWebView.playing = play;
-            PlayService.set(getContext(), play);
+            this.play = play;
+            keep();
             call.resolve();
         });
     }
@@ -468,6 +479,9 @@ public class SvetPlugin extends Plugin {
 
     // ---------- голос: распознавание здесь (Voice), умная модель — ноутбук (VoiceLink), нет его — своя (Llm), нет её — словарь на странице ----------
     static final String VOICE_PACK = "golos-telefon";
+    private Ear rule = null;
+    private volatile boolean play = false, want = false; // идёт показ; страница просила слушать постоянно
+    private volatile String wake = "Искра";
     private ModelPack packs = null;
     private Voice voice = null;
     private Llm llm = null;
@@ -490,6 +504,86 @@ public class SvetPlugin extends Plugin {
     protected void handleOnResume() {
         super.handleOnResume();
         listen(true);
+        rule.front = true;
+        rule.learn();
+        Voice v = voice;
+        if (v != null) {
+            if (want && !v.on()) v.begin(true); else v.poke();
+        }
+        keep();
+        PlayService.tell(getContext(), "", "");
+        notifyListeners("voice", new JSObject().put("ev", "front")); // могли вернуться из настроек телефона
+    }
+
+    // ---------- слушание в фоне ----------
+    private static String heldText(String why) {
+        switch (why) {
+            case "call": return "Идёт звонок. Продолжу, когда он закончится";
+            case "app": return "Микрофон занят другим приложением. Продолжу, когда освободится";
+            case "wifi": return "Телефон не в домашнем Wi-Fi";
+            case "battery": return "Заряд ниже " + Ear.LOW + " %. Продолжу на зарядке";
+            default: return "";
+        }
+    }
+
+    /** Служба, уведомление и «страница не спит» — по тому, что сейчас идёт. */
+    private void keep() {
+        KeepWebView.playing = play || rule.on;
+        String h = voice == null ? "" : voice.held();
+        // запустить службу с микрофоном можно только с экрана; уже запущенная живёт и в фоне
+        PlayService.set(getContext(), play, rule.on && (rule.front || PlayService.earUp), "wifi".equals(h) || "battery".equals(h), h.isEmpty() ? "Начните с обращения: «" + wake + ", …»" : heldText(h));
+    }
+
+    private void heard(JSObject o) {
+        if ("busy".equals(o.getString("ev"))) {
+            keep();
+            if ("battery".equals(o.getString("why"))) PlayService.tell(getContext(), "«Свет» перестал слушать", "Заряд телефона ниже " + Ear.LOW + " %. Поставьте на зарядку — продолжу сама.");
+            else if ("".equals(o.getString("why"))) PlayService.tell(getContext(), "", "");
+        }
+        notifyListeners("voice", o);
+    }
+
+    /** «Выключить» в уведомлении: микрофон закрывается здесь же, страница узнаёт следом. */
+    private void earOff(String by) {
+        want = rule.on = false;
+        if (voice != null) voice.stop();
+        keep();
+        notifyListeners("voice", new JSObject().put("ev", "off").put("by", by));
+    }
+
+    private boolean noteOk() {
+        return androidx.core.app.NotificationManagerCompat.from(getContext()).areNotificationsEnabled();
+    }
+
+    private JSObject earInfo() {
+        android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        return new JSObject().put("on", rule.on).put("up", PlayService.earUp).put("held", voice == null ? "" : voice.held()).put("where", rule.where()).put("free", pm.isIgnoringBatteryOptimizations(getContext().getPackageName())).put("note", noteOk()).put("brand", android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private void earSet(PluginCall call) {
+        rule.on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        wake = call.getString("wake", wake);
+        rule.learn();
+        main.post(() -> { keep(); call.resolve(earInfo()); });
+    }
+
+    @PermissionCallback
+    private void noteAsked(PluginCall call) {
+        if (noteOk()) earSet(call);
+        else call.reject("без уведомления «Слушаю» в фоне не слушаю: не было бы видно, что микрофон открыт. Разрешите: Настройки → Приложения → Свет → Уведомления");
+    }
+
+    /** Открыть нужное место настроек телефона. */
+    private void fix(String what) {
+        Uri me = Uri.parse("package:" + getContext().getPackageName());
+        if ("home".equals(what)) {
+            rule.here();
+            return;
+        }
+        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me);
+        try {
+            getActivity().startActivity("battery".equals(what) ? new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, me) : i);
+        } catch (Exception e) { getActivity().startActivity(i); }
     }
     private NsdManager.RegistrationListener linkAdvert = null;
 
@@ -500,7 +594,7 @@ public class SvetPlugin extends Plugin {
 
     private synchronized void startVoice() {
         if (voice != null) return;
-        voice = new Voice(getContext(), packs(), o -> main.post(() -> notifyListeners("voice", o)));
+        voice = new Voice(getContext(), packs(), rule, o -> main.post(() -> heard(o)));
         File libs = new File(getContext().getApplicationInfo().nativeLibraryDir);
         llm = new Llm(new File(libs, "libllama-server.so"), libs, new File(getContext().getNoBackupFilesDir(), "llm"));
         link = new VoiceLink();
@@ -534,7 +628,13 @@ public class SvetPlugin extends Plugin {
     protected void handleOnPause() {
         super.handleOnPause();
         listen(false);
-        if (voice != null) voice.stop(); // в фоне Android микрофон не даёт
+        rule.front = false;
+        Voice v = voice;
+        if (v == null) return;
+        boolean one = v.once();
+        if (one || !rule.on || !PlayService.earUp) v.stop(); // без службы слушания Android в фоне микрофон не даёт
+        else v.poke();
+        if (one) notifyListeners("voice", new JSObject().put("ev", "silence")); // фразу по кнопке прервали; постоянное слушание страница включит снова сама
     }
 
     /** Почему умная модель здесь не запустится; пусто — запустится. */
@@ -557,6 +657,13 @@ public class SvetPlugin extends Plugin {
             requestPermissionForAlias("mic", call, "micAsked");
             return;
         }
+        if ("bg".equals(call.getString("cmd"))) {
+            if (Boolean.TRUE.equals(call.getBoolean("on", false)) && !noteOk()) {
+                if (android.os.Build.VERSION.SDK_INT >= 33 && getPermissionState("note") != PermissionState.GRANTED) requestPermissionForAlias("note", call, "noteAsked");
+                else noteAsked(call);
+            } else earSet(call);
+            return;
+        }
         pool.execute(() -> {
             try {
                 startVoice();
@@ -576,13 +683,27 @@ public class SvetPlugin extends Plugin {
         File g = gguf();
         switch (cmd) {
             case "info":
-                r.put("asr", voice.kind()).put("link", new JSObject().put("on", link.on()).put("name", link.name()).put("can", link.can()).put("port", linkPort));
+                r.put("asr", voice.kind()).put("link", new JSObject().put("on", link.on()).put("name", link.name()).put("can", link.can()).put("port", linkPort)).put("ear", earInfo());
                 if (g == null && packs().dir(VOICE_PACK) != null) r.put("why", llmBad());
                 if (g != null) r.put("llm", new JSObject().put("by", "cpu").put("state", llm.step).put("load", llm.load).put("why", llm.why));
                 break;
-            case "begin": voice.begin(Boolean.TRUE.equals(call.getBoolean("always", false))); break;
+            case "begin": {
+                boolean a = Boolean.TRUE.equals(call.getBoolean("always", false));
+                if (a) want = true;
+                if (rule.front || (a && rule.on && PlayService.earUp)) voice.begin(a); // свёрнуто и в фоне не слушаем — начнёт, когда вернутся на экран
+                break;
+            }
             case "end": voice.end(); break;
-            case "stop": voice.stop(); break;
+            case "stop": want = false; voice.stop(); break;
+            case "fix": fix(call.getString("what", "")); break;
+            case "feed": { // проверка на эмуляторе: запись вместо микрофона, через ms
+                if ((getContext().getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) throw new IOException("?");
+                byte[] b = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+                short[] x = new short[b.length / 2];
+                for (int i = 0; i < x.length; i++) x[i] = (short) ((b[2 * i] & 255) | (b[2 * i + 1] << 8));
+                main.postDelayed(() -> { if (voice != null) voice.feed(x); }, call.getInt("ms", 0));
+                break;
+            }
             case "mute": voice.mute = Boolean.TRUE.equals(call.getBoolean("on", false)); break;
             case "warm":
                 if (link.on()) try { link.ask("{\"warm\":true}", 3000); } catch (IOException e) { /* ноутбук отошёл */ } // пусть и ноутбук готовит модель

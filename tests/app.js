@@ -165,6 +165,20 @@ const rejects = async (p, re) => { let e = null; try { await p; } catch (x) { e 
   T += 500; pl2.seek(5000); tr.align(); assert(Math.abs(el.currentTime - 4.5) < 0.01, 'прыжок — звук за светом');
   T += 2900; pl2.tick(); T += 200; pl2.tick(); assert.strictEqual(pl2.state, 'end'); assert(el.paused, 'конец — тишина');
   tr.off(); pl2.play(); await sleep(0); assert(el.paused, 'звук выключен — не играет'); pl2.stop();
+  // ---------- слушание в фоне: чей сейчас микрофон (реестр Windows) и меню значка у часов ----------
+  {
+    const Mic = require('../windows/mic-use.js'), Tray = require('../windows/tray.js'), K = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone';
+    const NOW = 1790000000000, ft = (ms) => '0x' + ((BigInt(ms) + 11644473600000n) * 10000n).toString(16), row = (key, a, z) => '\r\n' + K + '\\' + key + '\r\n    LastUsedTimeStart    REG_QWORD    ' + ft(a) + '\r\n    LastUsedTimeStop    REG_QWORD    ' + (z ? ft(z) : '0x0') + '\r\n', un = (exe) => 'NonPackaged\\' + exe.replace(/\\/g, '#');
+    const own = 'C:\\Users\\u\\Programs\\svet\\Svet.exe', tg = 'C:\\Users\\u\\Telegram Desktop\\Telegram.exe', ago = NOW - 60000, head = K + '\r\n    Value    REG_SZ    Allow\r\n';
+    let text = head + row(un(own), ago), alive = true, ignore = []; const told = [], m = Mic.create({ own, now: () => NOW, up: () => 3600, ignore: () => ignore, read: async () => text, alive: async () => alive, changed: (n) => told.push(n) });
+    assert.strictEqual(await m.look(), '', 'не слушаем — не спрашиваем'); m.watch(true); await sleep(5); assert.strictEqual(m.busy(), '', 'свой микрофон — не чужой');
+    text = head + row(un(own), ago) + row(un(tg), ago); await m.look(); assert.deepStrictEqual([m.busy(), told], ['Telegram', ['Telegram']], 'звонок в Telegram');
+    text = head + row(un(tg), ago, NOW - 1000); await m.look(); assert.deepStrictEqual(told, ['Telegram', ''], 'договорили — микрофон наш');
+    text = head + row(un(tg), NOW - 7200000); assert.strictEqual(await m.look(), '', 'запись осталась с прошлого включения'); text = head + row(un(tg), ago); alive = false; assert.strictEqual(await m.look(), '', 'программы уже нет'); alive = true;
+    text = head + row('Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe', ago); assert.strictEqual(await m.look(), 'WindowsSoundRecorder', 'программа из магазина'); ignore = ['WindowsSoundRecorder']; assert.strictEqual(await m.look(), '', 'этой не уступать');
+    text = head + row(un(tg), ago); await m.look(); m.watch(false); assert.strictEqual(told[told.length - 1], '', 'перестали слушать — и ждать нечего');
+    const lab = (s) => Tray.items(s).filter((x) => x.label).map((x) => x.label); assert.deepStrictEqual(lab({ live: true, hold: '', wake: 'Искра' }), ['Слушаю: «Искра, …»', 'Не слушать', 'Открыть пульт', 'Открыть «Музыку»', 'Выход']); assert.deepStrictEqual(lab({ live: false, hold: 'Telegram' }).slice(0, 2), ['Не слушаю', 'Слушать']); assert(/Telegram/.test(lab({ live: true, hold: 'Telegram' })[0]));
+  }
   console.log('app: OK');
   process.exit(0);
 })().catch((e) => { console.error('app: FAIL', e); process.exit(1); });

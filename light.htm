@@ -21,7 +21,7 @@
   html.phone { --in: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px)); --sat: max(8px, var(--in), min(calc(var(--in) * 99), calc(var(--in) / 2 + 15px))); overscroll-behavior: none; scroll-padding: calc(84px + var(--sat)) 0 calc(12px + var(--sab)); }
   #ledbar { position: fixed; top: 0; left: 0; width: 100%; height: var(--sat); z-index: 90; pointer-events: none; }
   /* поверх пульта открыто окно — пульт под ним стоит на месте */
-  html.phone:has(#edFrame), html.phone:has(#musFrame:not([style*="none"])), html.phone:has(.cpk-w), html.phone:has(#lockOv.on) { overflow: hidden; }
+  html.phone:has(#edFrame), html.phone:has(#musFrame:not([style*="none"]):not([style*="hidden"])), html.phone:has(.cpk-w), html.phone:has(#lockOv.on) { overflow: hidden; }
   h1 { font-size: 20px; margin: 4px 0 12px; display: flex; align-items: center; gap: 10px; }
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; margin-bottom: 12px; }
@@ -1741,11 +1741,15 @@
   function openMusic() {
     if (Host.kind === 'windows') { Host.openPage('music'); return; }
     if (!APP) { location.href = 'music.htm' + location.search; return; }
-    let f = $('musFrame'); if (f) { f.style.display = ''; return; }
-    f = el('iframe'); f.id = 'musFrame'; f.allow = 'autoplay; microphone'; f.src = 'music.htm' + location.search; document.body.appendChild(f);
+    const f = $('musFrame'); if (f) { f.style.display = f.style.visibility = ''; return; }
+    musicFrame();
   }
+  function musicFrame() { const f = el('iframe'); f.id = 'musFrame'; f.allow = 'autoplay; microphone'; f.src = 'music.htm' + location.search; document.body.appendChild(f); return f; }
+  // постоянное слушание живёт на экране «Музыка»: на телефоне он открывается сам, невидимым; спрятать совсем — когда всё разложит по местам
+  if (Host.kind === 'android') setTimeout(() => { if ($('musFrame') || !(LS.get('voice', null) || {}).always) return; const f = musicFrame(); f.style.visibility = 'hidden'; const t = setInterval(() => { if (f.style.visibility !== 'hidden' || !f.isConnected) clearInterval(t); else if (f.contentWindow.__music) { clearInterval(t); f.style.display = 'none'; } }, 500); }, 1500);
   const musicPlays = () => { const f = $('musFrame'), m = f && f.contentWindow && f.contentWindow.__music; return !!(m && (!m.aud().paused || m.show.wanted)); };
-  window.__closeMusic = () => { const f = $('musFrame'); if (!f) return; if (musicPlays()) f.style.display = 'none'; else f.remove(); };
+  const musicHears = () => { const f = $('musFrame'), m = f && f.contentWindow && f.contentWindow.__music; return !!(m && m.voice && m.voice.cfg.always && Host.voice); };
+  window.__closeMusic = () => { const f = $('musFrame'); if (!f) return; if (musicPlays() || musicHears()) f.style.display = 'none'; else f.remove(); };
   $('musBtn').onclick = openMusic;
   $('voiceBtn').onclick = () => { try { localStorage.setItem('signaly-light.voice.ask', String(Date.now())); } catch (e) { /* откроется без микрофона */ } openMusic(); if (Host.bus) Host.bus({ type: 'voice' }, 'pult'); }; // микрофон — на экране «Музыка» (voice.js)
   setInterval(() => { const l = fleet.selOnline().some((d) => d.client && d.client.info && d.client.info.live); $('musBtn').textContent = '♫ Музыка света' + (musicPlays() ? ' — играет' : ''); $('musMsg').textContent = l ? 'Сейчас лентой управляет музыка или речь помощника: цвет и эффекты пульта будут видны, когда они закончатся. Аварийные кнопки действуют сразу.' : 'Программа сама разбирает трек на инструменты и ноты, и каждый светодиод живёт под них.'; }, 1000);
@@ -1757,7 +1761,7 @@
   window.__back = () => {
     if (document.body.classList.contains('locked')) return true; // экран заблокирован на время показа
     if (ColorPick.back()) return true;
-    const mf = $('musFrame'); if (mf && mf.style.display !== 'none') { if (!(mf.contentWindow.__back && mf.contentWindow.__back())) window.__closeMusic(); return true; }
+    const mf = $('musFrame'); if (mf && mf.style.display !== 'none' && mf.style.visibility !== 'hidden') { if (!(mf.contentWindow.__back && mf.contentWindow.__back())) window.__closeMusic(); return true; }
     const f = $('edFrame');
     if (f) { if (!(f.contentWindow.__back && f.contentWindow.__back())) window.__closeEditor(); return true; }
     return false;

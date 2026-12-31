@@ -4,10 +4,14 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
+import android.media.AudioRecordingConfiguration;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.NoiseSuppressor;
+import android.os.Build;
+import android.os.SystemClock;
 import com.getcapacitor.JSObject;
 import com.k2fsa.sherpa.onnx.FeatureConfig;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
@@ -25,7 +29,8 @@ import java.util.Arrays;
 /**
  * Распознавание речи на телефоне: sherpa-onnx, без интернета — то же, что windows/voice-proc.js. Микрофон открыт, только пока слушаем.
  * Модель: GigaAM v4 из файла «Модели голоса», нет его — малая из приложения (assets/voice). Конец фразы слышит Silero VAD.
- * События: level {v}, speech {on}, text {text, ms, sec}, silence, error {why}.
+ * События: level {v}, speech {on}, text {text, ms, sec}, silence, error {why}; у постоянного слушания — busy {why}: почему микрофон отпущен
+ * (Ear.hold; app — его занял другой), пусто — снова слушает. Отпустив микрофон, ждёт и открывает его сам.
  */
 class Voice {
 
@@ -33,20 +38,36 @@ class Voice {
         void ev(JSObject o);
     }
 
+    /** Микрофон не открылся или замолчал: постоянное слушание попробует ещё раз. */
+    private static class Mic extends RuntimeException {
+        Mic(String m) { super(m); }
+    }
+
     private static final int SR = 16000, WIN = 512, KEEP = SR * 20;
     private final AssetManager assets;
     private final ModelPack packs;
+    private final Ear rule;
+    private final AudioManager am;
     private final Out out;
     private OfflineRecognizer rec = null;
     private Vad vad = null;
     private String loaded = "";
     private volatile int gen = 0;
     private volatile boolean finish = false;
+    private volatile int run = 0;
+    private volatile boolean runAlways = false;
+    private volatile String held = "";
+    private final Object nap = new Object();
+    private boolean poked = false;
+    private volatile short[] feed = null;
+    private int fed0 = 0;
     /** Говорит сам помощник: вместо микрофона — тишина, иначе он услышит себя. */
     volatile boolean mute = false;
 
-    Voice(Context c, ModelPack packs, Out out) {
+    Voice(Context c, ModelPack packs, Ear rule, Out out) {
         this.assets = c.getAssets();
+        this.rule = rule;
+        this.am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
         this.packs = packs;
         this.out = out;
     }
@@ -114,7 +135,40 @@ class Voice {
     void begin(final boolean always) {
         final int my = ++gen;
         finish = false;
+        runAlways = always;
+        run = my;
+        poke();
         new Thread(() -> listen(my, always), "svet-voice").start();
+    }
+
+    /** Слушает (или ждёт, пока освободится микрофон). */
+    boolean on() {
+        return run != 0 && run == gen;
+    }
+
+    /** Слушает одну фразу по кнопке. */
+    boolean once() {
+        return on() && !runAlways;
+    }
+
+    /** Почему постоянное слушание сейчас ждёт; пусто — слушает. */
+    String held() {
+        String h = held;
+        return on() && runAlways && !"?".equals(h) ? h : "";
+    }
+
+    /** Что-то поменялось (сеть, зарядка, экран): не досыпать, а проверить сразу. */
+    void poke() {
+        synchronized (nap) {
+            poked = true;
+            nap.notifyAll();
+        }
+    }
+
+    /** Проверка на эмуляторе: вместо микрофона, которого у него нет, — запись. Дальше всё настоящее. */
+    void feed(short[] x) {
+        fed0 = 0;
+        feed = x;
     }
 
     void end() {
@@ -123,6 +177,7 @@ class Voice {
 
     void stop() {
         gen++;
+        poke();
     }
 
     /** Готовая запись 16 кГц (проверка на эмуляторе). */
@@ -146,26 +201,92 @@ class Voice {
         if (my == gen) out.ev(o);
     }
 
-    @SuppressLint("MissingPermission") // разрешение спрашивает SvetPlugin до вызова
+    private void hold(int my, String why) {
+        if (my != gen || why.equals(held)) return;
+        held = why;
+        say(my, new JSObject().put("ev", "busy").put("why", why));
+    }
+
     private void listen(int my, boolean always) {
+        try {
+            held = "?"; // о первом «слушаю» страница и уведомление узнают тоже
+            for (int miss = 0; my == gen; ) {
+                synchronized (nap) {
+                    poked = false;
+                }
+                String why = always ? rule.hold() : "";
+                if (why.isEmpty()) {
+                    long t = SystemClock.elapsedRealtime();
+                    try {
+                        why = once(my, always);
+                    } catch (Mic e) {
+                        if (!always) throw e;
+                        why = "app";
+                    }
+                    if (!always || my != gen) return;
+                    miss = SystemClock.elapsedRealtime() - t > 10000 ? 0 : Math.min(3, miss + 1);
+                }
+                hold(my, why);
+                rest(my, why, miss);
+            }
+        } catch (Throwable e) {
+            say(my, new JSObject().put("ev", "error").put("why", e.getMessage() == null ? e.toString() : e.getMessage()));
+        } finally {
+            if (run == my) run = 0;
+        }
+    }
+
+    /** Подождать, не держа микрофон: занял другой — пока не закончит, но не дольше 15 с; не дома или мало заряда — пока что-нибудь не поменяется. */
+    private void rest(int my, String why, int miss) throws InterruptedException {
+        long end = SystemClock.elapsedRealtime() + ("app".equals(why) ? Math.min(15000, 2000L << miss) : "call".equals(why) ? 700 : 60000);
+        boolean seen = false;
+        for (long left; my == gen && (left = end - SystemClock.elapsedRealtime()) > 0; ) {
+            synchronized (nap) {
+                if (!poked) nap.wait(Math.min("app".equals(why) ? 1000 : 60000, left));
+                if (poked && !"app".equals(why)) return;
+                poked = false;
+            }
+            if (!"app".equals(why)) continue;
+            if (others()) seen = true;
+            else if (seen) return;
+        }
+    }
+
+    /** Пишет ли звук кто-то ещё (мы свой микрофон уже закрыли). Дежурный «Окей, Google» не в счёт. */
+    private boolean others() {
+        for (AudioRecordingConfiguration c : am.getActiveRecordingConfigurations()) if (c.getClientAudioSource() != 1999) return true; // 1999 — HOTWORD
+        return false;
+    }
+
+    /** Android отдал микрофон другому приложению, а нам — тишину (с Android 10). */
+    private static boolean silenced(AudioRecord r) {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        AudioRecordingConfiguration c = r.getActiveRecordingConfiguration();
+        return c != null && c.isClientSilenced();
+    }
+
+    /** Открыть микрофон и слушать; → почему отпустила (постоянное слушание) или пусто. */
+    @SuppressLint("MissingPermission") // разрешение спрашивает SvetPlugin до вызова
+    private String once(int my, boolean always) {
         AudioRecord r = null;
         AcousticEchoCanceler echo = null;
         NoiseSuppressor noise = null;
         try {
             int min = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             r = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, SR * 2 * 6)); // шесть секунд запаса: модель ещё загружается, а слова уже идут
-            if (r.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException("микрофон занят другим приложением");
+            if (r.getState() != AudioRecord.STATE_INITIALIZED) throw new Mic("микрофон занят другим приложением");
             if (AcousticEchoCanceler.isAvailable() && (echo = AcousticEchoCanceler.create(r.getAudioSessionId())) != null) echo.setEnabled(true);
             if (NoiseSuppressor.isAvailable() && (noise = NoiseSuppressor.create(r.getAudioSessionId())) != null) noise.setEnabled(true);
-            r.startRecording();
+            try {
+                r.startRecording();
+            } catch (IllegalStateException e) { throw new Mic("микрофон не включился"); }
+            if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new Mic("микрофон занят другим приложением");
             synchronized (this) { // второй разговор ждёт, пока закроется первый
-                if (my != gen) return;
+                if (my != gen) return "";
                 load();
                 vad.reset();
-                loop(my, always, r);
+                return loop(my, always, r);
             }
-        } catch (Throwable e) {
-            say(my, new JSObject().put("ev", "error").put("why", e.getMessage() == null ? e.toString() : e.getMessage()));
         } finally {
             if (echo != null) echo.release();
             if (noise != null) noise.release();
@@ -173,15 +294,27 @@ class Voice {
         }
     }
 
-    private void loop(int my, boolean always, AudioRecord r) {
+    private String loop(int my, boolean always, AudioRecord r) {
         short[] b = new short[WIN];
         float[] w = new float[WIN], keep = new float[KEEP];
         long fed = 0, quiet = 0, told = 0;
         boolean talk = false, heard = false;
         double sum = 0;
-        int cnt = 0;
+        int cnt = 0, mum = 0;
         while (my == gen) {
-            for (int at = 0, n; at < WIN && !finish; at += n) if ((n = r.read(b, at, WIN - at)) <= 0) throw new IllegalStateException("микрофон отключился (" + n + ")");
+            if (always && fed % (WIN * 16) == 0) { // дважды в секунду: не звонят ли, не отдал ли Android микрофон другому
+                String why = rule.hold();
+                if (!why.isEmpty()) return why;
+                mum = silenced(r) ? mum + 1 : 0;
+                if (mum > 1) return "app";
+                if (mum == 0 && fed > 0) hold(my, "");
+            }
+            for (int at = 0, n; at < WIN && !finish; at += n) if ((n = r.read(b, at, WIN - at)) <= 0) throw new Mic("микрофон отключился (" + n + ")");
+            short[] f = feed;
+            if (f != null) {
+                for (int i = 0; i < WIN; i++) b[i] = fed0 + i < f.length ? f[fed0 + i] : 0;
+                if ((fed0 += WIN) >= f.length) feed = null;
+            }
             if (mute && !finish) Arrays.fill(b, (short) 0);
             if (finish) vad.flush();
             else {
@@ -193,7 +326,7 @@ class Voice {
                 fed += WIN;
                 cnt += WIN;
                 vad.acceptWaveform(w);
-                if (System.currentTimeMillis() - told > 90) {
+                if (rule.front && System.currentTimeMillis() - told > 90) { // приложение свёрнуто — шкалу никто не видит
                     told = System.currentTimeMillis();
                     say(my, new JSObject().put("ev", "level").put("v", Math.min(1, Math.sqrt(sum / cnt) * 8)));
                     sum = 0;
@@ -219,12 +352,13 @@ class Voice {
                 heard = true;
                 if (!always) say(my, new JSObject().put("ev", "speech").put("on", false));
                 if (!always || !t.getString("text", "").isEmpty()) say(my, t.put("ev", "text"));
-                if (!always) return;
+                if (!always) return "";
             }
             if (finish || (!always && !heard && !talk && fed - quiet > SR * 7L)) {
                 say(my, new JSObject().put("ev", "silence"));
-                return;
+                return "";
             }
         }
+        return "";
     }
 }

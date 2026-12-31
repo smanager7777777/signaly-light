@@ -18,8 +18,8 @@
 
   function create(o) {
     const { Host, api, tip } = o, sp = o.speak || null, V = Host.voice || null, doc = document, el = (t, c, x) => { const n = doc.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
-    const cfg = Object.assign({ always: false, wake: WAKE }, o.store.get('voice', {})), keep = () => o.store.set('voice', cfg);
-    const st = { mode: 'idle', heard: '', did: '', who: '', bad: false, last: null, info: null, armed: 0, level: 0, undo: [], tried: [], text: '', cfg: false, ms: 0, view: '', more: '', noted: null }; let ui = null, seq = 0, armT = 0;
+    const cfg = Object.assign({ always: false, bg: false, wake: WAKE }, o.store.get('voice', {})), keep = () => o.store.set('voice', cfg);
+    const st = { mode: 'idle', heard: '', did: '', who: '', bad: false, last: null, info: null, armed: 0, level: 0, undo: [], tried: [], text: '', cfg: false, ms: 0, hold: null, ear: '', view: '', more: '', noted: null }; let ui = null, seq = 0, armT = 0;
     const chat = root.Chat && sp && V && V.chat && Host.mem ? root.Chat.create({ Host, store: o.store, speak: sp, api, tip, models: o.models, redraw: (again) => { if (again) info(); else draw(); } }) : null;
     // ---------- кто думает ----------
     async function think(text, ctx, prev, none, notPc) { // none — словарь не понял ничего: только тогда спрашиваем малую модель телефона (weak), она проще словаря там, где он тему узнал
@@ -85,17 +85,27 @@
     async function press() {
       open(true); if (sp) sp.stop(); if (!V) { tip('В браузере микрофон не работает — напишите фразу', true); if (ui) ui.text.focus(); return; }
       if (st.mode === 'listen') { st.mode = 'hear'; draw(); V.end(); return; } if (st.mode === 'start') return;
-      const was = st.mode; if (was === 'hear' || was === 'think') { seq++; V.stop(); } st.mode = 'start'; st.heard = st.did = st.who = ''; st.bad = false; draw(); try { warm(); await V.begin(false); st.mode = 'listen'; api.duck(true); } catch (e) { st.mode = 'idle'; st.bad = true; st.did = why(e); } draw();
+      const was = st.mode; if (was === 'hear' || was === 'think') { seq++; V.stop(); } st.mode = 'start'; st.hold = null; clearTimeout(tryT); st.heard = st.did = st.who = ''; st.bad = false; draw(); try { warm(); await V.begin(false); st.mode = 'listen'; api.duck(true); } catch (e) { st.mode = 'idle'; st.bad = true; st.did = why(e); } draw();
     }
     const warm = () => { if (chat && chat.cfg.on) V.warmChat(); else if (V && V.warm) V.warm(); };
     const why = (e) => (/NotAllowed|denied|разреш/i.test(String(e.name) + e.message) ? 'Нет доступа к микрофону. Разрешите его в настройках ' + (Host.kind === 'android' ? 'телефона: Приложения → Свет → Разрешения.' : 'Windows: Конфиденциальность → Микрофон → разрешить классическим приложениям.') : /NotFound|Requested device/i.test(String(e.name) + e.message) ? 'Микрофон не найден — подключите его.' : 'Микрофон не включился: ' + (e.message || e));
-    async function setAlways(v) { cfg.always = !!v; keep(); if (!V) return; if (!v) { V.stop(); st.mode = 'idle'; draw(); return; } try { await V.begin(true); st.mode = 'always'; } catch (e) { cfg.always = false; keep(); st.mode = 'idle'; st.bad = true; st.did = why(e); } draw(); }
-    const rest = () => { api.duck(false); if (cfg.always && V) V.begin(true).then(() => { if (st.mode === 'idle') { st.mode = 'always'; draw(); } }, () => {}); };
+    async function setAlways(v) { cfg.always = !!v; keep(); st.hold = null; clearTimeout(tryT); if (!V) return; if (!v) { V.stop(); st.mode = 'idle'; back2(); draw(); return; } try { await V.begin(true); st.mode = 'always'; begun = Date.now(); } catch (e) { cfg.always = false; keep(); st.mode = 'idle'; st.bad = true; st.did = why(e); } draw(); await back2(); }
+    // постоянное слушание само не выключается: микрофона нет (занят, переткнули, компьютер только включился) — пробует снова, всё реже, до раза в минуту
+    let tryT = 0, tries = 0, begun = 0; const HOLD = { call: 'идёт звонок', app: 'микрофон занят другим приложением', wifi: 'телефон не в домашнем Wi-Fi', battery: 'заряд ниже 20 %', lost: 'микрофон не отвечает' };
+    const later = (w) => { st.hold = { why: 'lost', name: w }; clearTimeout(tryT); if (Date.now() - begun > 30000) tries = 0; tryT = setTimeout(listen, Math.min(60000, 3000 * Math.pow(2, tries++))); draw(); };
+    async function listen() { clearTimeout(tryT); if (!cfg.always || !V || /^(start|listen|hear)$/.test(st.mode)) return; try { await V.begin(true); begun = Date.now(); if (st.hold && st.hold.why === 'lost') st.hold = null; if (st.mode === 'idle') st.mode = 'always'; draw(); } catch (e) { if (/NotAllowed|denied|доступ/i.test(String(e.name) + e.message)) { cfg.always = false; keep(); st.mode = 'idle'; st.bad = true; st.did = why(e); back2(); draw(); } else later(e.message || String(e)); } }
+    const rest = () => { api.duck(false); listen(); };
+    // фон: значок у часов или служба телефона знает, слушать ли без окна
+    async function back2() { if (!V || !V.back) return; try { await V.back({ on: cfg.bg, live: cfg.always, wake: cfg.wake }); st.ear = ''; } catch (e) { cfg.bg = false; keep(); st.ear = 'Не включилось: ' + (e.message || e) + '.'; } if (st.open && st.cfg) info(); else draw(); }
+    async function setBg(v) { cfg.bg = !!v; keep(); st.ear = ''; await back2(); draw(); }
     if (V) V.on(async (x) => {
       if (x.ev === 'level') { st.level = x.v; if (ui) ui.ring.style.transform = 'scale(' + (1 + 0.5 * x.v).toFixed(2) + ')'; return; }
+      if (x.ev === 'busy') { st.hold = x.why ? { why: x.why, name: x.name || '' } : null; if (x.why === 'call' && sp) sp.stop(); if (st.open && st.cfg) info(); else draw(); return; }
+      if (x.ev === 'front') { if (st.open && st.cfg) info(); return; }
+      if (x.ev === 'off' || x.ev === 'on') { await setAlways(x.ev === 'on'); if (x.ev === 'off') { st.heard = ''; st.bad = false; st.did = 'Больше не слушаю: выключили ' + (x.by === 'tray' ? 'у часов.' : 'в уведомлении.'); draw(); } return; }
       if (x.ev === 'speech') { if (st.mode === 'listen') { st.talk = x.on; if (!x.on) st.mode = 'hear'; draw(); } return; }
       if (x.ev === 'silence') { st.mode = 'idle'; st.bad = true; st.did = 'Ничего не услышала. Нажмите ещё раз и говорите ближе к микрофону.'; tell(false); draw(); rest(); return; }
-      if (x.ev === 'error') { st.mode = 'idle'; st.bad = true; st.did = 'Распознавание остановилось: ' + x.why; draw(); rest(); return; }
+      if (x.ev === 'error') { api.duck(false); if (cfg.always && (st.mode === 'always' || st.mode === 'idle')) { later(x.why); return; } st.mode = 'idle'; st.bad = true; st.did = 'Распознавание остановилось: ' + x.why; draw(); rest(); return; }
       if (x.ev !== 'text') return;
       if (st.mode === 'always' || (cfg.always && st.mode !== 'listen' && st.mode !== 'hear')) { // постоянное слушание: только с обращением или сразу после него
         const a = afterWake(x.text, cfg.wake), armed = Date.now() < st.armed; if (a == null && !armed) return; if (a === '') { st.armed = Date.now() + 8000; st.heard = x.text; st.did = 'Слушаю…'; st.bad = false; if (sp) sp.ok(); open(true); clearTimeout(armT); armT = setTimeout(draw, 8100); draw(); return; }
@@ -118,11 +128,12 @@
       ui = { b, set, memo: mem, mem: memory, chat: talkBox, more, noted, mic, ring, st: s, heard, did, who, btns, un, al, sv, nameBox, name, form, text, help, conf, voice };
     }
     function open(v) { if (!ui) build(); st.open = v; ui.b.classList.toggle('open', !!v); doc.documentElement.classList.toggle('vo-open', !!v); if (v) { if (!st.info) info(); warm(); if (sp) { sp.warm(); sp.names(); } } else if (st.mode === 'listen' || st.mode === 'start') { if (V) V.stop(); st.mode = 'idle'; rest(); } draw(); }
+    const held = () => (st.hold && cfg.always ? (st.hold.why === 'app' && st.hold.name ? 'микрофон занят: ' + st.hold.name : HOLD[st.hold.why] || 'микрофон занят') : '');
     const TXT = { idle: 'Нажмите и скажите, что сделать со светом', start: 'Включаю микрофон…', listen: 'Слушаю — говорите', hear: 'Распознаю…', think: 'Думаю…', always: 'Слушаю постоянно' }; let helpFor = null;
     function draw() {
-      const hb = doc.getElementById('voice'); if (hb) { hb.classList.toggle('rec', st.mode === 'listen'); hb.classList.toggle('on', st.mode === 'always'); hb.title = st.mode === 'always' ? 'Микрофон слушает постоянно' : 'Сказать, какой сделать свет'; } if (!ui) return;
+      const hb = doc.getElementById('voice'); if (hb) { hb.classList.toggle('rec', st.mode === 'listen'); hb.classList.toggle('on', st.mode === 'always' && !held()); hb.title = st.mode === 'always' ? (held() ? 'Пока не слушает: ' + held() : 'Микрофон слушает постоянно') : 'Сказать, какой сделать свет'; } if (!ui) return;
       const u = ui, busy = st.mode === 'think' || st.mode === 'hear'; u.b.dataset.mode = st.mode; u.mic.classList.toggle('on', st.mode === 'listen'); if (st.mode !== 'listen' && st.mode !== 'always') u.ring.style.transform = 'scale(1)';
-      u.st.textContent = !V ? 'Напишите, что сделать со светом' : st.mode === 'always' && Date.now() < st.armed ? 'Слушаю ответ — можно без обращения' : st.mode === 'idle' && chat && chat.cfg.on ? 'Нажмите и говорите — о чём угодно' : st.mode === 'always' ? 'Слушаю постоянно. Начните с обращения: «' + cfg.wake + ', …»' : st.mode === 'listen' && st.talk ? 'Слушаю… Замолчите — пойму, что фраза закончилась' : TXT[st.mode]; u.mic.parentNode.style.display = V ? '' : 'none';
+      u.st.textContent = !V ? 'Напишите, что сделать со светом' : st.mode === 'always' && held() ? 'Пока не слушаю: ' + held() + '. Продолжу сама' : st.mode === 'always' && Date.now() < st.armed ? 'Слушаю ответ — можно без обращения' : st.mode === 'idle' && chat && chat.cfg.on ? 'Нажмите и говорите — о чём угодно' : st.mode === 'always' ? 'Слушаю постоянно. Начните с обращения: «' + cfg.wake + ', …»' : st.mode === 'listen' && st.talk ? 'Слушаю… Замолчите — пойму, что фраза закончилась' : TXT[st.mode]; u.mic.parentNode.style.display = V ? '' : 'none';
       u.heard.textContent = st.heard ? '«' + st.heard + '»' : ''; u.did.textContent = busy ? '' : st.did; u.did.classList.toggle('bad', st.bad); u.who.textContent = !busy && st.who && !st.bad ? 'Ответила ' + st.who.replace(/^словарь/, 'словарь').replace(/^словарь правил$/, 'программа по словарю правил') + ', ' + (st.ms < 950 ? 'сразу' : 'за ' + (st.ms / 1000).toFixed(1).replace('.', ',') + ' с') + (st.err && /словарь/.test(st.who) ? '. ' + st.err : '') : !busy && st.err ? st.err : '';
       u.more.textContent = busy ? '' : st.more.replace(/^./, (c) => c.toUpperCase()); u.noted.style.display = st.noted && !busy ? '' : 'none'; if (st.noted && u.noted.dataset.id !== st.noted.id) { const n = st.noted, x = el('button', 'spDef', 'Убрать'); x.type = 'button'; x.id = 'voForget'; u.noted.dataset.id = n.id; x.onclick = async () => { x.disabled = true; try { await chat.drop(n); st.noted = null; delete u.noted.dataset.id; tip('Запись убрана'); } catch (e) { tip(e.message || String(e), true); } draw(); }; u.noted.textContent = ''; u.noted.append(el('span', '', 'Запомнила: ' + n.text), x); } if (!st.noted) delete u.noted.dataset.id;
       if (chat && helpFor !== chat.cfg.on) { helpFor = chat.cfg.on; u.help.textContent = ''; (chat.cfg.on ? TALK : HELP).forEach((h) => { const c = el('button', '', h); c.type = 'button'; c.onclick = () => { if (/…$/.test(h)) { u.text.value = h.replace(/…$/, ' '); u.text.focus(); } else say(h); }; u.help.appendChild(c); }); u.text.placeholder = chat.cfg.on ? 'или напишите' : 'или напишите: закат на море'; }
@@ -132,15 +143,33 @@
     function conf() {
       const c = ui.conf; if (c.contains(doc.activeElement) && doc.activeElement.tagName === 'INPUT' && doc.activeElement.type === 'text') return; c.textContent = ''; const i = st.info || {};
       if (V) {
-        const l = el('label', 'row'), k = el('input'); k.type = 'checkbox'; k.id = 'voAlways'; k.checked = cfg.always; k.onchange = () => setAlways(k.checked); l.append(k, el('span', '', 'Слушать постоянно')); c.append(l, el('div', 'dim', 'Тогда кнопку нажимать не нужно, но каждая фраза начинается с обращения: «' + cfg.wake + ', сделай закат». Без него речь и песни из колонок свет не трогают.' + (Host.kind === 'android' ? ' Работает, пока приложение на экране; батарея садится быстрее.' : ' Работает, пока открыто окно «Музыка» (можно свернуть).')));
-        const w = el('label', 'row'), t = el('input', 'grow'); t.type = 'text'; t.id = 'voWake'; t.maxLength = 20; t.value = cfg.wake; t.onchange = () => { cfg.wake = t.value.trim() || WAKE; keep(); draw(); }; w.append(el('span', '', 'Обращение'), t); c.appendChild(w);
+        const l = el('label', 'row'), k = el('input'); k.type = 'checkbox'; k.id = 'voAlways'; k.checked = cfg.always; k.onchange = async () => { await setAlways(k.checked); draw(); }; l.append(k, el('span', '', 'Слушать постоянно')); c.append(l, el('div', 'dim', 'Тогда кнопку нажимать не нужно, но каждая фраза начинается с обращения: «' + cfg.wake + ', сделай закат». Без него речь и песни из колонок свет не трогают.' + (Host.kind === 'android' ? ' Работает, пока приложение на экране; батарея садится быстрее.' : ' Работает, пока открыто окно «Музыка» (можно свернуть).')));
+        if (cfg.always && V.back) backConf(c, i.ear || {});
+        const w = el('label', 'row'), t = el('input', 'grow'); t.type = 'text'; t.id = 'voWake'; t.maxLength = 20; t.value = cfg.wake; t.onchange = () => { cfg.wake = t.value.trim() || WAKE; keep(); back2(); draw(); }; w.append(el('span', '', 'Обращение'), t); c.appendChild(w);
         c.appendChild(el('div', 'dim', 'Речь распознаёт ' + (i.bad ? '— не запустилось: ' + i.bad : i.asr === 'big' ? 'точная модель.' : 'малая модель, она есть в программе. С файлом «Модели голоса» — точнее.') + ' ' + (i.llm ? 'Свободные фразы понимает умная модель' + (i.llm.state === 'load' ? ' — загружается' : i.llm.by ? ' — ' + (i.llm.by === 'gpu' ? 'видеокарта ' + (i.llm.card || '') : 'процессор') : '') + '.' + (i.llm.state === 'off' && i.llm.why ? ' Не запустилась: ' + i.llm.why + '.' : '') : 'Умной модели нет' + (i.why ? ': ' + i.why : '') + '. Цвета, темы, яркость, режимы и треки понимает словарь.') + (i.link ? ' Ноутбук ' + (i.link.on ? '«' + i.link.name + '» на связи: свободные фразы понимает он.' : 'сейчас не на связи.') : '')));
       }
       if (o.models) { const m = el('div'); c.appendChild(m); o.models.row(m, Host.kind === 'android' ? 'golos-telefon' : 'golos-noutbuk', { tip, changed: () => info() }); }
     }
-    const api2 = { say, press, open, info, chat, other: () => other(), undo: back, saveAs, setAlways, cfg, state: st, afterWake, isOpen: () => !!st.open, back() { if (!st.open) return false; if (st.name || st.cfg || st.view) { st.name = st.cfg = false; st.view = ''; draw(); return true; } open(false); return true; } };
+    // слушание без окна: что можно, чего Android не даёт и что сделать в телефоне
+    function backConf(c, e) {
+      const phone = Host.kind === 'android', note = (t, cls) => { const n = el('div', cls ? 'dim ' + cls : 'dim', t); c.appendChild(n); return n; }, btn = (id, t, what, name) => { const b = el('button', '', t); b.type = 'button'; b.id = id; b.onclick = () => Promise.resolve(V.fix(what, name)).then(info, (x) => tip(x.message || String(x), true)); return b; };
+      const l = el('label', 'row'), k = el('input'); k.type = 'checkbox'; k.id = 'voBg'; k.checked = cfg.bg; k.onchange = () => setBg(k.checked); l.append(k, el('span', '', phone ? 'И когда приложение свёрнуто или экран погашен' : 'И когда окна закрыты')); c.appendChild(l); if (st.ear) note(st.ear, 'bad').id = 'voBgBad';
+      note(phone ? 'В шторке будет уведомление «Слушаю» с кнопкой «Выключить». Только для дома: в другом Wi-Fi или без него микрофон закрыт. На игре выключайте — рядом говорят игроки.' : 'Крестик прячет окна в значок у часов: музыка, свет и слушание продолжаются. Там же — «Не слушать» и «Выход». Только для дома: на игре рядом говорят игроки.'); if (!cfg.bg) return;
+      const box = el('div'); box.id = 'voBack'; box.style.cssText = 'display:grid;gap:8px;justify-items:start'; c.appendChild(box); c = box;
+      if (phone) {
+        if (e.where === 'other') { note('Сейчас телефон в другом Wi-Fi — в фоне здесь не слушаю.', 'bad'); c.appendChild(btn('voHome', 'Это мой домашний Wi-Fi', 'home')); }
+        const r = el('div', 'row wrap'); if (e.free === false) { note('Телефон может остановить «Свет» ради батареи. Снимите это ограничение:', 'bad'); r.appendChild(btn('voFree', 'Не ограничивать', 'battery')); } else note('Ограничение батареи снято.'); r.appendChild(btn('voApp', 'Настройки приложения', 'app')); c.appendChild(r);
+        if (/realme|oppo|oneplus/.test(e.brand || '')) note('На realme этого мало. Ещё: Настройки → Батарея → «Параметры энергосбережения» (или «Дополнительные настройки») → «Управление батареей приложений» → «Свет» → «Разрешить работу в фоне». И в списке открытых приложений: удержать «Свет» → «Закрепить». Названия на вашем телефоне могут немного отличаться.').id = 'voRealme';
+        note('Чего Android не даёт. Включить микрофон из фона нельзя: после перезагрузки телефона, если смахнуть «Свет» из списка открытых приложений или если телефон сам его остановил, откройте приложение — и оно снова слушает. Зелёную точку у часов убрать нельзя. Во время звонка и голосовых сообщений микрофон отдаётся им, потом «Свет» продолжает сам. Заряд ниже 20 % — перестаёт и сообщает, на зарядке продолжает.');
+      } else {
+        if (st.hold && st.hold.why === 'app' && st.hold.name) c.appendChild(btn('voIgnore', 'Слушать, даже когда микрофон у «' + st.hold.name + '»', 'ignore', st.hold.name));
+        (e.ignore || []).forEach((n, q) => c.appendChild(btn('voYield' + q, 'Снова уступать «' + n + '»', 'yield', n)));
+        note('Звонок или другая программа берёт микрофон — «Свет» его отпускает и продолжает сам, когда он освободится. Ноутбук спит или закрыт — не слышит; проснулся — слушает снова.');
+      }
+    }
+    const api2 = { say, press, open, info, chat, other: () => other(), undo: back, saveAs, setAlways, setBg, cfg, state: st, afterWake, isOpen: () => !!st.open, back() { if (!st.open) return false; if (st.name || st.cfg || st.view) { st.name = st.cfg = false; st.view = ''; draw(); return true; } open(false); return true; } };
     if (o.models) o.models.on((r) => { if (st.open && st.cfg) { draw(); if (sp) sp.info(); } });
-    if (V && cfg.always) setTimeout(() => setAlways(true), 1500);
+    if (V && (cfg.always || cfg.bg)) setTimeout(async () => { if (cfg.always) await listen(); await back2(); }, 1500);
     return api2;
   }
   root.Voice = { create, afterWake, WAKE };

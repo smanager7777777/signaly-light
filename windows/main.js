@@ -18,7 +18,8 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 
 const WWW = path.join(__dirname, 'www');
 const file = (n) => path.join(app.getPath('userData'), n);
-const wins = { light: null, editor: null, music: null };
+const wins = { light: null, editor: null, music: null }, away = new Set(); // away — окна, спрятанные крестиком в значок у часов
+let quitting = false;
 let playing = false, blocker = null, pending = [], ready = false, lightOn = false, musicOn = false;
 
 // ---------- настройки и библиотека ----------
@@ -45,29 +46,34 @@ function dailyCopy() {
 }
 
 // ---------- окна ----------
-function openPage(page) {
-  const old = wins[page];
+function openPage(page, hidden) {
+  const old = wins[page]; if (!hidden) away.delete(page);
+  if (old && hidden) return old;
   if (old) { if (old.isMinimized()) old.restore(); old.show(); old.focus(); return old; }
   const b = conf()['win.' + page] || (page === 'light' ? { width: 620, height: 940 } : { width: 1440, height: 900 });
   const w = new BrowserWindow({
-    width: b.width, height: b.height, x: b.x, y: b.y, minWidth: 380, minHeight: 480, backgroundColor: '#111214', autoHideMenuBar: true,
+    show: !hidden, width: b.width, height: b.height, x: b.x, y: b.y, minWidth: 380, minHeight: 480, backgroundColor: '#111214', autoHideMenuBar: true,
     title: 'Свет', icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', spellcheck: false },
   });
   wins[page] = w;
-  if (b.max) w.maximize();
+  if (b.max) { if (hidden) w.once('show', () => w.maximize()); else w.maximize(); } // maximize показывает и спрятанное окно
   // окно осталось на отключённом мониторе — вернуть на основной
   const { screen } = require('electron');
   const area = screen.getDisplayMatching(w.getBounds()).workArea, r = w.getBounds();
   if (r.x > area.x + area.width - 60 || r.y > area.y + area.height - 60 || r.x + r.width < area.x + 60 || r.y < area.y - 20) w.center();
+  ['query-session-end', 'session-end'].forEach((n) => w.on(n, () => { quitting = true; })); // Windows выключается — не прятаться, а закрыться
   w.on('close', (e) => {
+    // слушание в фоне включено: крестик прячет к часам (С-172); редактор закрывается как обычно
+    if (back.on() && !quitting && page !== 'editor' && !w.forceClose) { e.preventDefault(); setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() })); w.hide(); away.add(page); back.first(); return; }
     if (page === 'light' && playing && !w.forceClose) {
+      if (!w.isVisible()) w.show();
       const k = dialog.showMessageBoxSync(w, { type: 'question', buttons: ['Закрыть', 'Отмена'], defaultId: 1, cancelId: 1, title: 'Свет', message: 'Сценарий играет', detail: 'Если закрыть пульт, лента останется в последнем виде, дальше сценарий не пойдёт.' });
-      if (k !== 0) { e.preventDefault(); return; }
+      if (k !== 0) { e.preventDefault(); quitting = false; return; }
     }
     setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() }));
   });
-  w.on('closed', () => { wins[page] = null; if (!Object.values(wins).some(Boolean) && ear && !ear.isDestroyed()) ear.destroy(); if (page === 'light') { playing = false; ready = false; lightOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
+  w.on('closed', () => { wins[page] = null; away.delete(page); if (!Object.values(wins).some(Boolean) && ear && !ear.isDestroyed()) ear.destroy(); if (page === 'light') { playing = false; ready = false; lightOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
   // ссылки между пультом и редактором — другим окном: сценарий на пульте не прерывается
   w.webContents.on('will-navigate', (e, url) => {
     e.preventDefault();
@@ -248,18 +254,30 @@ function voiceProc() {
 }
 const vAsk = (m) => new Promise((res, rej) => { const id = ++VO.n; VO.wait.set(id, { res, rej }); voiceProc().postMessage(Object.assign({ id }, m)); });
 const vInit = () => VO.ready || (voiceProc(), VO.ready = vAsk({ cmd: 'init', small: UNPACK('voice'), big: packs.dir('golos-noutbuk') }).then((r) => { VO.asr = r.model; return r; }, (e) => { VO.ready = null; throw e; }));
+// ---------- слушание без окна: значок у часов (tray.js) и «микрофон занят другой программой» (mic-use.js) ----------
+const earConf = () => conf().ear || {};
+const back = require('./tray.js').create({
+  icon: path.join(__dirname, 'icon.png'), show() { const l = [...away]; away.clear(); (l.length ? l : ['light']).forEach((p) => openPage(p)); }, open: (p) => openPage(p), quit() { quitting = true; app.quit(); },
+  listen: (v) => { const w = openPage('music', true); if (!w.isDestroyed()) w.webContents.send('svet:voice', { ev: v ? 'on' : 'off', by: 'tray' }); }, told: () => !!earConf().told, tell: () => setConf('ear', Object.assign({}, earConf(), { told: true })),
+});
+const using = require('./mic-use.js').create({ read: process.env.SVET_TEST && process.env.SVET_MIC_USE ? async () => { try { return fs.readFileSync(process.env.SVET_MIC_USE, 'utf8'); } catch (e) { return ''; } } : null, ignore: () => earConf().ignore || [], changed(name) { back.set({ hold: name }); if (VO.w && !VO.w.isDestroyed()) VO.w.webContents.send('svet:voice', { ev: 'busy', why: name ? 'app' : '', name }); } });
+app.on('before-quit', () => { quitting = true; }); if (process.env.SVET_TEST) global.svetBack = back;
+app.whenReady().then(() => { if (!earConf().on) return; back.set({ on: true, live: false, wake: earConf().wake || '' }); openPage('music', true); }); // слушает экран «Музыка»: при запуске он открывается невидимым
+const earInfo = () => ({ on: back.on(), hold: using.busy(), ignore: earConf().ignore || [] });
 const vIdle = () => { clearTimeout(VO.idle); VO.idle = setTimeout(() => { if (VO.p && !VO.always) VO.p.kill(); }, 10 * 60000); };
 cmd.voice = async (w, what, a) => {
-  if (what === 'info') { const i = llm.info(); return { asr: VO.asr || (packs.dir('golos-noutbuk') ? 'big' : 'small'), llm: i.has ? { by: i.by, card: i.card, tps: Math.round(i.tps), model: i.model || '', big: !!ggufOf('beseda'), why: i.off || i.why, state: i.state, load: i.load } : null, link: link.info() }; }
+  if (what === 'info') { const i = llm.info(); return { asr: VO.asr || (packs.dir('golos-noutbuk') ? 'big' : 'small'), llm: i.has ? { by: i.by, card: i.card, tps: Math.round(i.tps), model: i.model || '', big: !!ggufOf('beseda'), why: i.off || i.why, state: i.state, load: i.load } : null, link: link.info(), ear: earInfo() }; }
+  if (what === 'bg') { const x = a || {}; if (!!earConf().on !== !!x.on || earConf().wake !== x.wake) setConf('ear', Object.assign({}, earConf(), { on: !!x.on, wake: String(x.wake || '').slice(0, 20) })); if (!x.on && back.on()) [...away].forEach((p) => openPage(p)); if (!x.on && w && !w.isVisible()) w.show(); /* значка больше нет — спрятанные окна вернуть */ back.set({ on: !!x.on, live: !!x.live, wake: String(x.wake || '').slice(0, 20) }); return earInfo(); }
+  if (what === 'fix') { const n = String((a && a.name) || '').slice(0, 80), l = (earConf().ignore || []).filter((q) => q !== n); if (n && a.what === 'ignore') l.push(n); setConf('ear', Object.assign({}, earConf(), { ignore: l })); await using.look(); return earInfo(); }
   if (what === 'warm') { vInit().catch(() => {}); if (llm.has()) llm.ready(a === 'chat' ? 'chat' : 'light').catch(() => {}); return null; } if (what === 'chat') return chat(a); if (what === 'mem') return memOp(a);
   VO.w = w; vIdle(); if (what === 'init') return vInit();
-  if (what === 'begin') { vInit().catch(() => {}); VO.always = !!a; vPost({ cmd: 'begin', always: !!a }); return null; } // сказанное, пока модель загружается, ждёт в очереди процесса
-  if (what === 'end' || what === 'stop') { VO.always = false; vPost({ cmd: what }); return null; }
+  if (what === 'begin') { vInit().catch(() => {}); VO.always = !!a; using.watch(!!a); vPost({ cmd: 'begin', always: !!a }); return null; } // сказанное, пока модель загружается, ждёт в очереди процесса
+  if (what === 'end' || what === 'stop') { VO.always = false; using.watch(false); vPost({ cmd: what }); return null; }
   if (what === 'think') return smart(a || {}); if (what === 'file' && process.env.SVET_TEST) { await vInit(); return vAsk({ cmd: 'file', x: a }); } throw new Error('?');
 };
 ipcMain.on('svet:voiceAudio', (e, x) => { if (mine(e) && x instanceof Float32Array && x.length <= 16000) vPost({ cmd: 'audio', x }); });
 app.whenReady().then(() => { link.start(); setTimeout(() => speech.common('base', Talk.phrases().concat(ChatAi.common())), 60000); }); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
-app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); speech.dispose(); llm.dispose(); link.stop(); jobs.stop(); });
+app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); speech.dispose(); llm.dispose(); link.stop(); jobs.stop(); using.watch(false); back.dispose(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;
 const LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|4\.3\.2\.1)$/;
