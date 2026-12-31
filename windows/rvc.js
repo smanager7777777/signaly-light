@@ -1,7 +1,8 @@
 /*
  * rvc.js — превратить речь в голос автора: RVC v1 и v2 (RVC-Project, MIT; порядок счёта — как в RVC-WebUI и Applio) на onnxruntime, без Python и интернета.
  * Речь 16 кГц → черты речи (ContentVec: что сказано, без голоса) → рядом стоящие черты автора из .index → высота тона → сеть голоса из .pth → звук её частоты.
- * create({ort, dir, threads}) → {async open({pth, index}) → сведения о файлах, async convert(pcm, sr, настройки) → {pcm, sr, f0in, f0out, ms}, close(), dispose()}
+ * create({ort, dir, threads}) → {async open({pth, index}) → сведения о файлах, async convert(pcm, sr, настройки, ход) → {pcm, sr, f0in, f0out, ms}, close(), dispose()}
+ * ход {from, to — какое место речи нужно, с; piece(кусок, последний ли, ms — что сколько считалось) — звук по мере счёта: сначала полсекунды, потом больше; dead() — уже не нужно} — куски складываются в тот же звук, что и целиком (rvc-net.js, reach).
  * Настройки (названия Applio): pitch — высота, полутонов (Pitch); search 0…1 — сила поиска черт (Search Feature Ratio); protect 0…0,5 — защита согласных и дыхания (0,5 — выключена);
  *   env 0…1 — огибающая громкости (1 — как у сети, 0 — как у исходной речи; Volume Envelope); f0 — способ: 'rmvpe' | 'crepe' | 'simple'.
  */
@@ -40,13 +41,14 @@ const median = (l) => { const q = Array.from(l).filter((v) => v > 0).sort((a, b)
 
 function create(o) {
   const { ort, dir } = o, opt = Object.assign({ executionProviders: ['cpu'], intraOpNumThreads: o.threads || 2, logSeverityLevel: 3 }, o.opt), S = {}, need = (n) => { const f = path.join(dir, n + '.onnx'); if (!fs.existsSync(f)) throw bad('нет файла модели «' + n + '» — подключите «Голос помощника» заново'); return S[n] || (S[n] = ort.InferenceSession.create(f, opt)); }, F32 = (d, dims) => new ort.Tensor('float32', d, dims), I64 = (d, dims) => new ort.Tensor('int64', BigInt64Array.from(d, (v) => BigInt(v)), dims || [d.length]), first = (r) => Object.values(r)[0];
-  let voice = null; // {sess, net, ix, info}
+  let voice = null; // {front, sess, net, ix, info}
+  const STEP = [50, 80, 120, 180], GONE = 'отменено'; // кадров (сотых секунды) в куске: первый — короткий, его ждут
   async function open(f) {
     await close(); const t = Date.now(), p = Files.pth(f.pth), net = Net.build(p), ix = f.index ? Files.index(f.index) : null, warn = []; if (net.dim !== (/1/.test(p.version) ? 256 : 768) && ![256, 768].includes(net.dim)) throw bad('непонятный размер черт в файле .pth: ' + net.dim);
     if (ix && ix.d !== net.dim) throw bad('файл .index от другого голоса или другой версии RVC: у него ' + ix.d + ' черт, а у .pth — ' + net.dim); if (!/contentvec|hubert_base|^$/i.test(p.embedder)) warn.push('голос обучен со слухом «' + p.embedder + '», а программа слышит через ContentVec: сходство может быть хуже');
-    const sess = await ort.InferenceSession.create(net.data, opt); net.data = null; const info = { name: p.name, version: p.version, sr: p.sr, f0: p.f0, epoch: p.epoch, embedder: p.embedder, vocoder: p.vocoder, mb: +(p.size / 1e6).toFixed(1), index: ix ? { n: ix.n, lists: ix.lists } : null, warn, ms: Date.now() - t }; voice = { sess, net, ix, info }; return info;
+    const front = await ort.InferenceSession.create(net.front, opt), sess = await ort.InferenceSession.create(net.voice, opt); net.front = net.voice = null; const info = { name: p.name, version: p.version, sr: p.sr, f0: p.f0, epoch: p.epoch, embedder: p.embedder, vocoder: p.vocoder, mb: +(p.size / 1e6).toFixed(1), index: ix ? { n: ix.n, lists: ix.lists } : null, warn, ms: Date.now() - t }; voice = { front, sess, net, ix, info }; return info;
   }
-  async function close() { const v = voice; voice = null; if (v) await v.sess.release().catch(() => {}); }
+  async function close() { const v = voice; voice = null; if (v) for (const s of [v.front, v.sess]) await s.release().catch(() => {}); }
   async function f0of(x, T, how) {
     if (how === 'simple') return f0simple(x, T);
     if (how === 'crepe') { // окна по 1024 отсчёта, 360 ступеней по 20 центов; тихие места — без голоса
@@ -57,19 +59,26 @@ function create(o) {
   }
   function cents(d, a, low) { let c = 0; for (let i = 1; i < 360; i++) if (d[a + i] > d[a + c]) c = i; if (d[a + c] <= low) return 0; let s = 0, w = 0; for (let i = Math.max(0, c - 4); i <= Math.min(359, c + 4); i++) { s += d[a + i] * (20 * i + 1997.3794084376191); w += d[a + i]; } return 10 * Math.pow(2, s / w / 1200); }
 
-  async function convert(pcm, sr, q) {
-    if (!voice) throw bad('голос не подключён'); q = Object.assign({ pitch: 0, search: 0.75, protect: 0.33, env: 1, f0: 'rmvpe' }, q); const v = voice, { net, ix } = v, ms = {}, tick = (k, t) => { ms[k] = (ms[k] || 0) + Date.now() - t; };
+  async function convert(pcm, sr, q, x0) {
+    if (!voice) throw bad('голос не подключён'); q = Object.assign({ pitch: 0, search: 0.75, protect: 0.33, env: 1, f0: 'rmvpe' }, q); x0 = x0 || {}; const alive = () => { if (x0.dead && x0.dead()) throw bad(GONE); }, v = voice, { net, ix } = v, ms = {}, began = Date.now(), tick = (k, t) => { ms[k] = (ms[k] || 0) + Date.now() - t; };
     const src = highpass(resample(pcm, sr, SR)), pad = 5120, x = q.edge === 'mirror' ? mirror(src, pad) : quiet(src, pad), n = Math.floor(x.length / HOP); let t0 = Date.now(); // по 0,32 с с каждой стороны: сети нужен разбег
-    const hub = await need('contentvec'), h = await hub.run({ [hub.inputNames[0]]: F32(x, [1, x.length]) }), ft = h[net.dim === 256 && hub.outputNames.includes('v1') ? 'v1' : hub.outputNames[0]]; if (ft.dims[2] !== net.dim) throw bad('этот голос — старой версии RVC (v1), её черты программа не считает'); const F = ft.dims[1], D = net.dim, raw = Float32Array.from(ft.data); tick('ear', t0);
-    const T = Math.min(n, F * 2); t0 = Date.now(); let near = raw; // черты автора: восемь ближайших, чем ближе — тем важнее
-    if (ix && ix.n && q.search > 0) { near = new Float32Array(raw.length); for (let i = 0; i < F; i++) { const l = Files.find(ix, raw, i * D, 8); let w = 0; const a = i * D; for (const [k, s] of l) { const g = 1 / Math.max(s, 1e-9) ** 2; w += g; const b = k * D; for (let j = 0; j < D; j++) near[a + j] += ix.vec[b + j] * g; } for (let j = 0; j < D; j++) near[a + j] = (w ? near[a + j] / w : raw[a + j]) * q.search + raw[a + j] * (1 - q.search); } } tick('index', t0); t0 = Date.now();
-    let f0 = null; if (net.f0) { f0 = await f0of(x, T, q.f0); } const f0in = f0 ? median(f0) : 0; tick('f0', t0); t0 = Date.now(); const up = Math.pow(2, q.pitch / 12), phone = new Float32Array(T * D), hush = q.protect < 0.5 && f0;
+    const hub = await need('contentvec'), h = await hub.run({ [hub.inputNames[0]]: F32(x, [1, x.length]) }), ft = h[net.dim === 256 && hub.outputNames.includes('v1') ? 'v1' : hub.outputNames[0]]; if (ft.dims[2] !== net.dim) throw bad('этот голос — старой версии RVC (v1), её черты программа не считает'); const F = ft.dims[1], D = net.dim, raw = Float32Array.from(ft.data); tick('ear', t0); alive();
+    const T = Math.min(n, F * 2); t0 = Date.now(); const f0p = net.f0 ? f0of(x, T, q.f0) : null; if (f0p) f0p.catch(() => {}); let near = raw; // высоту считает сеть своими потоками, пока здесь ищутся черты
+    // черты автора: восемь ближайших, чем ближе — тем важнее
+    if (ix && ix.n && q.search > 0) { near = new Float32Array(raw.length); const seen = { c: -1 }; for (let i = 0; i < F; i++) { const l = Files.find(ix, raw, i * D, 8, seen); let w = 0; const a = i * D; for (const [k, s] of l) { const g = 1 / Math.max(s, 1e-9) ** 2; w += g; const b = k * D; for (let j = 0; j < D; j++) near[a + j] += ix.vec[b + j] * g; } for (let j = 0; j < D; j++) near[a + j] = (w ? near[a + j] / w : raw[a + j]) * q.search + raw[a + j] * (1 - q.search); } } tick('index', t0); t0 = Date.now();
+    const f0 = await f0p; alive(); const f0in = f0 ? median(f0) : 0; tick('f0', t0); t0 = Date.now(); const up = Math.pow(2, q.pitch / 12), phone = new Float32Array(T * D), hush = q.protect < 0.5 && f0;
     for (let t = 0; t < T; t++) { const a = (t >> 1) * D, k = hush && !(f0[t] > 0) ? q.protect : 1; for (let j = 0; j < D; j++) phone[t * D + j] = k === 1 ? near[a + j] : near[a + j] * k + raw[a + j] * (1 - k); }
     let seed = 7; for (let i = 0; i < pcm.length; i += 997) seed = (Math.imul(seed, 31) + Math.round(pcm[i] * 32767)) | 0; const g = rng(seed), noise = new Float32Array(net.inter * T); for (let i = 0; i < noise.length; i++) noise[i] = g() * 0.66666; const feeds = { phone: F32(phone, [1, T, D]), noise: F32(noise, [1, net.inter, T]) };
     if (f0) { const step = new Array(T), har = new Float32Array(T * net.up), a = mel1(LOW), z = mel1(HIGH); let ph = 0; for (let t = 0; t < T; t++) { const f = f0[t] * up, m = f > 0 ? (mel1(f) - a) * 254 / (z - a) + 1 : 0; step[t] = Math.round(Math.min(255, Math.max(1, m))); const vo = f > 0, inc = f / net.sr; for (let i = 0; i < net.up; i++) { ph += inc; if (ph >= 1) ph -= 1; har[t * net.up + i] = vo ? Math.sin(2 * Math.PI * ph) * 0.1 + g() * 0.003 : g() * 0.1 / 3; } } feeds.pitch = I64(step, [1, T]); feeds.har = F32(har, [1, 1, har.length]); }
-    Object.entries(Net.shapes(T, net.heads)).forEach(([k, l]) => { feeds[k] = I64(l); }); const wav = first(await v.sess.run(feeds)).data, cutA = Math.round(pad / HOP * net.up), len = Math.min(wav.length - cutA, Math.round(src.length / HOP * net.up)), out = wav.slice(cutA, cutA + len); tick('voice', t0);
-    if (q.env < 1) { const a = line(rmsAt(src, SR), len), b = line(rmsAt(out, net.sr), len); for (let i = 0; i < len; i++) out[i] *= Math.pow(a[i], 1 - q.env) * Math.pow(Math.max(b[i], 1e-6), q.env - 1); }
-    let top = 0; for (let i = 0; i < len; i++) top = Math.max(top, Math.abs(out[i])); if (top > 0.99) for (let i = 0; i < len; i++) out[i] *= 0.99 / top; return { pcm: out, sr: net.sr, f0in, f0out: f0in * up, voiced: f0 ? f0.reduce((s, y) => s + (y > 0 ? 1 : 0), 0) / T : 0, ms };
+    const har = feeds.har; delete feeds.har; Object.entries(Net.shapes(T, net.heads)).forEach(([k, l]) => { feeds[k] = I64(l); }); const z = first(await v.front.run(feeds)).data; tick('front', t0); alive();
+    // сам звук — кусками с запасом по краям; лишнее вокруг фразы не считается
+    const A = Math.round(pad / HOP), all = Math.min(T, A + Math.round(src.length / HOP)), a0 = Math.max(A, A + Math.floor((x0.from || 0) * 100)), z0 = x0.to ? Math.min(all, Math.max(a0 + 1, A + Math.ceil(x0.to * 100))) : all, up1 = net.up, C = net.inter, out = new Float32Array((z0 - a0) * up1), soft = q.env < 1; let done = 0;
+    for (let at = a0, k = 0; at < z0; k++) {
+      t0 = Date.now(); let to = x0.piece || k ? at + STEP[Math.min(k, STEP.length - 1)] : at + STEP[STEP.length - 1]; if (z0 - to < 40) to = z0; const p = Math.max(0, at - net.reach), e = Math.min(T, to + net.reach), L = e - p, zz = new Float32Array(C * L); for (let i = 0; i < C; i++) zz.set(z.subarray(i * T + p, i * T + e), i * L);
+      const f = { z: F32(zz, [1, C, L]) }; if (har) f.har = F32(har.data.slice(p * up1, e * up1), [1, 1, L * up1]); const w = first(await v.sess.run(f)).data, y = w.subarray((at - p) * up1, (to - p) * up1); out.set(y, done); done += y.length; at = to; tick('voice', t0); if (!ms.first) ms.first = Date.now() - began; alive(); if (x0.piece && !soft) x0.piece(y, at >= z0, ms);
+    }
+    const len = out.length; if (soft) { const s1 = src.subarray((a0 - A) * HOP, (z0 - A) * HOP), a = line(rmsAt(s1, SR), len), b = line(rmsAt(out, net.sr), len); let top = 0; for (let i = 0; i < len; i++) { out[i] *= Math.pow(a[i], 1 - q.env) * Math.pow(Math.max(b[i], 1e-6), q.env - 1); top = Math.max(top, Math.abs(out[i])); } if (top > 0.99) for (let i = 0; i < len; i++) out[i] *= 0.99 / top; if (x0.piece) x0.piece(out, true, ms); } // громкость исходной речи — по всей фразе сразу
+    return { pcm: out, sr: net.sr, f0in, f0out: f0in * up, voiced: f0 ? f0.reduce((s, y) => s + (y > 0 ? 1 : 0), 0) / T : 0, ms };
   }
   return { open, convert, close, get info() { return voice && voice.info; }, f0: async (pcm, sr, how) => { const x = highpass(resample(pcm, sr, SR)), T = Math.floor(x.length / HOP); return f0of(Float32Array.from(x), T, how); }, async dispose() { await close(); for (const k in S) { const s = await S[k].catch(() => null); if (s) await s.release().catch(() => {}); delete S[k]; } } };
 }

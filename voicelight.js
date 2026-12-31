@@ -3,7 +3,7 @@
  * Подключение: после wave.js, overlay.js, talk.js; window.VoiceLight / require('./voicelight.js') — в Node всё, кроме экрана.
  *
  * mood({say, heard, light, bad}) → настроение ответа (MOODS): по словам ответа и фразы и по свету, который выбрала беседа. Саму модель о настроении не спрашивают
- * createLayer({cfg, music(), now, lag()}) → слой для overlay.js + begin({mood, test}), sound(env, pos()), end(), cut(); pos() — какое место фразы СЛЫШНО сейчас, мс
+ * createLayer({cfg, music(), now, lag()}) → слой для overlay.js + begin({mood, test}), sound(env, pos()), grow(env) — звук подошёл ещё, end(), cut(); pos() — какое место фразы СЛЫШНО сейчас, мс
  * create({store, over, layers, music(), lag(), shift(), phone, example()}) → {begin({mood, test}) → номер (0 — выключено), sound({pcm, sr} | {env}, pos(), 'own' | 'bt' | 'pc', номер), end(номер), cut, prepare, change(настройка) → {say, back}, show(узел, приборы экрана), cfg, …}
  */
 (function (root) {
@@ -71,7 +71,7 @@
     return {
       id: 'speech', order: 50, set(c) { cfg = norm(c); if (cur) prep(cur); }, get cfg() { return cfg; }, on: () => open || k > 0 || !!cur, lit: () => cfg.dark || test,
       begin(x) { test = !!(x && x.test); open = true; kAt = now(); peak = 0; if (cur && cur.cut) cur = null; colTo = lin(colorOf(cfg, (x && x.mood) || 'calm')); if (!k) col = colTo.slice(); },
-      sound(env, pos) { cur = prep({ env, pos }); if (!open) { open = true; kAt = now(); } }, end() { open = false; }, cut() { open = false; if (cur) cur.cut = true; },
+      sound(env, pos) { cur = prep({ env, pos }); if (!open) { open = true; kAt = now(); } }, grow(env) { if (cur && !cur.cut) prep(Object.assign(cur, { env })); }, end() { open = false; }, cut() { open = false; if (cur) cur.cut = true; },
       place(n) { const w = cfg.where === 'all' || (cfg.where === 'auto' && !(o.music && o.music())) ? [0, 1] : cfg.where === 'auto' ? [1 / 3, 2 / 3] : [cfg.a / 100, cfg.b / 100], a = Math.round(w[0] * n), b = Math.max(a + 1, Math.round(w[1] * n)); return [Math.min(a, n - 1), Math.min(n, b)]; },
       draw(t, n, px) {
         const { g, x } = step(t); if (!g) return false; const [a, b] = this.place(n), m = b - a, f = PIC[cfg.view], K = ease(g), dim = cfg.dim / 100 * K, bri = cfg.bri / 100; x.e = Math.max(1.5 / m, 0.04);
@@ -96,7 +96,7 @@
     const api = {
       layer, get cfg() { return cfg; }, put, prepare() { if (cfg.on) o.over.prepare().catch(() => {}); },
       begin(x) { if (!cfg.on && !(x && x.test)) return 0; o.over.begin(); layer.begin(x); return ++turn; },
-      sound(a, pos, d, id) { if (id && id !== turn) return; dev = cfg.d[d] != null ? d : 'own'; layer.sound(a.env ? (typeof a.env === 'string' ? unpack(a.env) : a.env) : envelope(a.pcm, a.sr), pos); }, end(id) { if (id === turn) layer.end(); }, cut() { turn++; layer.cut(); },
+      sound(a, pos, d, id) { if (id && id !== turn) return; dev = cfg.d[d] != null ? d : 'own'; const env = () => (a.env ? (typeof a.env === 'string' ? unpack(a.env) : a.env) : envelope(a.pcm, a.sr)); layer.sound(env(), pos); if (a.end === false) a.on(() => { if (!id || id === turn) layer.grow(env()); }); }, end(id) { if (id === turn) layer.end(); }, cut() { turn++; layer.cut(); },
       demo() { const t0 = Date.now(); api.begin({ mood: 'joy', test: true }); layer.sound(demo(), () => Date.now() - t0); layer.end(); }, change, show(b, ui, h) { box = b; U = ui; head = h; draw(); }, title: () => 'Речь светом на ленте: ' + (cfg.on ? VIEWS[cfg.view][0].toLowerCase() : 'выключена'),
     };
     function change(x) {

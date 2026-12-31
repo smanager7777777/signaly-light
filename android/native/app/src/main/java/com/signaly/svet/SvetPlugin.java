@@ -738,7 +738,8 @@ public class SvetPlugin extends Plugin {
             try {
                 synchronized (this) { if (speaker == null) speaker = new Speaker(getContext(), o -> main.post(() -> notifyListeners("say", o))); }
                 switch (call.getString("cmd", "")) {
-                    case "play": call.resolve(speaker.play(Base64.decode(call.getString("pcm", ""), Base64.DEFAULT), call.getInt("sr", 40000), "bt".equals(call.getString("out", "phone")), call.getInt("id", 0))); break;
+                    case "play": call.resolve(speaker.play(Base64.decode(call.getString("pcm", ""), Base64.DEFAULT), call.getInt("sr", 40000), "bt".equals(call.getString("out", "phone")), call.getInt("id", 0), Boolean.TRUE.equals(call.getBoolean("more", false)))); break;
+                    case "feed": speaker.feed(call.getInt("id", 0), Base64.decode(call.getString("pcm", ""), Base64.DEFAULT), Boolean.TRUE.equals(call.getBoolean("last", false))); call.resolve(); break;
                     case "stop": speaker.stop(); call.resolve(); break;
                     case "outs": call.resolve(new JSObject().put("bt", speaker.bluetooth())); break;
                     default: throw new IOException("?");

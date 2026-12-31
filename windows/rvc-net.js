@@ -1,9 +1,10 @@
 /*
  * rvc-net.js — голос RVC (.pth) → сеть ONNX для onnxruntime: программа не везёт с собой ни Python, ни PyTorch.
  * Строение сети — RVC v1 и v2 (VITS: текстовый кодер → поток → HiFi-GAN с высотой тона), размеры — из самого файла: любая частота (32, 40, 48 кГц).
- * build(p) → {data: Buffer (ONNX), up: отсчётов звука на кадр, dim: черт на кадр, inter, f0, sr}; p — из rvc-files.js.
- * Входы сети: phone [1, T, dim] — черты речи (100 кадров в секунду), pitch [1, T] — высота ступенями 1…255, noise [1, inter, T] — случайность, har [1, 1, T·up] — основной тон (синус);
- *   остальные входы — размеры: shapes(T, головы). Выход: wav [1, 1, T·up]. Партия — одна фраза, маска не нужна; голос в файле один — его вектор вписан в сеть.
+ * build(p) → {front, voice: Buffer (ONNX), up: отсчётов звука на кадр, reach: сколько кадров по сторонам слышит voice, dim: черт на кадр, inter, f0, sr}; p — из rvc-files.js.
+ * Сетей две. front (кодер и поток, считается быстро) — сразу вся фраза: phone [1, T, dim] — черты речи (100 кадров в секунду), pitch [1, T] — высота ступенями 1…255, noise [1, inter, T] — случайность,
+ *   остальные входы — размеры: shapes(T, головы); выход z [1, inter, T]. voice (сам звук, почти всё время счёта) — z и har [1, 1, T·up] — основной тон (синус); выход wav [1, 1, T·up]. Партия — одна фраза, маска не нужна; голос в файле один — его вектор вписан в сеть.
+ * voice — одни свёртки: кадр звука зависит только от reach соседей с каждой стороны. Поэтому фразу можно считать кусками с таким запасом по краям и получить тот же звук, что и целиком (Свет-20).
  */
 'use strict';
 const bad = (t) => Object.assign(new Error(t), { say: true }), prod = (l) => l.reduce((a, b) => a * b, 1), WIN = 10;
@@ -19,7 +20,7 @@ function build(p) {
   const W = p.weight, c = p.config; if (!Array.isArray(c) || c.length < 18) throw bad('в файле .pth нет описания сети');
   if (!/^HiFi-?GAN$/i.test(p.vocoder)) throw bad('голос обучен с вокодером «' + p.vocoder + '» — программа понимает обычный HiFi-GAN (в Applio: Vocoder → HiFi-GAN)');
   const [, , inter, hid, , heads, layers, kern, , res, rk, rd, ur, uch, uk] = c, gin = c[16], f0 = p.f0, up = prod(ur), dimK = hid / heads; if (String(res) !== '1') throw bad('такое строение голоса (resblock ' + res + ') программа не понимает');
-  const parts = [], inits = []; let n = 0;
+  let parts = [], inits = [], n = 0;
   const get = (k) => { const t = W[k]; if (!t) throw bad('в файле .pth не хватает «' + k + '» — голос неполный'); return { dims: t.dims, data: t.data }; };
   // weight_norm: вес = g · v / |v|, норма — по всему, кроме первой оси
   const weight = (k) => { let g = W[k + '.weight_g'], v = W[k + '.weight_v']; if (!g) { g = W[k + '.parametrizations.weight.original0']; v = W[k + '.parametrizations.weight.original1']; } if (!g) return get(k + '.weight'); const gd = g.data, vd = v.data, m = v.dims[0], q = vd.length / m, out = new Float32Array(vd.length); for (let i = 0; i < m; i++) { let s = 0; for (let j = 0; j < q; j++) s += vd[i * q + j] ** 2; const r = gd[i] / Math.sqrt(s || 1e-12); for (let j = 0; j < q; j++) out[i * q + j] = vd[i * q + j] * r; } return { dims: v.dims, data: out }; };
@@ -55,17 +56,18 @@ function build(p) {
     x = op('Concat', [x0, op('Sub', [x1, conv(sum, E + 'post')])], { axis: 1 });
   }
 
+  const I = 7, model = (out, dims, ins) => { const graph = Buffer.concat([...parts, ...len(1, Buffer.concat([str(1, x), str(2, out), str(3, 'end'), str(4, 'Identity')])), str(2, 'rvc'), ...inits, ...ins, io(12, out, 1, dims)]); parts = []; inits = []; return Buffer.concat([num(1, 8), str(2, 'svet'), ...len(7, graph), msg(8, str(1, ''), num(2, 17))]); };
+  const front = model('z', [1, inter, 'T'], [io(11, 'phone', 1, [1, 'T', dim]), ...(f0 ? [io(11, 'pitch', I, [1, 'T'])] : []), io(11, 'noise', 1, [1, inter, 'T']), ...Object.entries(shapes(100, heads)).map(([k, v]) => io(11, k, I, [v.length]))]);
+
   // ---------- звук ----------
+  x = 'z'; let reach = 3, rate = 1; // кадров с каждой стороны
   x = add(conv(x, 'dec.conv_pre', { pads: [3, 3] }), cf([1, uch, 1], cond('dec.cond'))); let har = null; if (f0) { const l = get('dec.m_source.l_linear.weight').data, b = get('dec.m_source.l_linear.bias').data; har = op('Tanh', [add(mul('har', one(l[0])), one(b[0]))]); }
   ur.forEach((u, i) => {
-    const k = uk[i], pad = (k - u) >> 1; x = conv(lrelu(x, 0.1), 'dec.ups.' + i, { strides: [u], pads: [pad, pad] }, 'ConvTranspose'); if (f0) { const s = prod(ur.slice(i + 1)); x = add(x, conv(har, 'dec.noise_convs.' + i, i + 1 < ur.length ? { strides: [s], pads: [s >> 1, s >> 1] } : {})); }
+    const k = uk[i], pad = (k - u) >> 1; reach += Math.ceil(k / u) / rate; rate *= u; reach += Math.max(...rk.map((ks, j) => rd[j].reduce((q, d) => q + (((ks - 1) * d) >> 1) + ((ks - 1) >> 1), 0))) / rate; x = conv(lrelu(x, 0.1), 'dec.ups.' + i, { strides: [u], pads: [pad, pad] }, 'ConvTranspose'); if (f0) { const s = prod(ur.slice(i + 1)); x = add(x, conv(har, 'dec.noise_convs.' + i, i + 1 < ur.length ? { strides: [s], pads: [s >> 1, s >> 1] } : {})); }
     let sum = null; rk.forEach((ks, j) => { let y = x; rd[j].forEach((d, m) => { const E = 'dec.resblocks.' + (i * rk.length + j) + '.', a = ((ks - 1) * d) >> 1, b = (ks - 1) >> 1; y = add(conv(lrelu(conv(lrelu(y, 0.1), E + 'convs1.' + m, { dilations: [d], pads: [a, a] }), 0.1), E + 'convs2.' + m, { pads: [b, b] }), y); }); sum = sum ? add(sum, y) : y; }); x = mul(sum, one(1 / rk.length));
   });
-  x = op('Tanh', [conv(lrelu(x, 0.01), 'dec.conv_post', { pads: [3, 3] })]); parts.push(...len(1, Buffer.concat([str(1, x), str(2, 'wav'), str(3, 'end'), str(4, 'Identity')])));
-
-  const I = 7, ins = [io(11, 'phone', 1, [1, 'T', dim]), ...(f0 ? [io(11, 'pitch', I, [1, 'T'])] : []), io(11, 'noise', 1, [1, inter, 'T']), ...(f0 ? [io(11, 'har', 1, [1, 1, 'N'])] : []), ...Object.entries(shapes(100, heads)).map(([k, v]) => io(11, k, I, [v.length]))];
-  const graph = Buffer.concat([...parts, str(2, 'rvc'), ...inits, ...ins, io(12, 'wav', 1, [1, 1, 'M'])]), data = Buffer.concat([num(1, 8), str(2, 'svet'), ...len(7, graph), msg(8, str(1, ''), num(2, 17))]);
-  return { data, up, dim, inter, heads, f0, sr: p.sr };
+  x = op('Tanh', [conv(lrelu(x, 0.01), 'dec.conv_post', { pads: [3, 3] })]); const voice = model('wav', [1, 1, 'M'], [io(11, 'z', 1, [1, inter, 'T']), ...(f0 ? [io(11, 'har', 1, [1, 1, 'N'])] : [])]);
+  return { front, voice, up, reach: Math.ceil(reach) + 1, dim, inter, heads, f0, sr: p.sr };
 }
 // размеры для сдвигов внимания при T кадрах (T > 10)
 function shapes(T, heads) { return { pe: [0, 0, 0, T - 1 - WIN, 0, 0, 0, T - 1 - WIN], pv: [0, 0, T - 1 - WIN, 0, 0, 0, T - 1 - WIN, 0], r1: [1, heads, 2 * T * T], p1: [0, 0, 0, 0, 0, T - 1], r2: [1, heads, T + 1, 2 * T - 1], s1: [0, T - 1], e1: [T, 2 * T - 1], p2: [0, 0, 0, 0, 0, 0, 0, T - 1], r3: [1, heads, T * (2 * T - 1)], p3: [0, 0, T, 0, 0, 0], r4: [1, heads, T, 2 * T] }; }

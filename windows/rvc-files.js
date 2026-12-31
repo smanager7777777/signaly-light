@@ -87,10 +87,11 @@ function index(file) {
   const size = new Int32Array(lists); if (how === 'full') for (let i = 0; i < ns; i++) size[i] = i64(); else for (let i = 0; i < ns; i += 2) { const k = i64(); size[k] = i64(); }
   const start = new Int32Array(lists + 1); for (let i = 0; i < lists; i++) start[i + 1] = start[i] + size[i]; const n = start[lists], vec = new Float32Array(n * h.d); for (let i = 0; i < lists; i++) if (size[i]) { vec.set(f32(size[i] * h.d), start[i] * h.d); p += size[i] * 8; } return { d: h.d, n, lists, centers, start, vec };
 }
-const dist = (a, ao, v, vo, d) => { let s = 0; for (let i = 0; i < d; i++) { const x = a[ao + i] - v[vo + i]; s += x * x; } return s; };
-// ближайшая группа, в ней — k ближайших (nprobe = 1, как в RVC): [[номер, расстояние²], …]
-function find(ix, v, vo, k) {
-  let c = 0, best = Infinity; for (let i = 0; i < ix.lists; i++) { if (ix.start[i + 1] === ix.start[i]) continue; const s = dist(ix.centers, i * ix.d, v, vo, ix.d); if (s < best) { best = s; c = i; } }
-  const top = []; for (let i = ix.start[c]; i < ix.start[c + 1]; i++) { const s = dist(ix.vec, i * ix.d, v, vo, ix.d); if (top.length < k || s < top[top.length - 1][1]) { let j = top.length; while (j && top[j - 1][1] > s) j--; top.splice(j, 0, [i, s]); if (top.length > k) top.pop(); } } return top;
+// расстояние²; стало не меньше lim — дальше не считать: этот вектор уже не ближе найденных (итог тот же, а счёта в несколько раз меньше)
+const dist = (a, ao, v, vo, d, lim) => { let s = 0, i = 0; while (i < d) { const z = Math.min(d, i + 48); for (; i < z; i++) { const x = a[ao + i] - v[vo + i]; s += x * x; } if (s >= lim) return Infinity; } return s; };
+// ближайшая группа, в ней — k ближайших (nprobe = 1, как в RVC): [[номер, расстояние²], …]; near — группа прошлого кадра: скорее всего, та же, с неё и начать
+function find(ix, v, vo, k, near) {
+  let c = near && near.c >= 0 ? near.c : -1, best = c < 0 ? Infinity : dist(ix.centers, c * ix.d, v, vo, ix.d, Infinity); for (let i = 0; i < ix.lists; i++) { if (i === c || ix.start[i + 1] === ix.start[i]) continue; const s = dist(ix.centers, i * ix.d, v, vo, ix.d, best); if (s < best) { best = s; c = i; } } if (near) near.c = c; if (c < 0) return [];
+  const top = []; for (let i = ix.start[c]; i < ix.start[c + 1]; i++) { const s = dist(ix.vec, i * ix.d, v, vo, ix.d, top.length < k ? Infinity : top[top.length - 1][1]); if (top.length < k || s < top[top.length - 1][1]) { let j = top.length; while (j && top[j - 1][1] > s) j--; top.splice(j, 0, [i, s]); if (top.length > k) top.pop(); } } return top;
 }
 module.exports = { pth, index, find, unzip, unpickle };
