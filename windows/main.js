@@ -64,7 +64,7 @@ function openPage(page, hidden) {
   if (r.x > area.x + area.width - 60 || r.y > area.y + area.height - 60 || r.x + r.width < area.x + 60 || r.y < area.y - 20) w.center();
   ['query-session-end', 'session-end'].forEach((n) => w.on(n, () => { quitting = true; })); // Windows выключается — не прятаться, а закрыться
   w.on('close', (e) => {
-    // слушание в фоне включено: крестик прячет к часам (С-172); редактор закрывается как обычно
+    // слушание в фоне включено: крестик прячет к часам (С-170); редактор закрывается как обычно
     if (back.on() && !quitting && page !== 'editor' && !w.forceClose) { e.preventDefault(); setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() })); w.hide(); away.add(page); back.first(); return; }
     if (page === 'light' && playing && !w.forceClose) {
       if (!w.isVisible()) w.show();
