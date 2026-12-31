@@ -59,6 +59,7 @@ class Voice {
     private volatile String held = "";
     private final Object nap = new Object();
     private boolean poked = false;
+    private volatile AudioRecord open = null;
     private volatile short[] feed = null;
     private int fed0 = 0;
     /** Говорит сам помощник: вместо микрофона — тишина, иначе он услышит себя. */
@@ -177,6 +178,8 @@ class Voice {
 
     void stop() {
         gen++;
+        AudioRecord r = open;
+        if (r != null) try { r.stop(); } catch (Exception e) { /* уже закрыт */ } // сразу, даже если модель ещё загружается
         poke();
     }
 
@@ -280,6 +283,7 @@ class Voice {
             try {
                 r.startRecording();
             } catch (IllegalStateException e) { throw new Mic("микрофон не включился"); }
+            open = r;
             if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new Mic("микрофон занят другим приложением");
             synchronized (this) { // второй разговор ждёт, пока закроется первый
                 if (my != gen) return "";
@@ -290,6 +294,7 @@ class Voice {
         } finally {
             if (echo != null) echo.release();
             if (noise != null) noise.release();
+            if (open == r) open = null;
             if (r != null) try { r.stop(); } catch (Exception e) { /* не начинал */ } finally { r.release(); }
         }
     }

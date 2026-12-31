@@ -38,12 +38,12 @@ try {
   const withLight = await use(15000); await mu((w) => { w.__music.light(false); if (w.__music.amb) w.__music.stopAmb(true); }); await sleep(4000); const quiet = await use(30000); await page.evaluate(() => Host.native.voice({ cmd: 'mute', on: true })); step('процессор в фоне, % одного ядра эмулятора: слушает тишину ' + quiet + ', слушает и светит ' + withLight); await page.evaluate(() => Host.native.voice({ cmd: 'mute', on: false })); ok(quiet < 60, 'слушание в фоне берёт слишком много: ' + quiet); ok(mic(), 'через минуту в фоне микрофон закрыт');
 
   // Android отдал микрофон не нам: закрыть, ждать, открыть снова
-  const cycle = async (name, on, off, why, ms) => { on(); const a = await until(async () => await mode() === 'always:' + why, ms || 12000, name + ': отпустила микрофон'); ok(!mic(), name + ': микрофон всё ещё открыт'); const n = notes(); off(); const b = await until(async () => await mode() === 'always' && mic(), 45000, name + ': слушает снова'); step(name + ': отпустила за ' + Math.round(a / 100) / 10 + ' с, вернулась за ' + Math.round(b / 100) / 10 + ' с; уведомление — ' + n.join(' / ')); return n; };
+  const cycle = async (name, on, off, why, ms, back) => { on(); const a = await until(async () => await mode() === 'always:' + why, ms || 12000, name + ': отпустила микрофон'); ok(!mic(), name + ': микрофон всё ещё открыт'); const n = notes(); off(); const b = await until(async () => await mode() === 'always' && mic(), back || 45000, name + ': слушает снова'); if (!b) console.log(name, await mode(), JSON.stringify((await voice({ cmd: 'info' })).ear), sh('cmd wifi status; dumpsys battery; ip addr show wlan0; dumpsys audio | grep -i mode | head -5').slice(0, 1800)); step(name + ': отпустила за ' + Math.round(a / 100) / 10 + ' с, вернулась за ' + Math.round(b / 100) / 10 + ' с; уведомление — ' + n.join(' / ')); return n; };
   await cycle('микрофон занят', () => sh('cmd sensor_privacy enable 0 microphone'), () => sh('cmd sensor_privacy disable 0 microphone'), 'app');
   await cycle('звонок', () => { try { adb('emu', 'gsm', 'call', '5551234'); } catch (e) { console.log(String(e).slice(0, 200)); } }, () => { try { adb('emu', 'gsm', 'cancel', '5551234'); } catch (e) { /* уже */ } }, 'call', 15000); sh('input keyevent 3; input keyevent 223');
-  { const n = await cycle('нет домашнего Wi-Fi', () => sh('svc wifi disable'), () => sh('svc wifi enable'), 'wifi', 20000); ok(n.some((x) => /Пока не слушаю.*Wi-Fi/.test(x)), 'уведомление о Wi-Fi: ' + n); }
+  { const n = await cycle('нет домашнего Wi-Fi', () => sh('svc wifi disable'), () => sh('svc wifi enable; input keyevent 224'), 'wifi', 20000, 90000); ok(n.some((x) => /Пока не слушаю.*Wi-Fi/.test(x)), 'уведомление о Wi-Fi: ' + n); }
   { let held = -1; const n = await cycle('мало заряда', () => { sh('dumpsys battery set level 15'); }, () => { held = locks(); sh('dumpsys battery set ac 1'); }, 'battery', 40000); ok(n.some((x) => /перестал слушать/.test(x)), 'сообщение о заряде: ' + n); ok(held === 0, 'мало заряда, а процессор не отпущен: ' + held); }
-  sh('dumpsys battery reset; dumpsys deviceidle unforce');
+  sh('dumpsys battery reset; dumpsys deviceidle unforce; input keyevent 223');
   await feed(1000); await until(async () => await color() === '#14C83C' && await mu((w) => w.__music.show.wanted), 30000, 'после всех перерывов фраза слышна');
 
   // «Выключить» в уведомлении
@@ -54,7 +54,7 @@ try {
   sh('cmd statusbar collapse'); front(); await sleep(2500); ok(!mic(), 'вернулись после «Выключить», а микрофон открыт');
 
   // запуск заново: экран «Музыка» открывается сам, невидимым, и слушает
-  await mu(async (w) => { await w.__music.voice.setAlways(true); }); await until(() => mic(), 10000, 'включили снова'); sh('am force-stop ' + PKG); await sleep(1500); front(); const again = await until(() => mic() && notes().some((n) => /^Слушаю \|/.test(n)), 40000, 'после запуска слушает сама'); step('запуск заново: слушает через ' + Math.round(again / 1000) + ' с'); shot('back-start');
+  await mu(async (w) => { await w.__music.voice.setAlways(true); }); await until(() => mic(), 10000, 'включили снова'); await sleep(8000); /* память страницы ложится на диск не сразу */ sh('am force-stop ' + PKG); await sleep(1500); front(); const again = await until(() => mic() && notes().some((n) => /^Слушаю \|/.test(n)), 40000, 'после запуска слушает сама'); step('запуск заново: слушает через ' + Math.round(again / 1000) + ' с'); shot('back-start');
   const crash = adb('logcat', '-d', '-b', 'crash'); if (crash.includes(PKG)) fail('падение:\n' + crash.slice(0, 3000));
 } catch (e) { fail(e.stack || e); }
 if (bad) { try { console.error(sh('logcat -d -t 500').split('\n').filter((x) => /svet|Capacitor|AndroidRuntime|Console|ActivityManager|Foreground/i.test(x)).slice(-50).join('\n')); console.error(sh('dumpsys activity services ' + PKG).slice(0, 2500)); } catch (e) { /* нет устройства */ } }
