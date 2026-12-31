@@ -53,7 +53,7 @@ try {
   await feed(1000); await until(async () => await color() === '#14C83C' && await mu((w) => w.__music.show.wanted), 30000, 'после всех перерывов фраза слышна');
 
   // от сервисов Google приложение не зависит: иначе их обновление закрывает и его
-  { const l = [...new Set((sh('dumpsys activity providers com.google.android.gms') + sh('dumpsys activity processes')).split('\n').filter((x) => /fonts/.test(x) && /svet/.test(x) || /signaly\.svet.* s\d+\/\d+/.test(x)).map((x) => x.trim()))]; console.log('связи с чужими хранилищами: ' + l.slice(0, 12).join(' ;; ')); const hard = l.filter((x) => / s[1-9]\d*\//.test(x)); ok(!hard.length, 'приложение крепко держит шрифты сервисов Google: ' + hard.join(' ;; ')); }
+  { let who = ''; const l = []; sh('dumpsys activity providers').split('\n').forEach((x) => { const m = /ContentProviderRecord\{\S+ \S+ ([^}]+)\}/.exec(x); if (m) who = m[1]; if (/:com\.signaly\.svet\/.* s\d+\/\d+/.test(x) && !/^com\.(signaly|android)/.test(who)) l.push(who + ' ' + x.trim().replace(/^.*->\s*/, '')); }); const u = [...new Set(l)], hard = u.filter((x) => / s[1-9]\d*\//.test(x)); step('чужие хранилища: ' + (u.join(' ;; ') || 'нет')); ok(!hard.length, 'приложение крепко связано с чужим хранилищем — закроется вместе с ним: ' + hard.join(' ;; ')); }
 
   // «Выключить» в уведомлении
   sh('input keyevent 224; wm dismiss-keyguard; input keyevent 3'); await sleep(1500); sh('cmd statusbar expand-notifications'); await sleep(2500); shot('back-note');
