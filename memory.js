@@ -5,7 +5,7 @@
  * Память: {v: 1, on, items: [{id, text, at, by: 'me' | 'ai'}]} — записала хозяйка или помощник сам.
  * apply(память, действие) → {mem, item, same} — новая память, прежняя не меняется. Действия: {op: 'add', id, text, at, by}, {op: 'edit', id, text, at}, {op: 'del', id}, {op: 'clear', at — забыть всё, что было до}, {op: 'on', v}.
  *   У действия свои id и время: сделанное на телефоне без ноутбука применяется позже, и повтор ничего не портит.
- * Настройка уведомлений (notice.js) — тоже запись: {id: 'say-<группа>', rule}, ставит её {op: 'rule', id, rule, text, gone — вернуть обычное}; в подсказку модели не идёт.
+ * Настройка уведомлений (notice.js) — тоже запись: {id: 'say-<группа>', rule}, ставит её {op: 'rule', id, rule, text, gone — вернуть обычное}, несколько сразу — {op: 'rules', list}; в подсказку модели не идёт.
  * find(записи, слова) → записи по убыванию сходства; best(записи, слова) → одна самая похожая или null
  * pick(память, фраза, {max}) → {mem: [строки в подсказку], extra: [что вспомнилось к этой фразе из не поместившегося]}
  */
@@ -23,6 +23,7 @@
   function apply(m, a) {
     m = norm(m); a = a || {}; const at = +a.at || Date.now(), items = m.items, out = (l, x) => Object.assign({ mem: { v: 1, on: m.on, items: l } }, x);
     if (a.op === 'on') return { mem: { v: 1, on: !!a.v, items } }; if (a.op === 'clear') return out(items.filter((x) => x.at > at)); if (a.op === 'del') return out(items.filter((x) => x.id !== a.id), { item: items.find((x) => x.id === a.id) });
+    if (a.op === 'rules') return (Array.isArray(a.list) ? a.list : []).slice(0, 12).filter((x) => x && x.op === 'rule').reduce((r, x) => apply(r.mem, x), out(items)); // несколько настроек сразу — одной правкой
     const text = tidy(a.text); if (!text || !okId(a.id)) return out(items); const old = items.find((x) => x.id === a.id);
     // настройка уведомлений: одна запись на группу; сделанная раньше прежней (телефон был без связи) её не перебивает
     if (a.op === 'rule') { const n = { id: a.id, text, at, by: a.by === 'ai' ? 'ai' : 'me', rule: a.rule }; if (!isRule(n) || (old && old.at > at)) return out(items, { item: old }); if (old && !a.gone && old.text === text) return out(items, { item: old, same: true }); return out(items.filter((x) => x !== old).concat(a.gone ? [] : n), a.gone ? null : { item: n }); }

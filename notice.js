@@ -82,7 +82,7 @@
       }).filter(Boolean); if (said.length) last = { g: said, at: now }; return out;
     }
     const at = (p) => { if (p) place = p; };
-    const put = async (l, keep) => { l.forEach((r) => { if (r.v === 'say') delete map[r.g]; else map[r.g] = r; }); if (o.store) o.store.set('notice', map); emit(); if (!M) return; let r = null; for (const x of l) r = await M.op(op(x, keep)); if (r) take(r.mem); };
+    const put = async (l, keep) => { l.forEach((r) => { if (r.v === 'say') delete map[r.g]; else map[r.g] = r; }); if (o.store) o.store.set('notice', map); emit(); if (!M) return; const at2 = Date.now(), all = l.map((x) => op(x, keep, at2)); if (!all.length) return; const r = await M.op(all.length > 1 ? { op: 'rules', list: all, at: at2 } : all[0]); take(r.mem); }; // одной правкой: телефону — один запрос, и связь не прервётся на половине
     // правила → что сказать и как вернуть
     async function change(l, keep) {
       l = l.map(clean).filter(Boolean); const was = l.map((r) => rule(r.g)), diff = l.filter((r, i) => !same(r, was[i])); if (!diff.length && !keep) return { say: 'Так и есть: ' + words(l) + '.' };
