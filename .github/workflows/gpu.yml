@@ -6,7 +6,25 @@ on:
 permissions:
   contents: read
 jobs:
+  # озвучка на видеокарте (Свет-20): ветки gpu-…-golos
+  golos:
+    if: endsWith(github.ref_name, '-golos')
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Голос на DirectML и WebGPU
+        timeout-minutes: 30
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download models-1 --repo $GITHUB_REPOSITORY --pattern '*pomoshchnik*' --dir packs
+          node -e "require('./windows/modelpack.js').create({ root: () => 'say' }).install([require('fs').readdirSync('packs').map((n) => 'packs/' + n)[0]], () => {}).then(() => console.log('модели готовы'))"; ls say
+          cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null && cd ..; node tests/fake-voice.js golos 48000 8000
+          node tests/gpu/say-ways.js say/golos-pomoshchnik golos/proba 2>&1 | sed 's/^/gpu: /'
   warp:
+    if: ${{ !endsWith(github.ref_name, '-golos') }}
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:
@@ -43,6 +61,7 @@ jobs:
           ./warp.exe "$(cygpath -wa $B)" list.txt | sed 's/^/gpu: /'
   # WebGPU — той же программной видеокартой: кнопка «Проверить видеокарту» без программы
   webgpu:
+    if: ${{ !endsWith(github.ref_name, '-golos') }}
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:

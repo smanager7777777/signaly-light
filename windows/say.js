@@ -6,6 +6,7 @@
  *   {has, info, set(правка, когда), say(текст, {look — с измерениями для отчёта, plain — без RVC}), attach([пути]), detach('index'|всё), mine(запись 16 кГц), tune(ход), common(ключ, [фразы]), remote(просьба телефона), warm, drop, dispose}
  * Ответ звучит по мере счёта (Свет-20): say(текст, {list: [предложения], flow: true, here(кусок) — сказать на компьютере}) → первый кусок {flow: номер | 0 — это всё, pcm, sr, sec, ms}; дальше more(номер) → {pcm, last}, пока не last; hush(номер) — не нужен.
  *   Начало предложения придерживается, только если компьютер считает медленнее, чем звучит: чтобы внутри него не было пауз. ahead() → {add(предложение), drop()} — считать, пока беседа ещё договаривает: тот же ответ потом подхватит say. calm() — телефон или страница скоро спросят: приготовить модели.
+ * ways() — «Проверить» (С-194): процессор с разным числом потоков и видеокарта, одна и рядом с беседой; что быстрее и верно, помнится в настройках (fast), пока не сменились карта, драйвер или движок. o.cards(), o.key(), o.llm() — карты, их отпечаток, скорость беседы.
  */
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
@@ -20,17 +21,30 @@ const hash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 2
 const NO = 'Нет файла «Голос помощника»', TRY = 'Сегодня вечером будет тихо и тепло, а свет станет мягче.', KEEP = 1500;
 
 function create(o) {
-  const at = (n) => path.join(o.root, n), wait = new Map(), line = [], lists = {}; let p = null, n = 0, busy = null, idle = null, soon = null, err = '', opened = '', nf = 0, loud = {}, pace = 0, fresh = true; const flows = new Map(), GONE = 'отменено';
+  const at = (n) => path.join(o.root, n), wait = new Map(), line = [], lists = {}; let p = null, n = 0, busy = null, idle = null, soon = null, err = '', opened = '', nf = 0, loud = {}, pace = 0, fresh = true, note = '', testing = false; const flows = new Map(), GONE = 'отменено';
   const cfg = () => { const c = o.conf() || {}; return { set: norm(c.set), at: c.at || 0, files: c.files || {}, me: c.me || null, like: c.like == null ? null : c.like }; }, keep = (x) => { o.setConf(Object.assign({}, o.conf(), x)); if (o.changed) o.changed(); };
   const has = () => !!o.dir(), own = () => { const f = cfg().files; return f.pth && fs.existsSync(at(f.pth.file)) ? f : {}; };
   // от чего зависит звук
   const stamp = (set) => { const s = norm(set || cfg().set), g = s[s.who], f = s.on ? own() : {}; return hash(JSON.stringify([3, g.name, g.rate, f.pth ? [g.pitch, g.search, g.protect, g.env, g.f0, f.pth.sha, f.index && f.index.sha] : 0, o.dir()])); };
   function proc() {
-    if (p) return p; const q = p = o.fork(); opened = ''; fresh = true; q.on('message', (m) => { const w = wait.get(m.id); if (m.part) { if (w && w.on) w.on(m.part); return; } wait.delete(m.id); if (w) { if ('ok' in m) w.res(m.ok); else w.rej(Object.assign(new Error(m.err), { say: m.say })); } });
-    q.on('exit', (c) => { if (p === q) { p = null; opened = ''; } wait.forEach((w, id) => { if (w.q === q) { wait.delete(id); w.rej(new Error('процесс голоса остановился (' + c + ')')); } }); }); return q;
+    if (p) return p; const q = p = o.fork(); opened = ''; fresh = true; q.on('message', (m) => { const w = wait.get(m.id); if (m.part) { if (w && w.on) w.on(m.part); return; } if ('note' in m) { note = m.note; return; } if (m.lost) { giveUp(m.lost); return; } wait.delete(m.id); if (w) { if ('ok' in m) w.res(m.ok); else w.rej(Object.assign(new Error(m.err), { say: m.say })); } });
+    q.on('exit', (c) => { if (p === q && c && !testing && busy && plan().way) giveUp('процесс голоса остановился (' + c + ')'); if (p === q) { p = null; opened = ''; } wait.forEach((w, id) => { if (w.q === q) { wait.delete(id); w.rej(new Error('процесс голоса остановился (' + c + ')')); } }); }); return q;
+  }
+  // каким способом считать: проверенным на этой машине; не проверяли или что-то сменилось — процессор, как раньше
+  const fast = () => { const x = (o.conf() || {}).fast; return x && x.key === (o.key ? o.key() : '') ? x : null; }, plan = () => { const x = fast(); return (x && x.plan) || {}; };
+  function giveUp(why) { const x = fast(); if (!x || !x.plan.way) return; const { threads, prio } = x.plan; o.setConf(Object.assign({}, o.conf(), { fast: Object.assign({}, x, { plan: { threads, prio }, why: 'видеокарта подвела: ' + why }) })); opened = ''; if (o.changed) o.changed(); }
+  async function ways() {
+    if (!has()) throw oops(NO); if (!own().pth) throw oops('Сначала подключите файл вашего голоса (.pth): меряется он.'); const cards = o.cards ? await o.cards() : [], skip = {}; testing = true;
+    try { return await job(async () => {
+      let r = null; for (let k = 0; !r; k++) { note = ''; opened = ''; try { await open(Object.assign({}, cfg().set, { on: true })); r = await ask({ cmd: 'ways', cards, skip }); } catch (e) { if (!note || k > 5) throw e; skip[note] = 'процесс голоса остановился'; } }
+      let g = r.best, why = '', t1 = 0, t2 = 0; const c = r.cpu, plan1 = { threads: c.threads, prio: c.prio };
+      if (g) { if (o.llm) t1 = await o.llm().catch(() => 0); const h = ask({ cmd: 'hold', way: g }); h.catch(() => {}); await new Promise((q) => setTimeout(q, o.wait == null ? 1500 : 5)); if (t1) t2 = await o.llm().catch(() => 0); if (p) p.postMessage({ cmd: 'free' }); try { g.busy = (await h).busy; } catch (e) { why = 'рядом с беседой не поместилась: ' + e.message; } if (!why && t1 && t2 < t1 * 0.85) why = 'беседа рядом с ней медленнее: ' + Math.round(t2) + ' против ' + Math.round(t1) + ' кусочков в секунду'; if (!why && !(g.busy < c.ms * 0.8)) why = 'рядом с беседой не быстрее процессора'; if (!why) Object.assign(plan1, { way: g.way, card: g.card, name: g.name }); }
+      else why = !cards.length ? 'видеокарт не нашлось' : 'не быстрее процессора или считает неверно'; if (p) await ask({ cmd: 'done' }).catch(() => {}); opened = ''; pace = 0;
+      const x = { key: o.key ? o.key() : '', at: Date.now(), rows: r.rows, cpu: c, busy: g ? g.busy : 0, llm: [Math.round(t1), Math.round(t2)], plan: plan1, why }; o.setConf(Object.assign({}, o.conf(), { fast: x })); if (o.changed) o.changed(); return x;
+    }, true); } finally { testing = false; note = ''; }
   }
   const ask = (m, on) => new Promise((res, rej) => { const id = ++n, q = proc(); wait.set(id, { res, rej, q, on }); if (busy) busy.id = id; q.postMessage(Object.assign({ id }, m)); }), quit = (j) => { if (j && j.id && p) p.postMessage({ cmd: 'stop', of: j.id }); };
-  async function open(set) { const f = set.on ? own() : {}, m = { cmd: 'open', dir: o.dir(), pth: f.pth && at(f.pth.file), index: f.index && at(f.index.file), stamp: f.pth && f.pth.sha + (f.index ? f.index.sha : '') }, k = JSON.stringify(m); if (k !== opened || !p) { await ask(m); opened = k; } return !!f.pth; }
+  async function open(set) { if ((o.conf() || {}).fast && o.cards) await o.cards(); /* без списка карт не понять, та ли это машина */ const f = set.on ? own() : {}, m = { cmd: 'open', dir: o.dir(), pth: f.pth && at(f.pth.file), index: f.index && at(f.index.file), stamp: f.pth && f.pth.sha + (f.index ? f.index.sha : ''), way: plan() }, k = JSON.stringify(m); if (k !== opened || !p) { await ask(m); opened = k; } return !!f.pth; }
   // работа — по одной; сказать сейчас — вперёд фраз, которые готовятся впрок
   const job = (fn, first) => new Promise((res, rej) => { const j = { fn, res, rej, first }, k = first ? line.findIndex((q) => !q.first) : -1; if (k < 0) line.push(j); else line.splice(k, 0, j); if (first && busy && !busy.first) quit(busy); /* фраза впрок уступает: её посчитают потом */ pump(); });
   async function pump() { if (busy || !line.length) return; const j = busy = line.shift(); clearTimeout(idle); try { j.res(await j.fn()); } catch (e) { j.rej(e); } busy = null; clearTimeout(idle); idle = setTimeout(() => { if (p && !busy) p.kill(); }, 4 * 60000); pump(); } // модели занимают до 2,5 ГБ памяти — без дела не держать, частые фразы лежат готовыми
@@ -59,7 +73,7 @@ function create(o) {
       const t0 = Date.now(), all = [], pend = []; let one = false, step = null, have = 0;
       // считает медленнее, чем звучит, — предложение начинается, когда посчитанного хватит договорить его без пауз; быстрый компьютер отдаёт первый кусок сразу
       const need = () => { if (!pace || pace >= 1.15) return 0; const all1 = t.length * 0.066 / f.set[f.set.who].rate, slack = f.told ? Math.max(0, f.made - (Date.now() - f.told) / 1000) : 0; return all1 - pace * 0.9 * (all1 + slack); }; const got = (x) => { if (f.dead) return; const b = Buffer.from(x.pcm.buffer, x.pcm.byteOffset, x.pcm.byteLength); if (!b.length) return; if (!one) { one = true; f.sr = x.sr; gap(); if (!f.ms.first) f.ms.first = Date.now() - f.ms.t; if (step) f.ms.steps = step = Object.assign({}, x.ms, step); } all.push(b); have += b.length / 2 / x.sr; pend.push({ pcm: b, sr: x.sr }); if (x.end || have >= need()) pend.splice(0).forEach((q) => put(f, q)); };
-      const r = await job(async () => { f.job = busy; if (f.dead) throw new Error(GONE); const w = Date.now() - t0, g = f.set[f.set.who], mine = await open(f.set), op = Date.now() - t0 - w; if (!f.ms.steps) { f.ms.steps = { wait: w, open: op }; step = f.ms.steps; } const a = await ask({ cmd: 'say', parts: true, look: f.look, text: t, k: loud[f.st] || 0, set: { name: g.name, rate: g.rate, rvc: mine ? rvcOf(g) : null } }, got); if (step) f.ms.steps = Object.assign({}, a.ms, step); step = null; return a; }, true).catch((e) => { if (e.message !== GONE) err = e.message; throw e; });
+      const r = await job(async () => { f.job = busy; if (f.dead) throw new Error(GONE); const w = Date.now() - t0, g = f.set[f.set.who], mine = await open(f.set), op = Date.now() - t0 - w, go = () => ask({ cmd: 'say', parts: true, look: f.look, text: t, k: loud[f.st] || 0, set: { name: g.name, rate: g.rate, rvc: mine ? rvcOf(g) : null } }, got); if (!f.ms.steps) { f.ms.steps = { wait: w, open: op }; step = f.ms.steps; } const a = await go().catch(async (e) => { if (one || f.dead || !/остановился/.test(e.message)) throw e; await open(f.set); return go(); }); /* процесс упал, а звука ещё не было — сразу ещё раз */ if (step) f.ms.steps = Object.assign({}, a.ms, step); step = null; return a; }, true).catch((e) => { if (e.message !== GONE) err = e.message; throw e; });
       if (f.dead) return; got({ pcm: r.pcm, sr: r.sr, end: true }); pend.splice(0).forEach((q) => put(f, q)); err = ''; learn(f.st, r); if (f.look) f.res = { sec: r.sec, ms: Object.assign({}, r.ms, { open: f.ms.steps.open, wait: f.ms.steps.wait }), f0: r.f0, text: r.text, like: likeOf(r.id) }; else if (t.length <= 160 && r.sec < 20) store(f.st, t, Buffer.concat(all), r.sr);
     }
   }
@@ -83,10 +97,11 @@ function create(o) {
     has, norm, drop, stamp: () => stamp(), 
     // открыли голос — загрузить модели, пока человек говорит: первая фраза не ждёт
     warm() { if (!has() || p || busy) return; job(async () => { const s = cfg().set, g = s[s.who], v = await open(s); await ask({ cmd: 'say', text: 'Большой замок.', set: { name: g.name, rate: 1, rvc: v ? rvcOf(g) : null } }); }, true).catch((e) => { err = e.message; }); }, ready: (t) => !!ready(stamp(), tidy(t)),
-    info() { const c = cfg(), f = own(); return { has: has(), stamp: has() ? stamp() : '', set: c.set, at: c.at, def: norm(null), voices: VOICES, files: { pth: file(f.pth), index: file(f.index) }, me: c.me && { f0: c.me.f0, at: c.me.at, id: !!c.me.id }, like: c.like, common: all().length, left: has() ? left() : all().length, err }; },
+    info() { const c = cfg(), f = own(); return { has: has(), stamp: has() ? stamp() : '', set: c.set, at: c.at, def: norm(null), voices: VOICES, files: { pth: file(f.pth), index: file(f.index) }, me: c.me && { f0: c.me.f0, at: c.me.at, id: !!c.me.id }, like: c.like, common: all().length, left: has() ? left() : all().length, err, fast: fast() }; },
     // when — когда поменяли на телефоне: правка старше здешней не затирает её
     set(x, when) { const c = cfg(); if (when && when < c.at) return api.info(); keep({ set: merge(c.set, x), at: when || Date.now(), like: null }); prepare(); return api.info(); },
     common(key, l) { lists[key] = (Array.isArray(l) ? l : []).map(tidy).filter(Boolean).slice(0, 400); prepare(); return api.info(); },
+    ways,
     // беседа ещё пишет ответ — готовые предложения уже считаются
     ahead() { if (!has()) return null; stop(auto); let f = null; const s = cfg().set; return { add(t) { t = tidy(t); if (!t || (f && (f.dead || !f.open))) return; if (!f) { f = auto = start([t], s); f.open = true; } else { f.list = f.list.concat(t); wake(f); } }, drop() { if (f && f.open) { if (auto === f) auto = null; stop(f); } } }; },
     async more(id) { const f = flows.get(+id); if (!f) throw new Error(GONE); return take(f, false); }, hush(id) { stop(flows.get(+id)); return {}; },

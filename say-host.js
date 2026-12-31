@@ -6,7 +6,7 @@
  *   play({pcm, sr} | ответ flow, {gain, out, live(pos, dev)}) → Promise {lost, dev} когда доиграло; live — звук пошёл: pos() → какое место СЛЫШНО сейчас, мс (для света, voicelight.js), stop(), outs() → [{id, name, off}], on(fn) — события {ev: 'changed' | 'tune' | 'play' | 'hush'},
  *   warm() — скоро спросят: приготовить модели, запасание готовых ответов подождёт,
  *   только на телефоне: store(МБ) — сколько хранить готовых ответов, stored() → {n, mb, max, left},
- *   только на компьютере: pick(), detach(), mine(запись), tune(), common(фразы) }
+ *   только на компьютере: pick(), detach(), mine(запись), tune(), common(фразы), ways() — «Проверить скорость» }
  */
 (function (root) {
   'use strict';
@@ -40,7 +40,7 @@
       if (x.ev === 'cut') { if (far && far.wait) far.wait({ last: true }); far = null; Host.say.stop(); return; } if (x.ev !== 'play') { emit(x); return; } const p = { pcm: ints(x.pcm), sec: x.sec, last: x.last !== false };
       if (x.id && far && far.id === x.id) { if (far.wait) { const f = far.wait; far.wait = null; f(p); } else far.l.push(p); return; } const q = far = { id: x.id, l: [], wait: null }, a = growing({ pcm: p.pcm, sr: x.sr, sec: x.sec, lamp: x.lamp, flow: p.last ? 0 : x.id }, () => (q.l.length ? Promise.resolve(q.l.shift()) : new Promise((r) => { q.wait = r; })), () => {}); (Host.say.onPlay || ((z) => playWeb(z, { gain: x.gain })))(a).catch(() => {});
     });
-    Host.say = { info: () => call('info'), set: (x) => call('set', { set: x }), make: async (text, x) => { const r = await call('say', Object.assign({ text }, x)); return bits(r); }, flow: async (list, x) => growing(bits(await call('say', Object.assign({ flow: true, text: list.join(' '), list }, x))), async (id) => bits(await call('more', { flow: id })), (id) => { call('hush', { flow: id }).catch(() => {}); }), play: playWeb, stop: stopWeb, outs: async () => [], on: (f) => { subs.push(f); }, pick: () => call('pick'), detach: (w) => call('detach', w), mine: (x) => call('mine', x), tune: () => call('tune'), common: (l) => call('common', l), warm: () => { call('warm').catch(() => {}); } };
+    Host.say = { info: () => call('info'), set: (x) => call('set', { set: x }), make: async (text, x) => { const r = await call('say', Object.assign({ text }, x)); return bits(r); }, flow: async (list, x) => growing(bits(await call('say', Object.assign({ flow: true, text: list.join(' '), list }, x))), async (id) => bits(await call('more', { flow: id })), (id) => { call('hush', { flow: id }).catch(() => {}); }), play: playWeb, stop: stopWeb, outs: async () => [], on: (f) => { subs.push(f); }, pick: () => call('pick'), detach: (w) => call('detach', w), mine: (x) => call('mine', x), tune: () => call('tune'), ways: () => call('ways'), common: (l) => call('common', l), warm: () => { call('warm').catch(() => {}); } };
   } else if (P && P.say) {
     const LS = 'signaly.light.sayPc', get = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } }, put = (x) => { try { localStorage.setItem(LS, JSON.stringify(x)); } catch (e) { /* память страницы закрыта */ } return x; }; if (Host.say) Host.say.off();
     let heard = null; // {ms — какое место звучит, wall — когда это было}: по часам звука самого Android, вместе с задержкой Bluetooth, если телефон её знает
