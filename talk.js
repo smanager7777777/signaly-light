@@ -7,6 +7,7 @@
  *       colors ['#RRGGBB'…] до пяти, scene (SCENES), music true/false (под музыку / без неё), bri 5–100, speed 0–100, melody 0–100,
  *       briBy, speedBy — насколько прибавить; shift 'warm'|'cool'|'soft'|'vivid'; add, drop — добавить / убрать цвет; mode, set — свой режим и набор по имени; name — подпись
  *   {do: 'on'|'off'|'next'|'prev'|'play'|'pause'|'undo'|'other'}, {do: 'save', name}, {do: 'mode', act: 'del' | 'ren', name, to} — удалить или переименовать свой режим (name пустое — тот, что сейчас), {do: 'list', name}, {do: 'track', name}, {do: 'none'}
+ *   {do: 'part', …}, {do: 'wave', …} — части ленты и бегущие волны (part-talk.js)
  *   {do: 'vol', to | by} — громкость трека; {do: 'set', key, to | by | on, from} — настройка голосом (KEYS); {do: 'mem', act: 'add'|'drop'|'clear'|'show', text} — память помощника
  *
  * chatty(текст) → похоже на разговор, а не на приказ («мне грустно», «как дела»)
@@ -15,6 +16,7 @@
  */
 (function (root) {
   'use strict';
+  const PartTalk = root.PartTalk || (typeof require === 'function' ? (() => { try { return require('./part-talk.js'); } catch (e) { return null; } })() : null); // процессу программы (windows/) части не нужны
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c || ''));
   // ---------- цвета: имя → [цвет для ленты, основы слов] ----------
   const COLORS = {
@@ -192,7 +194,7 @@
       const x = new RegExp('^\\s*' + V + '(?:удали(?:ть)?|сотри|стереть|уничтожь)\\s+' + M + '(?:\\s+(?:под названием\\s+|с названием\\s+)?(.+?))?(?:,?\\s+пожалуйста)?$', 'i').exec(orig); if (x) return done({ do: 'mode', act: 'del', name: x[2] ? the(x[2]) : '', now: !!x[1] }, true);
       const y = new RegExp('^\\s*' + V + '(?:переименуй|переименовать|назови|переназови)\\s+' + M + '(?:\\s+(.+))?$', 'i').exec(orig);
       if (y) { const cut = [], re = /(?:^|\s)(?:в|на|как)\s+/gi, t = y[2] || ''; let k; while ((k = re.exec(t))) { cut.push([t.slice(0, k.index).trim(), t.slice(re.lastIndex).trim()]); re.lastIndex = k.index + 1; } const good = cut.filter((c) => c[1]), exact = good.filter((c) => c[0] && names.some((n) => words(n).join(' ') === words(c[0]).join(' '))), hit2 = exact[exact.length - 1] /* «Вечер в лесу» раньше, чем «Вечер» */ || good.find((c) => c[0] && same(names, c[0])) || good[0], bare = (s) => { s = s.replace(/^[«"“„]+|[»"”]+$/g, '').trim(); return s.charAt(0).toUpperCase() + s.slice(1); }; return done({ do: 'mode', act: 'ren', name: hit2 ? (hit2[0] ? the(hit2[0]) : '') : the(t), to: hit2 ? bare(hit2[1]) : '', now: !!y[1] || !!(hit2 && !hit2[0]) }, true); } }
-    { const q = lamp(line, w, ctx) || tune(line, w, ctx); if (q) return done(q, true); }
+    { const q = lamp(line, w, ctx) || (PartTalk && !ctx.noParts && !chatty(text) && PartTalk.parse(w, ctx, Talk)) || tune(line, w, ctx); if (q) return done(q, true); }
     // ---------- сохранить, отменить, другой вариант ----------
     if (/^(сохрани|запомни|запиши)/.test(line)) { const n = tail(/(?:под названием|под именем|с названием|с именем|назови(?: его| её| ее)?|назвав|как)\s+(.+)$/i); return done({ do: 'save', name: n }, true); }
     if (/^(отмен|верни (все )?(как|назад|обратно)|верни$|как было|сделай как было|назад$|убери это|нет верни)/.test(line)) return done({ do: 'undo' }, true);
@@ -269,9 +271,9 @@
   function blend(l) { const v = l.slice(0, 2).map((t) => t.vars[0]); if (v.length < 2) return { colors: v[0].colors.map(hexOf), scene: v[0].scene, bri: v[0].bri, speed: v[0].speed }; return { colors: [...new Set([v[0].colors[0], v[1].colors[0], v[0].colors[1], v[1].colors[1] || v[1].colors[0], v[0].colors[2] || v[0].colors[0]])].map(hexOf), scene: v[0].scene, bri: Math.round((v[0].bri + v[1].bri) / 2), speed: Math.round((v[0].speed + v[1].speed) / 2) }; }
 
   // ---------- проверка приказа ----------
-  const DO = ['look', 'on', 'off', 'next', 'prev', 'play', 'pause', 'undo', 'other', 'save', 'list', 'track', 'vol', 'set', 'mem', 'mode', 'none'];
+  const DO = ['look', 'on', 'off', 'next', 'prev', 'play', 'pause', 'undo', 'other', 'save', 'list', 'track', 'vol', 'set', 'mem', 'mode', 'part', 'wave', 'none'];
   function norm(o) {
-    if (!o || !DO.includes(o.do)) return null; const r = { do: o.do }, n = (k, a, b) => { if (o[k] != null && o[k] !== '' && isFinite(o[k])) r[k] = clamp(Math.round(+o[k]), a, b); }, str = (k, l) => { if (typeof o[k] === 'string' && o[k].trim()) r[k] = o[k].trim().replace(/[\u0000-\u001f<>]/g, '').slice(0, l || 40); }, cl = (k, l) => { const c = (Array.isArray(o[k]) ? o[k] : []).map(hexOf).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).slice(0, l); if (c.length) r[k] = c; };
+    if (!o || !DO.includes(o.do)) return null; if (o.do === 'part' || o.do === 'wave') return PartTalk ? PartTalk.norm(o) : null; const r = { do: o.do }, n = (k, a, b) => { if (o[k] != null && o[k] !== '' && isFinite(o[k])) r[k] = clamp(Math.round(+o[k]), a, b); }, str = (k, l) => { if (typeof o[k] === 'string' && o[k].trim()) r[k] = o[k].trim().replace(/[\u0000-\u001f<>]/g, '').slice(0, l || 40); }, cl = (k, l) => { const c = (Array.isArray(o[k]) ? o[k] : []).map(hexOf).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).slice(0, l); if (c.length) r[k] = c; };
     if (['save', 'list', 'track'].includes(o.do)) { str('name'); return r; }
     if (o.do === 'mode') { if (!['del', 'ren'].includes(o.act)) return null; r.act = o.act; str('name', 60); str('to', 60); if (o.now) r.now = true; return r; }
     if (o.do === 'vol') { n('to', 0, 100); n('by', -90, 90); return r.to != null || r.by ? r : null; }
@@ -322,7 +324,7 @@
   function tell(o) {
     if (!o) return 'Не поняла'; const a = { on: 'Включаю свет', off: 'Гашу свет', next: 'Следующий трек', prev: 'Предыдущий трек', play: 'Играем', pause: 'Пауза', undo: 'Вернула, как было', other: 'Другой вариант', none: 'Не поняла — свет не трогаю' }; if (a[o.do]) return a[o.do];
     if (o.do === 'save') return 'Сохраняю режим' + (o.name ? ' «' + o.name + '»' : ''); if (o.do === 'list') return 'Плейлист «' + (o.name || '') + '»'; if (o.do === 'track') return 'Трек «' + (o.name || '') + '»';
-    if (o.do === 'vol') return o.to != null ? 'Громкость музыки ' + o.to + ' %' : o.by > 0 ? 'Музыка громче' : 'Музыка тише'; if (o.do === 'set' || o.do === 'mem' || o.do === 'mode') return 'Готово';
+    if (o.do === 'vol') return o.to != null ? 'Громкость музыки ' + o.to + ' %' : o.by > 0 ? 'Музыка громче' : 'Музыка тише'; if (o.do === 'set' || o.do === 'mem' || o.do === 'mode' || o.do === 'part' || o.do === 'wave') return 'Готово';
     const p = [], by = (v, up, dn) => (v > 0 ? up : dn), sh = { warm: 'теплее', cool: 'холоднее', soft: 'нежнее', vivid: 'насыщеннее' };
     if (o.colors) p.push(o.colors.map(nameOf).filter((x, i, l) => l.indexOf(x) === i).join(', ')); if (o.add) p.push('добавляю ' + o.add.map(nameOf).join(', ')); if (o.drop) p.push('убираю ' + o.drop.map(nameOf).join(', ')); if (o.shift) p.push(sh[o.shift]); if (o.scene) p.push('вид «' + SCENES[o.scene][0] + '»'); else if (o.music != null) p.push(o.music ? 'под музыку' : 'без музыки');
     if (o.bri != null) p.push('яркость ' + o.bri + ' %'); if (o.briBy) p.push(by(o.briBy, 'ярче', 'темнее')); if (o.speed != null) p.push(o.speed < 30 ? 'медленно' : o.speed > 65 ? 'быстро' : 'не спеша'); if (o.speedBy) p.push(by(o.speedBy, 'быстрее', 'медленнее'));

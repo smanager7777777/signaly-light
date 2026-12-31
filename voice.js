@@ -10,7 +10,7 @@
  */
 (function (root) {
   'use strict';
-  const WAKE = 'Искра', TALK = ['Сегодня был тяжёлый день', 'Как дела?', 'Запомни, что я люблю…', 'Музыку тише', 'Отвечай короче', 'Что ты обо мне помнишь?'], HELP = ['Сделай как в лесу на рассвете', 'Закат на море', 'Ярче', 'Синий с фиолетовым, медленно', 'Хочу почитать', 'Другой вариант'];
+  const WAKE = 'Искра', TALK = ['Сегодня был тяжёлый день', 'Как дела?', 'Запомни, что я люблю…', 'Музыку тише', 'Отвечай короче', 'Что ты обо мне помнишь?'], HELP = ['Сделай как в лесу на рассвете', 'Закат на море', 'Левую половину сделай огнём', 'Каждые 5 секунд пробегает синяя волна', 'Ярче', 'Синий с фиолетовым, медленно', 'Хочу почитать', 'Другой вариант'];
   const low = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-яіїєґ0-9 ]+/g, ' ').replace(/ +/g, ' ').trim();
   const near = (a, b) => { if (a === b) return true; if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 4) return false; const d = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length] <= 1; };
   // обращение в начале фразы: → остаток фразы ('' — сказано только имя), нет обращения — null
@@ -29,20 +29,21 @@
     }
     const say2 = (ord) => { const t = root.Talk.tell(ord); return ord.pic ? ord.pic.charAt(0).toUpperCase() + ord.pic.slice(1) + ': ' + t.charAt(0).toLowerCase() + t.slice(1) : t; };
     // ---------- фраза ----------
+    const OWN = ['mode', 'part', 'wave'];
     async function say(text, opt) {
       opt = opt || {}; text = String(text || '').trim(); if (!text) return null; const my = ++seq, t0 = Date.now(), ctx = api.ctx(), d = root.Talk.parse(text, ctx); let ord = d.order, who = 'словарь правил'; st.heard = text; st.did = ''; st.who = ''; st.bad = false; st.err = ''; st.more = ''; st.noted = null; let lost = false;
       if (chat) {
         const sure = await chat.confirm(text).catch((e) => ({ bad: e.message || String(e) })); if (my !== seq) return null; if (sure) { note(sure); return { do: 'mem' }; }
         const al = root.ChatAi.alarm(text); if (al && !chat.care()) { serious(chat.help(al, text)); return { do: 'none' }; }
-        if (ord.do === 'mode') { await mode(ord, my); return ord; }
+        if (OWN.includes(ord.do)) { await mode(ord, my); return ord; }
         if (ord.do === 'set' || ord.do === 'mem') { st.mode = 'think'; draw(); let r; try { r = await chat.tune(ord); } catch (e) { r = { bad: e.message || String(e) }; } if (my !== seq) return null; note(r); return ord; }
         if (chat.takes(text, d) && !(d.sure && /^(undo|save)$/.test(ord.do))) { const r = await converse(text, d, my, t0); if (r !== false) return r; if (my !== seq) return null; lost = true; }
-      } else if (ord.do === 'mode') { await mode(ord, my); return ord; } else if (ord.do === 'set' || ord.do === 'mem') { note({ bad: 'Эта настройка меняется в программе и приложении.' }); return ord; }
+      } else if (OWN.includes(ord.do)) { await mode(ord, my); return ord; } else if (ord.do === 'set' || ord.do === 'mem') { note({ bad: 'Эта настройка меняется в программе и приложении.' }); return ord; }
       if (ord.do === 'other') return other(text); if (ord.do === 'undo') { back(); return ord; } if (ord.do === 'save') { if (ord.name) saveAs(ord.name); else { st.mode = 'idle'; st.did = 'Как назвать? Напишите имя ниже или скажите: «Сохрани как …»'; askName(); } return ord; }
       if (!d.sure) { const m = await think(text, ctx, null, ord.do === 'none', lost); if (my !== seq) return null; if (m) { if (m.order.do === 'other') return other(text); if (m.order.do === 'undo') { back(); return m.order; } const j = root.TalkAi.join(ord, m.order); if (j) { if (j !== ord) who = m.who; ord = j; } } }
       await act(ord, text, who, Date.now() - t0); return ord;
     }
-    // удалить или переименовать свой режим — одинаково с беседой и без неё
+    // режимы, части ленты и волны — одинаково с беседой и без неё
     async function mode(ord, my) { let r; try { r = await api.run(ord); } catch (e) { r = { bad: e.message || String(e) }; } if (my === seq) note(r); else if (r && r.back) push(r.back); }
     // ответ на настройку, память и вопрос «точно?»: что сделано, как вернуть
     function note(r) { st.mode = 'idle'; st.who = ''; st.bad = !!r.bad; st.did = r.bad || r.say; st.noted = r.noted || null; if (r.back) push(r.back); if (r.show && chat) { st.view = 'mem'; open(true); chat.memory(ui.mem); } if (sp) { if (r.bad) sp.no(); else sp.ok(); sp.say(st.did, { mood: r.bad ? 'miss' : 'done' }); } draw(); }

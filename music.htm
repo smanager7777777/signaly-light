@@ -75,6 +75,12 @@
   #voChat, #voMem, #meList { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } #voChat:empty, #voMem:empty, #voMore:empty { display: none; } #voChat { border-top: 1px solid var(--line); padding-top: 10px; } #voNote { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 6px 10px; } #voNote span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .meItem { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; overflow-wrap: anywhere; } #meList { max-height: 46vh; overflow: auto; } #voMem input[type=text] { min-width: 0; width: 100%; box-sizing: border-box; } #chOwn { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   #voHelp { display: flex; flex-wrap: wrap; gap: 6px; } #voHelp button { min-height: 34px; padding: 4px 10px; font-size: 13px; } #vo { scrollbar-color: #4a4d55 transparent; } #voCfg, #voSay, .spLampBox { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } .spFold > :not(summary) { margin-top: 8px; } .spFold > summary + * { margin-top: 0; } .spFold > .spRow, .spFold > .spHead { margin-top: 16px; } .spFold > button { width: 100%; } #voSay { border-top: 1px solid var(--line); padding-top: 10px; } #voSay:empty { display: none; } .spFold { border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; } .spFold[open] { padding-bottom: 10px; } .spFold summary { cursor: pointer; padding: 10px 0; min-height: 40px; box-sizing: border-box; font-weight: 600; overflow-wrap: anywhere; } .spRow b { white-space: nowrap; } button.spDef { min-height: 30px; padding: 2px 8px; font-size: 12.5px; } button.spDef:disabled { display: none; } #spTest { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } #spRep { white-space: pre-line; overflow-wrap: anywhere; } #spRep:empty { display: none; } #spFiles, #spRead { overflow-wrap: anywhere; } #spRead { font-size: 16px; } #voForm input, #voNameBox input { min-width: 0; } #voBtns button { flex: 1 1 auto; padding: 4px 8px; font-size: 14px; }
   @media (max-width: 860px) { #voice { position: fixed; right: calc(12px + var(--sar)); bottom: calc(74px + var(--sab)); z-index: 10; width: 56px; height: 56px; min-height: 56px; border-radius: 50%; padding: 0; background: var(--acc); color: #1b1205; border-color: var(--acc); box-shadow: 0 4px 16px #0008; } body:has(#main:not([data-sec=play])) #voice { bottom: calc(134px + var(--sab)); } #voice.on { color: #1b1205; box-shadow: 0 0 0 4px rgba(255, 179, 71, .35); } #vo { left: var(--sal); right: var(--sar); bottom: var(--sab); width: auto; border-radius: 16px 16px 0 0; padding-bottom: 14px; max-height: calc(100vh - 74px - var(--sat) - var(--sab)); } .vo-open #voice { display: none; } #tip { right: 76px; } .vo-open #tip { right: 14px; bottom: auto; top: calc(72px + var(--sat)); } }
+  /* вкладка «Части» */
+  @media (min-width: 861px) { html:not(.phone) #tabs { gap: 4px; } html:not(.phone) #tabs button { padding: 7px 4px; font-size: 13.5px; } }
+  #tab-parts { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } #ptBar { display: block; width: 100%; height: 74px; border-radius: 10px; background: #0b0c0e; touch-action: pan-y; cursor: pointer; } #tab-parts .ptL { font-size: 13px; color: var(--dim); font-weight: 600; margin-top: 6px; }
+  .ptCard { margin: 0; padding: 4px 8px; } .ptCard.off .ptHead { opacity: .5; } .ptHead { flex: 1 1 0; min-width: 0; display: flex; gap: 10px; align-items: center; text-align: left; background: transparent; border: 0; padding: 6px 2px; } .ptHead:hover { background: transparent; } .ptHead i { flex: none; width: 12px; height: 30px; border-radius: 4px; } .ptHead b { display: block; overflow-wrap: anywhere; } .ptHead small { display: block; color: var(--dim); font-size: 13px; line-height: 1.3; } .ptHead em { font-style: normal; color: var(--dim); }
+  .ptForm { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); padding: 4px 0 8px; } .ptForm .chips button { min-height: 36px; padding: 5px 11px; font-size: 14px; } .ptTwo { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 16px; } .ptStep { gap: 5px; } .ptStep button { min-width: 40px; padding: 0; } .ptStep input { width: 66px; text-align: center; } .ptLeds { display: grid; gap: 4px; font-size: 13px; color: var(--dim); } .ptLeds input { width: 100%; }
+  .ptSw { display: flex; gap: 10px; align-items: center; text-align: left; } .ptSw i { flex: none; width: 34px; height: 22px; border-radius: 7px; border: 1px solid #0006; } .ptRest button { flex: none; } html.phone .ptStep input { width: 72px; } html.phone .ptForm .chips button { min-height: 48px; }
   /* телефон: одна прокрутка на экран, окно не двигает страницу под собой, с клавиатурой нижних панелей нет */
   html.phone { overscroll-behavior: none; scroll-padding: calc(130px + var(--sat)) 0 calc(var(--nav) + 12px + var(--sab)); } html.phone #dlgBody, html.phone #vo, html.phone #cal .card { overscroll-behavior: contain; }
   html.phone #queue { max-height: none; overflow: visible; }
@@ -160,7 +166,7 @@
         <div id="nextUp" class="dim" style="margin-top:6px"></div></div>
     </section>
     <section id="sec-light" class="card">
-      <div id="tabs"><button data-tab="tune">Настройка</button><button data-tab="colors">Цвета</button><button data-tab="strips">Лента</button><button data-tab="rules" class="pc">Правила</button><button data-tab="events" class="pc">События</button></div>
+      <div id="tabs"><button data-tab="tune">Настройка</button><button data-tab="colors">Цвета</button><button data-tab="parts">Части</button><button data-tab="strips">Лента</button><button data-tab="rules" class="pc">Правила</button><button data-tab="events" class="pc">События</button></div>
       <div id="tab-tune">
         <div class="row" style="margin-bottom:8px"><span class="grow dim">Режим: <b id="modeNow" style="color:var(--text)"></b></span><button id="modeGo" style="min-height:34px;padding:4px 10px">Сменить</button></div>
         <div id="sl1"></div>
@@ -169,6 +175,7 @@
       <div id="tab-colors">
         <div id="pals"></div>
       </div>
+      <div id="tab-parts"></div>
       <div id="tab-strips">
         <div class="row"><select id="stripMode" class="grow" aria-label="Картинка на лентах"><option value="same">на каждой ленте — вся картинка</option><option value="chain">ленты подряд — одна длинная картинка</option></select></div>
         <div id="strips" style="display:grid;gap:6px;margin-top:8px"></div>
@@ -239,6 +246,7 @@
 <script src="presets.js"></script>
 <script src="director.js"></script>
 <script src="ambient.js"></script>
+<script src="part-talk.js"></script>
 <script src="talk.js"></script>
 <script src="talk-ai.js"></script>
 <script src="chat-ai.js"></script>
@@ -255,6 +263,8 @@
 <script src="ledbar.js"></script>
 <script src="overlay.js"></script>
 <script src="voicelight.js"></script>
+<script src="parts.js"></script>
+<script src="parts-ui.js"></script>
 <script src="pack.js"></script>
 <script src="media.js"></script>
 <script src="library.js"></script>

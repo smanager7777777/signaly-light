@@ -3,7 +3,7 @@
  * Подключение: после wled.js, colors.js; window.ColorPick. ColorPick.install({sets}) — sets из colors.js; дальше любое
  * поле <input type="color"> открывает это окно вместо системного: события input (на ходу) и change (готово) — как у обычного поля.
  *   open({value, title, onInput, onDone}) — окно само по себе; back() — закрыть верхнее окно (кнопка «назад»), true — если было что закрывать
- *   panel(box, {value() → {id, c}, pick(id, c), auto, tip}) — карточки наборов и правка выбранного; manage() — то же отдельным окном
+ *   panel(box, {value() → {id, c}, pick(id, c), auto, autoName, tip}) — карточки наборов и правка выбранного; manage() — то же отдельным окном
  */
 (function (root) {
   'use strict';
@@ -66,7 +66,7 @@
     function draw() {
       const v = o.value() || {}, g = el('div', 'cpk-sets'); box.textContent = '';
       const card = (id, name, c, on) => { const b = el('button', on ? 'on' : ''), i = el('i'); i.style.background = c ? strip(c) : 'conic-gradient(#f55,#fd5,#5f8,#5cf,#a5f,#f55)'; b.append(i, el('small', '', name)); b.title = name; b.dataset.pal = id; b.onclick = () => { o.pick(id, c); draw(); }; g.appendChild(b); };
-      if (o.auto) card('auto', 'Сама', null, v.id === 'auto'); sets.list().forEach((s) => card(s.id, s.name, s.c, v.id === s.id)); if (!v.id && v.c) card('', 'Без названия', v.c, true);
+      if (o.auto) card('auto', o.autoName || 'Сама', null, v.id === 'auto'); sets.list().forEach((s) => card(s.id, s.name, s.c, v.id === s.id)); if (!v.id && v.c) card('', 'Без названия', v.c, true);
       const nw = el('button', ''), pl = el('i', '', '＋'); pl.style.cssText = 'text-align:center;font-style:normal;line-height:26px;background:#1b1d21'; nw.append(pl, el('small', '', 'Новый набор')); nw.dataset.pal = 'new'; nw.onclick = () => { const s = sets.add('', v.c); o.pick(s.id, s.c); draw(); const n = box.querySelector('.cpk-nm'); if (n) { n.focus(); n.select(); } }; g.appendChild(nw); box.appendChild(g);
       const q = v.id && v.id !== 'auto' ? sets.get(v.id) : !v.id && v.c ? { id: '', name: '', c: v.c } : null; if (!q) return;
       const e = el('div', 'cpk-ed'), h = el('div', 'cpk-r'), five = el('div', 'cpk-five'); h.style.flexWrap = 'wrap';

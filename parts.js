@@ -1,0 +1,147 @@
+/*
+ * parts.js — части ленты и бегущие волны: у каждой части (или отдельных светодиодов) свой свет и свои ограничения, волны бегут поверх всего. Без DOM и сети.
+ * Подключение: после score.js, fx.js, presets.js, director.js, ambient.js; window.Parts / require('./parts.js').
+ *
+ * Часть: {id, name, on, leds: [[с, до)…] — номера с нуля из n светодиодов (лента другой длины — место то же по доле), n, kind (KINDS), set — режим для «под музыку» или вид для «без музыки»,
+ *   col: {palette, colors, pid} — цвета (пусто — как у режима), c — цвет для «Один цвет», bri 5…100, speed 0…100 | null — как у вида, hear [HEAR…] — что слушать (пусто — всё), soft — без вспышек, rev — с конца}
+ * Волна: {id, name, on, every, dur — секунды, len — % места, c — цвет, tail — цвет хвоста, share — сколько волны занимает хвост, %, dir (DIRS), where: 'all' | номер части, bri}
+ * Настройки: {on, list: [часть…], waves: [волна…]}. Кто ниже в списке — лежит поверх; волны — поверх частей; речь помощника (voicelight.js) — поверх волн.
+ *
+ * createParts({now(), music() → {score, t} | null — что играет и какое место должно быть видно, preset(часть, score) → набор fx.js, color(часть) → {palette, colors} | null, changed(why)}) →
+ *   layers — два слоя для overlay.js; set(настройки), cfg; run(да / нет, почему) — показывать или остановлено; mark(id, мс) — подсветить края части; feed(дорожка, событие) — живой звук; touch() — режимы или наборы цветов поменялись снаружи; restart(id) — пустить волну сейчас
+ * parseLeds('1–74, 100, 1–222 через 10', n) → куски или null; tellLeds(куски) → то же словами; rest(части, n) — всё, что не занято
+ */
+(function (root) {
+  'use strict';
+  const req = typeof require === 'function' ? require : null;
+  const Fx = root.Fx || (req ? req('./fx.js') : null), Score = root.Score || (req ? req('./score.js') : null), Presets = root.Presets || (req ? req('./presets.js') : null), Director = root.Director || (req ? req('./director.js') : null), Ambient = root.Ambient || (req ? req('./ambient.js') : null);
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c || '')), ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  const KINDS = { music: ['Под музыку', 'свой режим, отзывается на музыку'], amb: ['Без музыки', 'светит сама, музыку не слышит'], color: ['Один цвет', 'ровный свет, не движется'], same: ['Как вся лента', 'только своя яркость'], dark: ['Темно', 'не горит никогда'] };
+  const HEAR = { drums: ['Барабаны', ['kick', 'snare', 'hat', 'cym', 'tom', 'crash', 'fill']], bass: ['Бас', ['bass']], lead: ['Мелодия', ['lead', 'chord']], vocal: ['Голос', ['vocal']] };
+  const DIRS = { fwd: 'Вперёд', back: 'Назад', alt: 'Туда и обратно', out: 'От середины', in: 'К середине' };
+  const LIMIT = { parts: 24, waves: 8, ranges: 300 }, FADE = 700;
+  const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+
+  // ---------- светодиоды: куски и запись словами ----------
+  function tidy(l, n) {
+    const r = (Array.isArray(l) ? l : []).filter((x) => Array.isArray(x)).map((x) => [clamp(Math.round(+x[0]) || 0, 0, n), clamp(Math.round(+x[1]) || 0, 0, n)]).filter((x) => x[1] > x[0]).sort((a, b) => a[0] - b[0]), out = [];
+    r.forEach((x) => { const p = out[out.length - 1]; if (p && x[0] <= p[1]) p[1] = Math.max(p[1], x[1]); else out.push(x); }); return out.slice(0, LIMIT.ranges);
+  }
+  function parseLeds(text, n) {
+    const s = String(text || '').toLowerCase().replace(/ё/g, 'е').replace(/[–—−]/g, '-').replace(/\s*-\s*/g, '-').replace(/кажд[а-я]+\s+(\d+)(-?[а-я]+)?/g, '1-' + n + '/$1').replace(/\s*(через|\/)\s*/g, '/'), out = [];
+    for (const q of s.split(/[,;\s]+/).filter(Boolean)) {
+      const m = /^(\d{1,5})(?:-(\d{1,5}))?(?:\/(\d{1,4}))?$/.exec(q); if (!m) return null; let a = +m[1], b = m[2] ? +m[2] : a; if (a > b) [a, b] = [b, a]; if (a < 1 || a > n) return null; b = Math.min(b, n);
+      if (m[3]) { const st = +m[3]; if (st < 1) return null; for (let i = a; i <= b; i += st) out.push([i - 1, i]); } else out.push([a - 1, b]);
+    }
+    const r = tidy(out, n); return r.length ? r : null;
+  }
+  function tellLeds(l) {
+    const out = []; for (let i = 0; i < l.length; i++) {
+      const one = (k) => l[k] && l[k][1] - l[k][0] === 1; let k = i; if (one(i) && one(i + 1)) { const st = l[i + 1][0] - l[i][0]; while (one(k + 1) && l[k + 1][0] - l[k][0] === st) k++; if (k - i >= 3) { out.push((l[i][0] + 1) + '–' + (l[k][0] + 1) + ' через ' + st); i = k; continue; } }
+      out.push(one(i) ? String(l[i][0] + 1) : (l[i][0] + 1) + '–' + l[i][1]);
+    } return out.join(', ');
+  }
+  // место на ленте из n светодиодов: край соседних частей округляется одинаково, щелей не бывает
+  const fit = (l, from, n) => (from === n ? l : tidy(l.map(([a, b]) => { const x = Math.min(n - 1, Math.round(a * n / from)); return [x, Math.max(x + 1, Math.round(b * n / from))]; }), n));
+  const count = (l) => l.reduce((s, x) => s + x[1] - x[0], 0);
+  function rest(parts, n) { let free = [[0, n]]; parts.forEach((p) => fit(p.leds, p.n, n).forEach(([a, b]) => { free = free.reduce((o, [x, y]) => { if (b <= x || a >= y) o.push([x, y]); else { if (a > x) o.push([x, a]); if (b < y) o.push([b, y]); } return o; }, []); })); return free; }
+  // насколько два места совпадают, 0…1
+  function alike(a, b, n) { const m = new Uint8Array(n); a.forEach(([x, y]) => m.fill(1, x, y)); let i = 0, u = count(a); b.forEach(([x, y]) => { for (let k = x; k < y; k++) if (m[k]) i++; else u++; }); return u ? i / u : 0; }
+
+  // ---------- проверка ----------
+  const num = (v, a, b, d) => (v !== null && v !== '' && isFinite(v) ? clamp(+v, a, b) : d), r1 = (v) => Math.round(v * 10) / 10;
+  function normCol(c) { c = c || {}; const l = Array.isArray(c.colors) && c.colors.length === 5 && c.colors.every(isHex) ? c.colors.map((x) => x.toUpperCase()) : null, p = c.palette === 'custom' ? (l ? 'custom' : '') : Fx.PALETTES[c.palette] ? c.palette : ''; return { palette: p, colors: p === 'custom' ? l : null, pid: p === 'custom' && /^[\w-]{1,40}$/.test(String(c.pid || '')) ? String(c.pid) : '' }; }
+  function normPart(x, i) {
+    x = x && typeof x === 'object' ? x : {}; const n = Math.round(num(x.n, 1, 20000, 100)); let leds = tidy(x.leds, n); if (!leds.length) leds = [[0, n]]; const kind = KINDS[x.kind] ? x.kind : 'color';
+    return { id: /^[\w-]{1,40}$/.test(String(x.id || '')) ? String(x.id) : uid('p'), name: String(x.name || '').trim().slice(0, 40) || 'Часть ' + ((i || 0) + 1), on: x.on !== false, leds, n, kind, set: String(x.set || (kind === 'amb' ? 'a-fire' : 'auto')).slice(0, 40), col: normCol(x.col), c: isHex(x.c) ? x.c.toUpperCase() : '#FF6A00',
+      bri: Math.round(num(x.bri, 5, 100, 100)), speed: x.speed == null ? null : Math.round(num(x.speed, 0, 100, 40)), hear: Object.keys(HEAR).filter((k) => Array.isArray(x.hear) && x.hear.includes(k)), soft: !!x.soft, rev: !!x.rev };
+  }
+  function normWave(x, i) {
+    x = x && typeof x === 'object' ? x : {}; const dur = r1(num(x.dur, 0.3, 60, 2));
+    return { id: /^[\w-]{1,40}$/.test(String(x.id || '')) ? String(x.id) : uid('w'), name: String(x.name || '').trim().slice(0, 40) || 'Волна ' + ((i || 0) + 1), on: x.on !== false, every: r1(num(x.every, 0.5, 600, 5)), dur, len: Math.round(num(x.len, 3, 100, 33)), c: isHex(x.c) ? x.c.toUpperCase() : '#FF6A00', tail: isHex(x.tail) ? x.tail.toUpperCase() : '#1432FF', share: Math.round(num(x.share, 0, 90, 60)), dir: DIRS[x.dir] ? x.dir : 'fwd', where: String(x.where || 'all').slice(0, 40), bri: Math.round(num(x.bri, 5, 100, 100)) };
+  }
+  function norm(x) { x = x && typeof x === 'object' ? x : {}; const seen = new Set(), own = (l) => l.filter((p) => !seen.has(p.id) && seen.add(p.id)), list = own((Array.isArray(x.list) ? x.list : []).slice(0, LIMIT.parts).map(normPart)), waves = own((Array.isArray(x.waves) ? x.waves : []).slice(0, LIMIT.waves).map(normWave)); waves.forEach((w) => { if (w.where !== 'all' && !list.some((p) => p.id === w.where)) w.where = 'all'; }); return { on: x.on !== false, list, waves }; }
+
+  // ---------- набор части: ограничения — правкой правил ----------
+  const QUIET = { calm: 'a-breathe', melody: 'a-glow', club: 'a-lines', beat: 'a-lines', rock: 'a-glow' }; // музыка замолчала — спокойный вид теми же цветами
+  function limit(preset, p) {
+    const b = JSON.parse(JSON.stringify(preset)); b.simple = Object.assign({}, b.simple, { bri: p.bri }); if (p.kind === 'amb' && p.speed != null) b.simple.calm = 100 - p.speed;
+    if (p.kind === 'music' && p.hear.length) {
+      const ok = new Set([].concat(...p.hear.map((k) => HEAR[k][1]))), uni = Presets.get('uni').rules, all = new Set([].concat(...Object.values(HEAR).map((h) => h[1])));
+      b.rules = b.rules.filter((r) => { const t = r.src.tr; return t === 'curve' ? true : all.has(t) ? ok.has(t) : p.hear.includes('drums'); }); // сбросы, доли и нарастания — это ритм
+      p.hear.forEach((k) => { const l = HEAR[k][1]; if (!b.rules.some((r) => l.includes(r.src.tr) && r.on !== false)) b.rules.push(...uni.filter((r) => l.includes(r.src.tr) && r.id !== 'crash').map((r) => JSON.parse(JSON.stringify(r)))); }); // в режиме этого не слышно — реакции из «Универсального»
+      if (!p.hear.includes('vocal') && !p.hear.includes('lead')) b.rules.forEach((r) => { if (r.src.tr === 'curve' && ['vocal', 'mid', 'bright'].includes(r.src.curve)) r.src.curve = 'low'; });
+    }
+    if (p.soft) { b.rules = b.rules.filter((r) => r.fx !== 'strobe'); b.rules.forEach((r) => { if (r.fx === 'flash' || (r.fx === 'pulse' && r.p.size > 0.5)) { r.att = Math.max(r.att, 260); r.dec = Math.max(r.dec, 900); r.gap = Math.max(r.gap || 0, 700); r.bri = Math.min(r.bri, 60); } }); }
+    return Fx.normPreset(b);
+  }
+  // какой набор нужен части сейчас: играет музыка — её режим, молчит — спокойный вид
+  function basePreset(p, score) { if (p.kind === 'amb') return Ambient.get(p.set) || Ambient.get(Ambient.DEFAULT); return p.set === 'auto' || !Presets.get(p.set) ? (score && !score.live ? Director.direct(score) : Presets.get('uni')) : Presets.get(p.set); }
+
+  function createParts(o) {
+    const now = o.now || (() => Date.now()), pick = o.preset || basePreset, tint = o.color || ((p) => (p.col.palette ? p.col : null)), T0 = now(); let cfg = norm(o.cfg), run = false, why = '', marks = {}, scenes = {}, t0 = {}, ids = new WeakMap(), idN = 0, ver = 0;
+    const calmScore = {}, idOf = (s) => { if (!ids.has(s)) ids.set(s, ++idN); return ids.get(s); }, quiet = (calm) => { const k = Math.round(calm / 5) * 5; return calmScore[k] || (calmScore[k] = Ambient.score(k)); };
+    const partOn = () => cfg.list.some((p) => p.on), waveOn = () => cfg.waves.some((w) => w.on), marked = (t) => Object.values(marks).some((x) => x > t);
+    // картинка части: {S, t()} по нынешнему набору; поменялось — прежняя 0,7 с перетекает в новую
+    function build(p, len) {
+      const m = p.kind === 'music' ? (o.music ? o.music() : null) : null, live = m && m.score, amb = !live, cl = tint(p); let b;
+      if (live) b = pick(p, m.score); else if (p.kind === 'amb') b = pick(p, null); else { const own = pick(p, null); b = Object.assign({}, Ambient.get(QUIET[own.id] || 'a-glow'), own.palette && own.palette !== 'auto' ? { palette: own.palette, colors: own.colors } : {}); }
+      const key = [p.id, len, live ? idOf(m.score) : 'тихо', JSON.stringify([p.kind, p.set, cl, p.bri, p.speed, p.hear, p.soft]), b.id, b.updated || 0, JSON.stringify([b.palette, b.colors, b.simple])].join('|');
+      return { key, make() { const q = limit(b, amb && p.kind === 'music' ? Object.assign({}, p, { kind: 'amb', speed: null, bri: Math.min(p.bri, 60) }) : p); if (cl) Object.assign(q, { palette: cl.palette, colors: cl.colors, pid: '' }); const sc = live ? m.score : quiet(q.simple.calm); return { S: Fx.createScene({ score: sc, preset: q, n: len }), live, buf: new Float32Array(len * 3), at: live ? null : (seed(p.id) % 400) * 1000 }; } };
+    }
+    const seed = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
+    const clock = (q, t) => { if (q.at != null) return (q.at + t - T0) % Ambient.LEN; const m = o.music && o.music(); return m ? m.t : q.last || 0; };
+    function draw(q, t) { q.last = clock(q, t); q.S.render(q.last, q.buf); return q.buf; }
+    function picture(p, len, t) {
+      const k = p.id + ':' + len, h = scenes[k] || (scenes[k] = {}); if (h.seenAt === t) return h.out;
+      const m0 = p.kind === 'music' && o.music ? o.music() : null, quick = ver + ':' + (m0 && m0.score ? idOf(m0.score) : ''); // подбирать набор — только когда что-то поменялось
+      if (h.quick !== quick) { h.quick = quick; const w = build(p, len); if (h.key !== w.key) { h.old = h.now && t - h.used < 1500 ? h.now : null; h.now = w.make(); h.at = t; h.key = w.key; } } h.seenAt = h.used = t; const a = draw(h.now, t); if (!h.old) return (h.out = a);
+      const g = (t - h.at) / FADE; if (g >= 1) { h.old = null; return (h.out = a); } const b = draw(h.old, t), m = h.mix || (h.mix = new Float32Array(a.length)), z = ease(g); for (let i = 0; i < m.length; i++) m[i] = b[i] * (1 - z) + a[i] * z; return (h.out = m);
+    }
+    const gone = {}; // часть включили, выключили, сменили вид — плавно: её непрозрачность идёт к нужной
+    function drawParts(t, n, px) {
+      let any = false;
+      cfg.list.forEach((p) => {
+        const f = gone[p.id + ':' + n] || (gone[p.id + ':' + n] = { v: 0, t: t - 16 }), to = p.on && run ? 1 : 0; f.v = clamp(f.v + clamp(t - f.t, 0, 100) / 400 * (to ? 1 : -1), 0, 1); f.t = t; if (!f.v) return; any = true;
+        const L = fit(p.leds, p.n, n), len = count(L), K = ease(f.v), g = Math.pow(p.bri / 100, 1.6), c = p.kind === 'color' ? Fx.lin(p.c) : null, pic = p.kind === 'music' || p.kind === 'amb' ? picture(p, len, t) : null; let k = 0;
+        L.forEach(([a, b]) => { for (let i = a; i < b; i++, k++) {
+          const q = i * 4, j = (p.rev ? len - 1 - k : k) * 3, al = p.kind === 'same' ? (1 - g) * K : K, z = 1 - al;
+          for (let e = 0; e < 3; e++) px[q + e] = px[q + e] * z + (c ? c[e] * g : pic ? Math.min(1, pic[j + e]) : 0) * K; px[q + 3] = 1 - (1 - px[q + 3]) * z;
+        } });
+      });
+      return any;
+    }
+    // волна: d — сколько светодиод позади головы, в долях волны; голова — своим цветом, дальше хвост, к концу тает
+    function drawWaves(t, n, px) {
+      let any = false;
+      cfg.waves.forEach((w) => {
+        if (!w.on || !run) { delete t0[w.id]; return; } if (t0[w.id] == null) t0[w.id] = t; const age = t - t0[w.id], every = w.every * 1000, dur = w.dur * 1000, k1 = Math.floor(age / every), p = w.where !== 'all' && cfg.list.find((x) => x.id === w.where), L = p ? fit(p.leds, p.n, n) : [[0, n]], N = count(L), head = Fx.lin(w.c), tail = Fx.lin(w.tail), g = Math.pow(w.bri / 100, 1.6), two = w.dir === 'out' || w.dir === 'in';
+        for (let k = Math.max(0, k1 - Math.ceil(dur / every)); k <= k1; k++) {
+          const x = (age - k * every) / dur; if (x < 0 || x >= 1) continue; any = true; const len = Math.max(w.len / 100, 2 / N) * (two ? 0.5 : 1), way = two ? 0.5 : 1, h = x * (way + len), back = w.dir === 'back' || (w.dir === 'alt' && k % 2); let m = 0;
+          L.forEach(([a, b]) => { for (let i = a; i < b; i++, m++) {
+            const u = (m + 0.5) / N, s = two ? (w.dir === 'out' ? Math.abs(u - 0.5) : 0.5 - Math.abs(u - 0.5)) : back ? 1 - u : u, d = (h - s) / len; if (d < 0 || d > 1) continue;
+            const S = w.share / 100, H = 1 - S, mixT = S ? ease((d - H * 0.8) / Math.max(0.08, 0.3 * S)) : 0, al = Math.min(1, d * len * N / 1.5) * (S ? (d <= H ? 1 : Math.pow(1 - (d - H) / S, 1.1)) : Math.min(1, (1 - d) * len * N / 1.5)), q = i * 4, z = 1 - al;
+            for (let e = 0; e < 3; e++) px[q + e] = px[q + e] * z + (head[e] + (tail[e] - head[e]) * mixT) * g * al; px[q + 3] = 1 - (1 - px[q + 3]) * z;
+          } });
+        }
+      });
+      cfg.list.forEach((p) => { if (!(marks[p.id] > t)) return; any = true; fit(p.leds, p.n, n).forEach(([a, b]) => { const e = Math.max(1, Math.min(3, Math.round((b - a) / 12))); for (let i = a; i < b; i++) if (i < a + e || i >= b - e) { const q = i * 4; px[q] = px[q + 1] = px[q + 2] = px[q + 3] = 1; } }); });
+      return any;
+    }
+    const fading = () => Object.keys(gone).some((k) => gone[k].v > 0 && now() - gone[k].t < 500);
+    const api = {
+      layers: [{ id: 'parts', order: 10, on: () => (run && partOn()) || fading(), lit: () => run, draw: drawParts }, { id: 'waves', order: 20, on: () => run && (waveOn() || marked(now())), lit: () => run, draw: drawWaves }],
+      get cfg() { return cfg; }, get running() { return run; }, get why() { return why; }, any: () => cfg.on && (partOn() || waveOn()),
+      set(x) { const old = cfg; cfg = norm(x); ver++; const have = new Set(cfg.list.map((p) => p.id)); [scenes, gone].forEach((m) => Object.keys(m).forEach((k) => { if (!have.has(k.replace(/:\d+$/, ''))) delete m[k]; })); cfg.waves.forEach((w) => { const q = old.waves.find((y) => y.id === w.id); if (q && (q.every !== w.every || q.dur !== w.dur)) delete t0[w.id]; }); if (!cfg.on) api.run(false); },
+      // остановка сразу (аварийная кнопка) — без плавного угасания
+      run(v, reason, fast) { v = !!v && cfg.on; if (v && !run) t0 = {}; const was = run; run = v; why = v ? '' : reason || ''; if (!v) marks = {}; if (fast) Object.keys(gone).forEach((k) => delete gone[k]); if (was !== v && o.changed) o.changed(why); return run; },
+      touch() { ver++; }, mark(id, ms) { marks[id] = now() + (ms || 1500); }, restart(id) { t0[id] = now(); },
+      feed(tr, e) { Object.values(scenes).forEach((h) => { [h.now, h.old].forEach((q) => { if (q && q.live && q.S.feed) q.S.feed(tr, e); }); }); },
+    };
+    return api;
+  }
+
+  const Parts = { KINDS, HEAR, DIRS, LIMIT, norm, normPart, normWave, parseLeds, tellLeds, tidy, fit, count, rest, alike, limit, basePreset, createParts, uid };
+  if (typeof module !== 'undefined' && module.exports) module.exports = Parts;
+  else root.Parts = Parts;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -12,6 +12,8 @@
  *   Играет «Музыка» — слои кладёт она сама (musicplay.js), а этот вывод уступает ей ленту.
  *   Аварийный свет главнее: горит он (или «Погасить всё») — слоя нет; нажали его посреди показа — контроллер перестаёт слушать поток сам, без нас.
  *   calm() — погасили голосом, а не аварийной кнопкой: тогда слою загораться можно.
+ *   steady() — есть слой, который горит долго (parts.js): лента была занята, погашена или не ответила — пробовать снова каждые 4 секунды;
+ *   halt(why) — такой слой пора остановить: сработал аварийный свет или ленту погасили на пульте.
  */
 (function (root) {
   'use strict';
@@ -43,18 +45,19 @@
     return {
       reset() { Object.keys(marks).forEach((k) => delete marks[k]); },
       look(ip, st, n) {
-        if (!st || !st.lor) { delete marks[ip]; return ''; }
-        if (st.on === false) return calm && calm() ? '' : 'dark';
-        const l = (st.seg || []).filter((s) => s && s.stop > s.start && s.on !== false), s = l[0]; if (l.length !== 1 || s.fx || s.frz || s.start > 0 || s.stop < n) return '';
-        const sg = JSON.stringify([s.col && s.col[0], st.bri]); if (!marks[ip]) marks[ip] = sg; return marks[ip] === sg ? 'light' : '';
+        // "lor" живёт, только пока идёт чужой поток: кончился — WLED его снимает, а аварийный свет горит. Поэтому запомненный вид — он же и без "lor", пока свет не сменят
+        if (!st) return ''; const off = st.on === false; if (!st.lor && (!marks[ip] || off !== (marks[ip] === 'dark'))) { delete marks[ip]; return ''; }
+        if (off) { marks[ip] = 'dark'; return calm && calm() ? '' : 'dark'; } if (marks[ip] === 'dark') delete marks[ip];
+        const l = (st.seg || []).filter((s) => s && s.stop > s.start && s.on !== false), s = l[0]; if (l.length !== 1 || s.fx || s.frz || s.start > 0 || s.stop < n) { if (!st.lor) delete marks[ip]; return ''; }
+        const sg = JSON.stringify([s.col && s.col[0], st.bri]); if (!marks[ip]) marks[ip] = sg; if (marks[ip] === sg) return 'light'; if (!st.lor) delete marks[ip]; return '';
       },
     };
   }
 
   function createOver(o) {
-    const fleet = o.fleet, show = o.show, layers = o.layers, now = o.now || (() => Date.now()), alarm = createAlarm(o.calm), outs = {}, seen = {}, refused = {}; let dead = false, lastAt = -1e9, frame = null, busy = null;
+    const fleet = o.fleet, show = o.show, layers = o.layers, now = o.now || (() => Date.now()), alarm = createAlarm(o.calm), outs = {}, seen = {}, refused = {}, halt = o.halt || (() => {}), steady = o.steady || (() => false); let dead = false, lastAt = -1e9, frame = null, busy = null;
     const client = (d) => d && d.client, taken = () => show.wanted;
-    fleet.on((type, d) => { if (type !== 'change') return; (d ? [d] : fleet.selOnline()).forEach((x) => { const c = client(x); if (!c || !c.state) return; const a = alarm.look(x.ip, c.state, c.count), q = outs[x.ip]; if (a && q && now() - q.t0 > 300) drop(x.ip, q); }); });
+    fleet.on((type, d) => { if (type !== 'change') return; (d ? [d] : fleet.selOnline()).forEach((x) => { const c = client(x); if (!c || !c.state) return; const a = alarm.look(x.ip, c.state, c.count), q = outs[x.ip]; if (a && q && now() - q.t0 > 300) { drop(x.ip, q); halt(a === 'light' ? 'горит аварийный свет' : 'всё погашено аварийной кнопкой'); } }); });
     // что узнать заранее: состояние, гамма контроллера и, если картинку не посчитать, — один кадр того, что горит
     async function look(d) {
       const c = client(d), s = seen[d.ip] || (seen[d.ip] = { at: -1e9 }); if (now() - s.at < 1500 || (outs[d.ip] && outs[d.ip].s)) return s;
@@ -72,8 +75,8 @@
       const ip = x.d.ip, c = client(x.d), q = outs[ip] = { n: x.n, buf: new Float32Array(x.n * 3), t0: now(), ok: false, polled: now() }; let s = null; try { s = await look2(x.d); } catch (e) { no(ip, 'контроллер не ответил'); }
       if (q.gone || outs[ip] !== q) return; if (!s) { delete outs[ip]; return; }
       const st = c.state, a = alarm.look(ip, st, x.n), off = !st || st.on === false || !st.bri, bad = a === 'light' ? 'горит аварийный свет' : a === 'dark' ? 'всё погашено аварийной кнопкой' : off && !layers.lit() ? 'лента погашена' : s.live && !(s.mine && now() - s.mine < 3500) ? 'лентой управляет другое устройство' : '';
-      if (bad) { delete outs[ip]; s.at = -1e9; no(ip, bad); return; }
-      q.gamma = s.gamma; q.snap = s.snap; q.sig = ''; q.s = Stream.createStream({ udp: o.udp, client: c, ip, count: x.n, fps: 60, now, wait: o.wait, soft: true, cfg: s.cfg }); q.t0 = now(); delete refused[ip];
+      if (bad) { delete outs[ip]; s.at = -1e9; no(ip, bad); if (a) halt(bad); return; }
+      q.lit = !off; q.gamma = s.gamma; q.snap = s.snap; q.sig = ''; q.s = Stream.createStream({ udp: o.udp, client: c, ip, count: x.n, fps: 60, now, wait: o.wait, soft: true, cfg: s.cfg }); q.t0 = now(); delete refused[ip];
       const r = await q.s.start().catch((e) => ({ ok: false, why: e.message })); if (q.gone) return; if (!r.ok) { drop(ip, q); no(ip, r.why || 'контроллер не принял поток'); return; } q.ok = true;
     }
     async function look2(d) { if (busy) await busy; return look(d); }
@@ -90,7 +93,7 @@
       begin() { dead = false; Object.keys(refused).forEach((k) => delete refused[k]); },
       kill() { dead = true; Object.keys(outs).forEach((ip) => { drop(ip, outs[ip]); }); frame = null; },
       // нажали аварийную кнопку: запомнить, какой свет она зажгла, — тогда видно, что его потом сменили
-      mark() { return Promise.all(fleet.selOnline().filter(client).map((d) => client(d).getState().then((st) => { alarm.look(d.ip, st, client(d).count); }, () => {}))); },
+      mark() { return Promise.all(fleet.selOnline().filter(client).map((d) => client(d).getState().then((st) => { alarm.look(d.ip, Object.assign({}, st, { lor: 1 }), client(d).count); }, () => {}))); },
       get on() { return Object.keys(outs).length > 0; },
       why() { const l = Object.values(refused); return !o.udp ? 'здесь нет прямого потока на ленту (браузер)' : l.length ? l[0].why : !fleet.selOnline().length ? 'контроллер не найден' : ''; },
       shown: () => (frame && now() - frame.at < 400 && Object.keys(outs).length ? frame : null),
@@ -100,10 +103,11 @@
         if (!want) { ips.forEach((ip) => { drop(ip, outs[ip], { last: true }); }); return; }
         if (t - lastAt < 13) return; lastAt = t; const P = show.plan(), have = new Set(P.list.map((x) => x.d.ip)); ips.forEach((ip) => { if (!have.has(ip)) drop(ip, outs[ip]); });
         P.list.forEach((x, k) => {
-          const ip = x.d.ip, q = outs[ip]; if (!q) { if (!refused[ip]) start(x); return; } if (!q.s || !q.s.on || !client(x.d).shown) return; if (q.n !== x.n) { drop(ip, q); return; }
+          const ip = x.d.ip, q = outs[ip]; if (!q) { if (!refused[ip] || (steady() && t - refused[ip].at > 4000)) start(x); return; } if (!q.s || !q.s.on || !client(x.d).shown) return; if (q.n !== x.n) { drop(ip, q); return; }
+          const st = client(x.d).shown, off = st.on === false || !st.bri; if (off && q.lit) halt('ленту погасили'); q.lit = !off;
           const b = base(x, q, t), m = layers.mix(t, P.total || x.len), to = q.buf; to.set(b); if (m) for (let i = 0; i < x.len; i++) over(to, (x.a + i) * 3, m, (x.off + (x.rev ? x.len - 1 - i : i)) * 4);
           if (q.s.push(to) && !k) frame = { n: x.n, rgb: to, at: t };
-          if (t - q.polled > 500) { q.polled = t; client(x.d).getState().then((st) => { if (st && st.lor && outs[ip] === q) { drop(ip, q); no(ip, 'нажата аварийная кнопка'); } }, () => {}); } // свет под слоем могли поменять с другого экрана
+          if (t - q.polled > 500) { q.polled = t; client(x.d).getState().then((st) => { if (st && st.lor && outs[ip] === q) { alarm.look(ip, st, q.n); drop(ip, q); no(ip, 'нажата аварийная кнопка'); halt('нажата аварийная кнопка'); } }, () => {}); } // свет под слоем могли поменять с другого экрана
         });
       },
     };
