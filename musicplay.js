@@ -4,7 +4,7 @@
  *
  * createClock({media, latency()}) — где трек СЛЫШЕН сейчас, мс: часы <audio> идут рывками, здесь — плавно; прыжок виден сразу.
  * createShow({fleet, udp, now}) — ленты и кадры:
- *   set({score, preset, solo, mute}) — что показывать; layout: strips [{ip, a, b, rev, loop}], mode 'same'|'chain';
+ *   set({score, preset, solo, mute, fade}) — что показывать; fade, мс — прежняя картинка перетекает в новую (трек разобран точнее посреди игры); layout: strips [{ip, a, b, rev, loop}], mode 'same'|'chain';
  *   light(true|false) — вывод на ленты; frame(t) — посчитать и послать; view() — кадр для экрана {n, rgb}; shown() — что ушло на ленту.
  *   over(слои) — что показать поверх картинки (overlay.js: речь помощника); на ленте и на экране.
  *   Опрос контроллеров заметил "lor" (аварийная кнопка на другом устройстве) — вывод сам выключается: on('override').
@@ -48,7 +48,13 @@
       if (!scenes[k]) { const S = o.scene ? o.scene({ n, loop, score, preset, solo, mute }) : Fx.createScene({ score, preset, n, loop, solo, mute }); scenes[k] = { S, buf: new Float32Array(n * 3), t: null }; }
       return scenes[k];
     }
-    function pic(n, loop, t) { const s = scene(n, loop); if (s.t !== t) { s.S.render(t, s.buf); s.t = t; } return s; }
+    // прежняя картинка на время перехода: считается рядом с новой и подмешивается всё слабее
+    let old = null;
+    function was(n, loop, t) { const k = n + (loop ? 'o' : ''), q = old.scenes[k] || (old.scenes[k] = { S: o.scene ? o.scene(Object.assign({ n, loop }, old.x)) : Fx.createScene(Object.assign({ n, loop }, old.x)), buf: new Float32Array(n * 3), t: null }); if (q.t !== t) { q.S.render(t, q.buf); q.t = t; } return q.buf; }
+    function pic(n, loop, t) {
+      const s = scene(n, loop); if (s.t !== t) { s.S.render(t, s.buf); s.t = t; } if (!old) return s; const k = (now() - old.at) / old.ms; if (k >= 1) { old = null; return s; }
+      const a = was(n, loop, t), m = s.mix && s.mix.length === s.buf.length ? s.mix : (s.mix = new Float32Array(s.buf.length)), g = k * k * (3 - 2 * k); for (let i = 0; i < m.length; i++) m[i] = a[i] * (1 - g) + s.buf[i] * g; return { S: s.S, buf: m };
+    }
     async function start(x) {
       const ip = x.d.ip, g = gen;
       const s = Stream.createStream({ udp: o.udp, client: x.d.client, ip, count: x.n, fps: o.fps || 60, now, wait: o.wait, onState: () => emit('state') });
@@ -72,8 +78,8 @@
     });
     const api = {
       on(f) { subs.push(f); },
-      set(x) { if ('score' in x) score = x.score; if ('preset' in x) preset = x.preset; if ('solo' in x) solo = x.solo; if ('mute' in x) mute = x.mute; scenes = {}; },
-      layout(x) { if (x.strips) strips = x.strips; if (x.mode) mode = x.mode; scenes = {}; sync(); },
+      set(x) { old = x.fade > 0 && score && x.score ? { x: { score, preset, solo, mute }, scenes: scenes, at: now(), ms: x.fade } : null; if ('score' in x) score = x.score; if ('preset' in x) preset = x.preset; if ('solo' in x) solo = x.solo; if ('mute' in x) mute = x.mute; scenes = {}; },
+      layout(x) { if (x.strips) strips = x.strips; if (x.mode) mode = x.mode; scenes = {}; old = null; sync(); },
       over(l) { layers = l; }, get score() { return score; }, get wanted() { return want; },
       sync, plan,
       light(v, x) {

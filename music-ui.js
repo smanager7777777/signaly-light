@@ -72,9 +72,10 @@
       const s = lib.sett(cur.key) || {}; if (s.rules) b.rules = s.rules; if (s.simple) b.simple = Object.assign({}, b.simple, s.simple); if (s.palette) Object.assign(b, palOf(s));
       return Fx.normPreset(b);
     }
+    let swapMs = 0; // за сколько прежняя картинка перетекает в новую; 0 — сразу
     function refresh(what) { // набор или партитура изменились → картинка, экран
       if (live) { live.preset = livePreset(); live.scene = null; }
-      if (cur) { cur.preset = presetNow(); if (!amb) show.set({ score: cur.open, preset: cur.preset, solo, mute }); heatReset(true); }
+      if (cur) { cur.preset = presetNow(); if (!amb) show.set({ score: cur.open, preset: cur.preset, solo, mute, fade: swapMs }); heatReset(true); }
       if (amb) ambShow();
       if (what !== 'draw') renderOpts();
       dirty = true;
@@ -94,9 +95,11 @@
     const lists = root.MusicLists.create({ $, el, lib, UI, saveUI, tip, fmt, dialog, open: (k, p) => open(k, p), cur: () => cur && cur.key, live: () => !!live, jobOf, remove: removeTrack, left, cancel: PHONE ? cancelJob : null, late: (k) => !!pc && pc.late(k) });
     if (Host.onScore) Host.onScore((key) => lib.score(key).then((s) => (s ? Score.toText(s) : null))); // телефон просит разбор: может быть, он уже есть (jobs.js)
     // разбирает ноутбук (pc) или эта программа
-    function jobOf(k) { const r = pc && pc.job(k); if (r) return r; const j = job && job.key === k ? job : jobs.find((q) => q.key === k); if (j) { j.now = j === job; j.text = jobText(j); } return j; }
-    const jobText = (j) => (PHONE && APP ? 'Телефон: ' : '') + (j === job ? j.what + '… ' + Math.round((j.p || 0) * 100) + ' %' : 'в очереди');
-    function left() { return jobs.length + (job ? 1 : 0) + (pc ? pc.count : 0); }
+    // на телефоне — обоими сразу: сначала видно, как разбирает он сам (это быстро), потом — как уточняет ноутбук
+    const mineJob = (k) => (job && job.key === k && !job.stop ? job : jobs.find((q) => q.key === k)), done1 = (k) => { const t = lib.track(k); return !!(t && t.sum && !t.bad); };
+    function jobOf(k) { const j = mineJob(k), r = pc && pc.job(k); if (j) { j.now = j === job; j.text = jobText(j); return j; } if (r && done1(k)) r.text = 'Можно играть. ' + r.text; return r || j; }
+    const jobText = (j) => (PHONE && APP ? 'Телефон: ' : '') + (j === job ? j.what + '… ' + Math.round((j.p || 0) * 100) + ' %' : 'в очереди') + (pc && pc.job(j.key) ? ', потом точнее — ноутбук' : '');
+    function left() { const l = jobs.concat(job ? [job] : []); return l.length + (pc ? pc.count - l.filter((j) => pc.job(j.key)).length : 0); }
     function cancelJob(key) { dropJob(key); if (pc) pc.cancel(key); renderList(); }
     function dropJob(key) { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].key === key) jobs.splice(i, 1); if (job && job.key === key) job.stop = true; }
     async function addFiles(files, auto) {
@@ -107,7 +110,7 @@
       lists.sync(); renderList(); if (first && (!cur || auto)) open(first.key, false);
     }
     // o.here — ноутбук не взял: разобрать здесь
-    function enqueue(key, o) { o = o || {}; dropJob(key); if (pc && !o.here && pc.take(key, o.first)) { renderList(); return; } const j = Object.assign({ key, p: 0, what: 'Жду' }, o); if (o.first) jobs.unshift(j); else jobs.push(j); renderList(); pump(); }
+    function enqueue(key, o) { o = o || {}; if (pc && !o.here && pc.take(key, o.first) && done1(key)) { dropJob(key); renderList(); return; } dropJob(key); const j = Object.assign({ key, p: 0, what: 'Жду' }, o); if (o.first) jobs.unshift(j); else jobs.push(j); renderList(); pump(); }
     async function decode(blob, sr) { // весь файл в 44,1 кГц стерео
       const OC = root.OfflineAudioContext || root.webkitOfflineAudioContext, b = await new OC(2, 1, sr || 44100).decodeAudioData(await blob.arrayBuffer());
       return { L: b.getChannelData(0), R: b.numberOfChannels > 1 ? b.getChannelData(1) : null, sr: b.sampleRate, len: Math.round(b.duration * 1000) };
@@ -143,18 +146,19 @@
         let s = null;
         if (ai && !long) { try { s = await ai.analyze(a, { progress: (p, w) => step(j, p, w), cancelled: () => j.stop }); } catch (e) { if (j.stop) throw Object.assign(e, { cancelled: true }); tip('Нейросеть не справилась (' + e.message + ') — разобрано без неё', true); renderAi(); } }
         if (!s) s = await dsp(a, j);
-        if (j.stop) return; await lib.putScore(s, true);
+        if (j.stop || (pc && s.engine !== 'ai' && done1(j.key) && (lib.track(j.key) || {}).engine === 'ai')) return; await lib.putScore(s, true); // ноутбук успел раньше — его разбор точнее
         if (cur && cur.key === j.key) await open(j.key, false, true);
       } catch (e) { if (!e.cancelled && !j.stop) { lib.mark(j.key, { bad: String(e.message || e).slice(0, 120) }); } } finally { job = null; renderList(); pump(); }
     }
     const models = root.ModelsUi ? root.ModelsUi.create(Host) : null; let ai = root.MusicAi ? root.MusicAi.create(Host, models) : null; // нейросеть есть только в программе для Windows
 
     // телефон: пока ноутбук на связи, разбирает он (music-pc.js)
-    let pcT = 0; const pc = root.MusicPc ? root.MusicPc.create({ Host, lib, LS, lengthOf, tip, cur: () => cur && cur.key, local: (key) => enqueue(key, { here: pc.ready }), // ноутбук на связи, но не взял — здесь; связи нет — заберёт, когда вернётся
+    let pcT = 0; const pc = root.MusicPc ? root.MusicPc.create({ Host, lib, LS, lengthOf, tip, cur: () => cur && cur.key, local: (key) => { if (!mineJob(key)) enqueue(key, { here: true }); },
      
       change: () => { if (!pcT) pcT = setTimeout(() => { pcT = 0; renderList(); renderInfo(); dirty = true; }, 60); },
-      back: () => { const l = jobs.filter((j) => !j.here).concat(job && !job.here && job.p < 0.5 ? [job] : []); l.forEach((j) => { if (pc.take(j.key, j === job)) dropJob(j.key); }); renderList(); },
-      got: async (key) => { dropJob(key); if (cur && cur.key === key) await open(key, false, true); renderList(); },
+      back: () => { jobs.concat(job ? [job] : []).filter((j) => !j.here).forEach((j) => pc.take(j.key, j === job)); renderList(); },
+      // точный разбор готов: играет этот трек — картинка сменяется на ходу, за полторы секунды, звук не прерывается
+      got: async (key) => { dropJob(key); if (cur && cur.key === key) { const on = playing() && !!cur.score && !live && !amb; swapMs = on ? 1500 : 0; try { await open(key, false, true); } finally { swapMs = 0; } if (on) tip('Ноутбук разобрал точнее — свет уже по его разбору'); } renderList(); },
     }) : null;
 
     let telT = null; if (Host.phone) { Host.phone.on((s) => { telT = s; renderTel(); }); Host.phone.state().then((s) => { telT = s; renderTel(); }).catch(() => {}); }
@@ -167,7 +171,7 @@
       cur = { key, t, score: sc, open: sc ? Score.open(sc) : null, preset: null }; solo = null; if (!same) { mute = {}; sel = null; undo.length = 0; $('onlyThis').checked = hasOwn(key); } lists.queue.at(key);
       LS.set('music.last', key); $('empty').style.display = 'none';
       if (!keep || !aud().src) await load(key);
-      if (cur.open) { if (!same) { view.a = 0; view.b = cur.open.len; } refresh(); } else { show.set({ score: null }); renderOpts(); if (!jobOf(key)) enqueue(key, { first: true }); }
+      if (cur.open) { if (!same) { view.a = 0; view.b = cur.open.len; } refresh(); } else { show.set({ score: null }); renderOpts(); if (!mineJob(key)) enqueue(key, { first: true }); }
       renderList(); renderInfo(); dirty = true;
       if (play) resume();
     }
