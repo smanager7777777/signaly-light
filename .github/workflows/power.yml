@@ -1,0 +1,62 @@
+# Сколько тратит программа для компьютера (Свет-22, С-190): ветки power-*. Прежняя версия (коммит в power-base.txt) и новая — на одной машине, по очереди, по три прогона; строки «POWER» и таблица — в журнале.
+name: power
+on:
+  push:
+    branches: ['power-*']
+permissions:
+  contents: read
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+  GH_TOKEN: '${{ github.token }}'
+jobs:
+  power:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Две версии рядом
+        run: |
+          git worktree add ../before "$(cat tests/power-base.txt)"
+          gh release download models-1 --repo $GITHUB_REPOSITORY --pattern '*golos-noutbuk*' --pattern '*pomoshchnik*' --dir packs
+          node tests/fake-voice.js golos 48000 8000; ls golos packs
+          npm i --no-save playwright@1 > /dev/null; node tools/build.mjs 0.0.2 > /dev/null; node tools/voice.mjs win; (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci > /dev/null 2>&1; node node_modules/electron/install.js)
+          (cd ../before && node tools/build.mjs 0.0.1 > /dev/null && cp -r "$GITHUB_WORKSPACE/windows/voice" "$GITHUB_WORKSPACE/windows/llama" "$GITHUB_WORKSPACE/windows/node_modules" windows/)
+      - name: По очереди, три прогона
+        run: |
+          export SEC=10 OUT="$PWD/power.txt" SVET_VOICE_PACK='packs/Svet-modeli-golos-noutbuk-1.svetmodel;packs/Svet-modeli-golos-noutbuk-2.svetmodel;packs/Svet-modeli-golos-pomoshchnik.svetmodel' SVET_VOICE=golos/proba E="$PWD/windows/node_modules/electron/dist/electron.exe"
+          for k in 1 2 3; do LABEL=до node tests/power.mjs "$E" ../before/windows || true; LABEL=после node tests/power.mjs "$E" windows || true; done
+          node tests/power-table.mjs power.txt
+  # голос помощника: запас памяти движка и потоки, которые ждут впустую
+  say:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          gh release download models-1 --repo $GITHUB_REPOSITORY --pattern '*pomoshchnik*' --dir packs
+          node -e "require('./windows/modelpack.js').create({ root: () => 'm' }).install(require('fs').readdirSync('packs').map((n) => 'packs/' + n), () => {}).then(() => console.log('модели готовы'))"
+          cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts > /dev/null 2>&1; cd ..; node tests/fake-voice.js golos 48000 8000
+          node tests/say-cost.js m/golos-pomoshchnik golos/proba 2; node tests/say-cost.js m/golos-pomoshchnik golos/proba 4
+  # как загружать модель беседы на видеокарту: рабочая память и время; видеокарта — программная (lavapipe)
+  lm:
+    if: contains(github.ref_name, 'lm')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          gh release download models-1 --repo $GITHUB_REPOSITORY --pattern '*golos-noutbuk*' --dir packs
+          node -e "require('./windows/modelpack.js').create({ root: () => 'm' }).install(require('fs').readdirSync('packs').map((n) => 'packs/' + n), () => {}).then(() => console.log('модели готовы'))"
+          node tools/voice.mjs win; gh api repos/pal1000/mesa-dist-win/releases/latest -q '.assets[]|select(.name|test("release-msvc.7z$"))|.browser_download_url' | head -1 | xargs curl -sSfL -o mesa.7z; 7z x -y -omesa mesa.7z > /dev/null; ls mesa/x64 | grep -i lvp
+          mkdir el && cd el && npm init -y > /dev/null && npm i electron@45.8.2 > /dev/null 2>&1; node node_modules/electron/install.js; cd ..; cp el/node_modules/electron/dist/vulkan-1.dll windows/llama/; node tests/gpu/load-mode.mjs windows/llama m/golos-noutbuk mesa/x64

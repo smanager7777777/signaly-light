@@ -38,6 +38,7 @@
       "tray.js",
       "mic-use.js",
       "say.js",
+      "spend.js",
       "say-proc.js",
       "say-text.js",
       "silero.js",

@@ -1441,7 +1441,7 @@
     player.setTiming({ tickMs: 20, liveMinMs: 33 });
   }
   function setSound(v) {
-    sndOn = !!v;
+    sndOn = !!v; sndWait.d = 0;
     if (sndOn) { eng(); sndSettings(); calcDelays(); bindSound(); if (!engine.mode || engine.mode === 'none') sndMsg('Свет от звука включён — включите музыку или звук вкладки'); }
     else {
       player.setLiveSource(null); player.setTiming({ tickMs: 50, liveMinMs: 60 });
@@ -1493,10 +1493,13 @@
     mx.fillStyle = '#4cd08a'; mx.fillRect(w - 50, h - 4 - f.level * (h - 8), 14, f.level * (h - 8));
     if (f.beat || drawMeter.flash > Date.now()) { if (f.beat) drawMeter.flash = Date.now() + 90; mx.fillStyle = f.downbeat ? '#fff' : '#ff6b6b'; mx.beginPath(); mx.arc(w - 18, h / 2, 9, 0, 7); mx.fill(); }
   }
-  function sndLoop() {
-    if (engine && engine.mode !== 'none') { drawMeter(); renderSndTime(); }
-    if (sndOn && (!sndLoop.d || Date.now() - sndLoop.d > 1000)) {
-      sndLoop.d = Date.now(); calcDelays();
+  // звук не слушаем — и кадров не просим
+  let sndRaf = 0; const sndGo = () => { if (!sndRaf && engine && engine.mode !== 'none') sndRaf = requestAnimationFrame(sndLoop); };
+  function sndLoop() { sndRaf = 0; drawMeter(); renderSndTime(); sndGo(); }
+  // задержки света и звука — по таймеру: они нужны и когда окно спрятано и ничего не рисует
+  function sndWait() {
+    sndGo(); if (sndOn && Date.now() - (sndWait.d || 0) > 1000) {
+      sndWait.d = Date.now(); calcDelays();
       if (Date.now() - (sndMsg.at || 0) > 4000) {
         const s = player.scenario, m = s ? mapOf(s) : {}, ch = [];
         Object.values(m).forEach((d) => { if (d && d.client && d.client.liveInfo) { const li = d.client.liveInfo(); ch.push(li.channel === 'ws' ? 'WebSocket' : li.channel === 'http' ? 'HTTP (медленнее)' : li.channel); } });
@@ -1504,7 +1507,6 @@
         $('sndStat').textContent = (ch.length ? 'Канал: ' + [...new Set(ch)].join(', ') + ' · ' : '') + 'задержка света ≈ ' + delays.lat + ' мс, звука ≈ ' + delays.out + ' мс' + (delays.light ? ' · свет задержан на ' + delays.light + ' мс' : '') + (delays.sound ? ' · звук задержан на ' + delays.sound + ' мс' : '');
       }
     }
-    requestAnimationFrame(sndLoop);
   }
   // управление
   Reactive.MODE_ORDER.forEach((k) => { const o = el('option', '', Reactive.MODES[k].name); o.value = k; $('sndMode').appendChild(o); });
@@ -1537,7 +1539,7 @@
     renderSnd();
   };
   player.on((type) => { if (sndOn && type === 'state') { const ps = player.scenario; if (ps && ps.id !== 'snd-live') sndTemp = false; if (SND.where === 'scn' && ps && ps.id !== 'snd-live' && player.state === 'play') bindSound(); } });
-  renderSnd(); requestAnimationFrame(sndLoop);
+  renderSnd(); setInterval(sndWait, 250);
 
   // ---------- звук сценария (С-44, С49-У5): звук главный — track.js ----------
   const media = Media.createStore({});

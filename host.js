@@ -11,6 +11,12 @@
   if (top !== root) { root.Host = top.Host; return; }
 
   const el = root.SvetNative || null;
+  // окно спрятано или свёрнуто — картинку не рисовать (С-190): кадры ждут в очереди и продолжаются, когда окно вернулось. Свет, звук, слушание и связь идут по таймерам и от кадров не зависят
+  if (el && el.onSeen && root.requestAnimationFrame) {
+    const raf = root.requestAnimationFrame.bind(root), caf = root.cancelAnimationFrame.bind(root), line = new Map(); let seen = true, n = 0;
+    root.requestAnimationFrame = (f) => { if (seen) return raf(f); line.set(--n, f); return n; }; root.cancelAnimationFrame = (id) => { if (id < 0) line.delete(id); else caf(id); };
+    el.onSeen((v) => { if (seen === !!v) return; seen = !!v; if (seen) { const l = [...line.values()]; line.clear(); l.forEach((f) => raf(f)); } }); root.__seen = () => seen;
+  }
   const cap = root.Capacitor && root.Capacitor.isNativePlatform && root.Capacitor.isNativePlatform() ? root.Capacitor : null;
   const kind = el ? 'windows' : cap ? 'android' : 'web';
   const P = cap ? (cap.registerPlugin ? cap.registerPlugin('Svet') : cap.Plugins.Svet) : null;
@@ -109,6 +115,7 @@
     // живой поток на ленту (stream.js): пакет UDP контроллеру; null — здесь нельзя (браузер)
     udp: el && el.udp ? (ip, port, bytes) => el.udp(ip, port, bytes) : cap ? (ip, port, bytes) => { P.udp({ ip, port, data: b64(bytes) }); } : null,
     // нейросетевой разбор трека (music-ai.js): отдельный процесс программы
+    spend: el && el.spend ? (cmd, a) => el.spend(cmd, a) : null,
     ai: el && el.ai ? { info: () => el.ai('info'), run: (a, fn) => { aiProgress = fn; return el.ai('run', a).finally(() => { aiProgress = null; }); }, stop: () => el.ai('stop'), gpu: (fn) => { aiProgress = fn; return el.ai('gpu').finally(() => { aiProgress = null; }); }, onGpu: (f) => { if (el.onGpu) el.onGpu(f); } } : null,
     // треки с телефона: {state(), on(fn)}; score(fn) — программа спрашивает страницу, разобран ли трек здесь
     phone: el && el.phone ? { state: () => el.phone(), on: (f) => el.onPhone(f) } : null,

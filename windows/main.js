@@ -57,6 +57,8 @@ function openPage(page, hidden) {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', spellcheck: false },
   });
   wins[page] = w;
+  // спрятано или свёрнуто — страница перестаёт рисовать; редактору нельзя: по его кадрам идёт звук
+  if (page !== 'editor') { const seen = () => { if (!w.isDestroyed()) w.webContents.send('svet:seen', w.isVisible() && !w.isMinimized()); }; ['show', 'hide', 'minimize', 'restore'].forEach((n) => w.on(n, seen)); w.webContents.on('dom-ready', seen); }
   if (b.max) { if (hidden) w.once('show', () => w.maximize()); else w.maximize(); } // maximize показывает и спрятанное окно
   // окно осталось на отключённом мониторе — вернуть на основной
   const { screen } = require('electron');
@@ -272,6 +274,14 @@ app.on('before-quit', () => { quitting = true; }); if (process.env.SVET_TEST) gl
 app.whenReady().then(() => { if (!earConf().on) return; back.set({ on: true, live: false, wake: earConf().wake || '' }); openPage('music', true); }); // слушает экран «Музыка»: при запуске он открывается невидимым
 const earInfo = () => ({ on: back.on(), hold: using.busy(), ignore: earConf().ignore || [] });
 const vIdle = () => { clearTimeout(VO.idle); VO.idle = setTimeout(() => { if (VO.p && !VO.always) VO.p.kill(); }, 10 * 60000); };
+// ---------- сколько тратит программа (spend.js): мерит по просьбе с экрана «Музыка» ----------
+const PAGE = { light: 'окно «Пульт»', music: 'окно «Музыка»', editor: 'окно «Редактор»' }, spend = require('./spend.js').create({ app, llama: () => llm.pid(), windows: () => { const m = {}; Object.keys(PAGE).forEach((p) => { const w = wins[p]; if (w && !w.isDestroyed()) m[w.webContents.getOSProcessId()] = PAGE[p]; }); return m; } }); let folded = [];
+cmd.spend = async (w, what, a) => {
+  if (what === 'measure') { const c = require('os').cpus(); return Object.assign(await spend.measure(a), { cpuName: String((c[0] || {}).model || '').trim() + ', потоков ' + c.length + ', память ' + Math.round(require('os').totalmem() / 1073741824) + ' ГБ' }); }
+  if (what === 'models') return { llm: llm.has(), say: speech.has() }; if (what === 'min') { if (a) { folded = Object.values(wins).filter((x) => x && !x.isDestroyed() && x.isVisible() && !x.isMinimized()); folded.forEach((x) => x.minimize()); } else folded.splice(0).forEach((x) => { if (!x.isDestroyed()) x.restore(); }); return null; }
+  if (what === 'load') { llm.dispose(); const t = Date.now(); await llm.ready('chat'); return { ms: Date.now() - t, model: llm.info().model + (llm.info().by === 'gpu' ? ', видеокарта' : ', процессор') }; }
+  if (what === 'ask') { const t = Date.now(), tps = await speech.pace(); return { ms: Date.now() - t, tps }; } throw new Error('?');
+};
 cmd.voice = async (w, what, a) => {
   if (what === 'info') { const i = llm.info(); return { asr: VO.asr || (packs.dir('golos-noutbuk') ? 'big' : 'small'), llm: i.has ? { by: i.by, card: i.card, tps: Math.round(i.tps), model: i.model || '', big: !!ggufOf('beseda'), pick: canPick(), fast: fastChat(), why: i.off || i.why, state: i.state, load: i.load } : null, link: link.info(), ear: earInfo() }; }
   if (what === 'bg') { const x = a || {}; if (!!earConf().on !== !!x.on || earConf().wake !== x.wake) setConf('ear', Object.assign({}, earConf(), { on: !!x.on, wake: String(x.wake || '').slice(0, 20) })); if (!x.on && back.on()) [...away].forEach((p) => openPage(p)); if (!x.on && w && !w.isVisible()) w.show(); /* значка больше нет — спрятанные окна вернуть */ back.set({ on: !!x.on, live: !!x.live, wake: String(x.wake || '').slice(0, 20) }); return earInfo(); }

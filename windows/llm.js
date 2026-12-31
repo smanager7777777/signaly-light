@@ -61,7 +61,7 @@ function create(o) {
   }
   const idle = () => { clearTimeout(timer); timer = setTimeout(kill, IDLE); if (timer.unref) timer.unref(); };
   return {
-    has, info: () => Object.assign({ has: has(), off: o.off('llm') }, st), ready: (kind) => ready(kind).then(() => { idle(); return true; }),
+    has, pid: () => (srv && srv.p && srv.p.pid) || 0, info: () => Object.assign({ has: has(), off: o.off('llm') }, st), ready: (kind) => ready(kind).then(() => { idle(); return true; }),
     async ask(body, kind, ms, on) {
       kind = kind || Object.keys(heads)[0]; const t = Date.now();
       for (let k = 0; ; k++) {

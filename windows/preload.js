@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('SvetNative', {
   libGet: () => ipcRenderer.sendSync('svet:libGet'),
   libSet: (text) => ipcRenderer.sendSync('svet:libSet', text),
   onLib: on('lib'),
+  onSeen: on('seen'), // окно на экране или спрятано: спрятанному рисовать незачем (host.js)
   awake: (v, playing) => call('awake', !!v, !!playing),
   savePack: (name, bytes) => call('savePack', name, bytes),
   packReady: () => call('packReady'),
@@ -38,6 +39,7 @@ contextBridge.exposeInMainWorld('SvetNative', {
   say: (cmd, a) => call('say', cmd, a), // голос помощника (say.js)
   onSay: on('say'),
   udp: (ip, port, bytes) => ipcRenderer.send('svet:udp', ip, port, bytes),
+  spend: (cmd, a) => call('spend', cmd, a), // сколько тратит программа (spend.js)
   bus: (msg) => ipcRenderer.send('svet:bus', msg),
   onBus: on('bus'),
 });

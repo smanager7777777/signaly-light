@@ -299,10 +299,12 @@
       if (v) { if (!runImg) runImg = rx.createImageData(1, heatN); const d = runImg.data; for (let i = 0; i < heatN; i++) { const j = Math.min(v.n - 1, Math.floor(i * v.n / heatN)) * 3, p = (heatN - 1 - i) * 4; d[p] = Stream.toSrgb(v.rgb[j]); d[p + 1] = Stream.toSrgb(v.rgb[j + 1]); d[p + 2] = Stream.toSrgb(v.rgb[j + 2]); d[p + 3] = 255; } rx.putImageData(runImg, runX, 0); runX = (runX + 1) % RUN; runN = Math.min(RUN, runN + 1); }
       if (!runN) return; tx.imageSmoothingEnabled = false; const a = runN < RUN ? 0 : runX, k = W / RUN, l = runN < RUN ? runN : RUN - a; tx.drawImage(run, a, 0, l, heatN, 0, y, l * k, h); if (a) tx.drawImage(run, 0, 0, a, heatN, l * k, y, a * k, h);
     }
+    // на экране ничего не изменилось — не перерисовывать: шестьдесят одинаковых кадров в секунду грели видеокарту в покое (С-190)
+    let still = '', stillRgb = null, calm = 0; const sameAs = (v) => { if (!v) { const s = !stillRgb; stillRgb = null; return s; } let s = !!stillRgb && stillRgb.length === v.rgb.length; if (s) for (let i = 0; i < v.rgb.length; i++) if (stillRgb[i] !== v.rgb[i]) { s = false; break; } if (!s) stillRgb = Float32Array.from(v.rgb); return s; };
     function draw(t) {
-      if (dirty) { drawBack(); dirty = false; heatBusy = true; }
+      const moved = dirty || heatBusy; if (dirty) { drawBack(); dirty = false; heatBusy = true; }
       if (heatBusy && !pinch) heatBusy = drawHeat();
-      const q = H(), v = show.view(t), h = tl.height / (devicePixelRatio || 1);
+      const q = H(), v = show.view(t), key = live || amb || (cur && !cur.open) || pinch ? '' : [cur ? cur.key : '-', clock.heard(), view.a, view.b, W, tl.height, tl.width, led.width, heatX, devicePixelRatio, heatOld ? 1 : 0].join(), same = sameAs(v) && !moved && key && key === still; still = key; calm = same ? calm + 1 : 0; if (same) return; const h = tl.height / (devicePixelRatio || 1);
       lx.fillStyle = '#000'; if (!NATIVE) lx.fillRect(0, 0, W, 58);
       if (v && !NATIVE) { const n = v.n, w = W / n, r = Math.min(w * 0.46, 15); for (let i = 0; i < n; i++) { const R = v.rgb[i * 3], G = v.rgb[i * 3 + 1], B = v.rgb[i * 3 + 2], m = Math.max(R, G, B); if (m < 0.001) { if (w > 5) { lx.fillStyle = '#16181b'; lx.fillRect(i * w + w * 0.25, 26, w * 0.5, 6); } continue; } const c = Stream.toSrgb(R) + ',' + Stream.toSrgb(G) + ',' + Stream.toSrgb(B); lx.fillStyle = 'rgba(' + c + ',' + (0.35 * Math.min(1, m * 2)).toFixed(3) + ')'; lx.fillRect(i * w - w * 0.5, 4, w * 2, 50); lx.fillStyle = 'rgb(' + c + ')'; lx.fillRect(i * w + w / 2 - r, 29 - Math.min(16, r * 1.3), r * 2, Math.min(32, r * 2.6)); } }
       tx.fillStyle = '#0b0c0e'; tx.fillRect(0, 0, W, h);
@@ -609,6 +611,7 @@
     const notice = root.Notice.create({ mem: Host.mem || null, store });
     const speak = root.Speak && Host.say ? root.Speak.create({ lamp, notice, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name)).concat(root.ChatAi.common(root.ChatAi.norm(LS.get('chat', {})).kin)) }) : null;
     const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip, speak }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
+    if (Host.spend) root.Spend.create({ Host, box: $('spendBox'), tip, voice: speak, state: () => [hasMusic() ? 'музыка играет' : amb ? 'свет без музыки' : 'музыка не играет', show.wanted ? 'свет горит' : 'свет выключен', job ? 'идёт разбор трека' : '', voice && voice.state.mode === 'always' ? 'слушаю постоянно' : ''].filter(Boolean) });
 
     // ---------- совпадение: щелчок и вспышка ----------
     let calUrl = '', calWas = null;
@@ -680,8 +683,10 @@
         if (calOn) { const p = ((clock.heard() - off()) % 1000 + 1000) % 1000, k = Math.round(255 * Math.exp(-p / 90)); $('calFl').style.background = 'rgb(' + k + ',' + k + ',' + k + ')'; }
         if (ts - secT > 700) { secT = ts; renderLight(); }
       }
-      requestAnimationFrame(frame);
+      // секунду ничего не менялось — кадры реже; любое касание, колесо или клавиша — снова сразу
+      if (calm > 60 && !calOn) dozeT = setTimeout(() => { dozeT = 0; requestAnimationFrame(frame); }, 100); else requestAnimationFrame(frame);
     }
+    let dozeT = 0; ['pointerdown', 'pointermove', 'wheel', 'keydown'].forEach((n) => root.addEventListener(n, () => { calm = 0; if (dozeT) { clearTimeout(dozeT); dozeT = 0; requestAnimationFrame(frame); } }, { passive: true, capture: true }));
 
     // ---------- старт ----------
     (async () => {

@@ -129,7 +129,7 @@ function create(o) {
       if (q.flow) { const g = Math.min(2, Math.max(0.1, +q.gain || 1)), r = await api.say(q.text, { who: 'phone', flow: true, list: q.list, look: !!q.look, plain: !!q.plain, here: q.here && ((c) => x.here(c, g, !q.lamp)) }); if (!q.here) x.hush(r.left + 900); return over(r); }
       const r = await api.say(q.text, { look: !!q.look, plain: !!q.plain }), a = Object.assign({}, r, { pcm: undefined }); if (q.here) { const env = x.here(r, Math.min(2, Math.max(0.1, +q.gain || 1)), !q.lamp); if (q.lamp && env) a.env = env; return a; } x.hush(Math.round(r.sec * 1000) + 900); a.pcm = r.pcm.toString('base64'); return a;
     },
-    dispose() { clearTimeout(soon); clearTimeout(idle); if (p) p.kill(); },
+    pace: () => (o.llm ? o.llm() : Promise.resolve(0)), dispose() { clearTimeout(soon); clearTimeout(idle); if (p) p.kill(); },
   };
   return api;
 }
