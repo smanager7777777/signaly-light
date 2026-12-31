@@ -52,6 +52,9 @@ try {
   sh('dumpsys battery reset; dumpsys deviceidle unforce; input keyevent 223');
   await feed(1000); await until(async () => await color() === '#14C83C' && await mu((w) => w.__music.show.wanted), 30000, 'после всех перерывов фраза слышна');
 
+  // от сервисов Google приложение не зависит: иначе их обновление закрывает и его
+  { const t = sh('dumpsys activity providers ' + PKG) + sh('dumpsys activity processes ' + PKG).split('\n').filter((l) => /conProviders|ContentProviderConnection|->/.test(l)).join('\n'); ok(!/fonts\.provider/.test(t), 'приложение держит шрифты сервисов Google'); }
+
   // «Выключить» в уведомлении
   sh('input keyevent 224; wm dismiss-keyguard; input keyevent 3'); await sleep(1500); sh('cmd statusbar expand-notifications'); await sleep(2500); shot('back-note');
   const find = (re) => { sh('uiautomator dump /sdcard/u.xml'); for (const m of sh('cat /sdcard/u.xml').matchAll(/<node [^>]*>/g)) if (re.test(m[0])) { const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(m[0]); return [(+b[1] + +b[3]) / 2, (+b[2] + +b[4]) / 2]; } return null; };
