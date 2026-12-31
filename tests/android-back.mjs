@@ -53,7 +53,7 @@ try {
   await feed(1000); await until(async () => await color() === '#14C83C' && await mu((w) => w.__music.show.wanted), 30000, 'после всех перерывов фраза слышна');
 
   // от сервисов Google приложение не зависит: иначе их обновление закрывает и его
-  { const t = sh('dumpsys activity providers ' + PKG) + sh('dumpsys activity processes ' + PKG).split('\n').filter((l) => /conProviders|ContentProviderConnection|->/.test(l)).join('\n'); ok(!/fonts\.provider/.test(t), 'приложение держит шрифты сервисов Google'); }
+  { const l = [...new Set((sh('dumpsys activity providers com.google.android.gms') + sh('dumpsys activity processes')).split('\n').filter((x) => /fonts/.test(x) && /svet/.test(x) || /signaly\.svet.* s\d+\/\d+/.test(x)).map((x) => x.trim()))]; console.log('связи с чужими хранилищами: ' + l.slice(0, 12).join(' ;; ')); const hard = l.filter((x) => / s[1-9]\d*\//.test(x)); ok(!hard.length, 'приложение крепко держит шрифты сервисов Google: ' + hard.join(' ;; ')); }
 
   // «Выключить» в уведомлении
   sh('input keyevent 224; wm dismiss-keyguard; input keyevent 3'); await sleep(1500); sh('cmd statusbar expand-notifications'); await sleep(2500); shot('back-note');
