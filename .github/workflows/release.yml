@@ -134,7 +134,7 @@ jobs:
   # большая модель в установленной программе — только ветка check-…-beseda
   beseda-test:
     if: startsWith(github.ref, 'refs/heads/check-') && endsWith(github.ref, '-beseda')
-    needs: [beseda, windows]
+    needs: [beseda, golos, say, windows]
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:
@@ -145,9 +145,14 @@ jobs:
         with: { name: windows, path: got }
       - uses: actions/download-artifact@v4
         with: { name: beseda, path: packs }
+      - uses: actions/download-artifact@v4
+        with: { name: golos, path: more }
+      - uses: actions/download-artifact@v4
+        with: { name: say, path: more }
       - run: |
           npm i --no-save playwright@1; powershell -Command "Start-Process -Wait -FilePath $(ls got/Svet-setup-*.exe | head -1) -ArgumentList '/S'"
-          EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); test -n "$EXE"; node tests/beseda-app.mjs "$EXE" packs/Svet-modeli-beseda-*.svetmodel
+          EXE=$(find "$LOCALAPPDATA/Programs" -name Svet.exe | head -1); test -n "$EXE"; V=https://huggingface.co/licyk/rvc-model/resolve/main/voices/kikiV1/kikiV1; for e in pth index; do curl -sSfL --retry 3 -o "$RUNNER_TEMP/kikiV1.$e" $V.$e; done; ls more
+          SVET_RVC="$RUNNER_TEMP/kikiV1" SVET_MORE="$(ls more/*.svetmodel | paste -sd';' -)" node tests/beseda-app.mjs "$EXE" packs/Svet-modeli-beseda-*.svetmodel
 
   # таблицы точности — только в проверочных ветках; сборку не держат
   measure:
