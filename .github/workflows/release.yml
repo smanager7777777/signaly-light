@@ -269,9 +269,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            case "$GITHUB_REF_NAME" in *-fon) echo 'droid-…-fon — только слушание в фоне';; *) SHOT=/tmp/android node tests/android-bar.mjs android/native/app/build/outputs/apk/debug/app-debug.apk;; esac
+            case "$GITHUB_REF_NAME" in droid-*-fon) echo 'droid-…-fon — только слушание в фоне';; *) SHOT=/tmp/android node tests/android-bar.mjs android/native/app/build/outputs/apk/debug/app-debug.apk;; esac
             case "$GITHUB_REF_NAME" in *-bar) ;; *) SHOT=/tmp/android node tests/android-back.mjs android/native/app/build/outputs/apk/debug/app-debug.apk;; esac
-            case "$GITHUB_REF_NAME" in *-bar|*-fon) echo 'остальное — в полной сборке';; *) SVET_PC=/tmp/el/node_modules/electron/dist/electron SVET_SAY_PACK=packs/Svet-modeli-golos-pomoshchnik.svetmodel SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android xvfb-run -a node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk;; esac
+            case "$GITHUB_REF_NAME" in droid-*-bar|droid-*-fon) echo 'остальное — в полной сборке';; *) SVET_PC=/tmp/el/node_modules/electron/dist/electron SVET_SAY_PACK=packs/Svet-modeli-golos-pomoshchnik.svetmodel SVET_VOICE_PACK=/tmp/vp/golos.svetmodel SHOT=/tmp/android xvfb-run -a node tests/android-smoke.mjs android/native/app/build/outputs/apk/debug/app-debug.apk;; esac
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android, path: 'out/*.apk', if-no-files-found: ignore }
