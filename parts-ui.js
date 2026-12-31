@@ -30,7 +30,7 @@
     // ---------- словами ----------
     const setName = (p) => { if (p.kind === 'music') return p.set === 'auto' ? 'Режиссёр' : (own(p.set) || root.Presets.get(p.set) || { name: 'Универсальный' }).name; return (own(p.set) || root.Ambient.get(p.set) || root.Ambient.get(root.Ambient.DEFAULT)).name; };
     const hearName = (p) => (p.hear.length ? 'слушает: ' + p.hear.map((k) => P.HEAR[k][0].toLowerCase()).join(', ') : 'под музыку');
-    const about = (p) => { if (isRun(p)) return aboutW(p); const t = p.kind === 'music' ? '«' + setName(p) + '», ' + hearName(p) : p.kind === 'amb' ? '«' + setName(p) + '», без музыки' : p.kind === 'color' ? root.Talk.nameOf(p.c) + ' цвет' : p.kind === 'same' ? 'как вся лента' : 'темно'; return t + (p.bri < 100 && p.kind !== 'dark' ? ', яркость ' + p.bri + ' %' : ''); };
+    const about = (p) => { if (isRun(p)) return 'бегущий свет ' + aboutW(p); const t = p.kind === 'music' ? '«' + setName(p) + '», ' + hearName(p) : p.kind === 'amb' ? '«' + setName(p) + '», без музыки' : p.kind === 'color' ? root.Talk.nameOf(p.c) + ' цвет' : p.kind === 'same' ? 'как вся лента' : 'темно'; return t + (p.bri < 100 && p.kind !== 'dark' ? ', яркость ' + p.bri + ' %' : ''); };
     const every = (v) => (v >= 60 && v % 60 === 0 ? (v === 60 ? 'раз в минуту' : 'раз в ' + v / 60 + ' мин') : 'каждые ' + num1(v) + ' с');
     const aboutW = (w) => every(w.every) + ', за ' + num1(w.dur) + ' с, длина ' + w.len + ' %' + (w.bri < 100 ? ', яркость ' + w.bri + ' %' : '');
     const secs = (v) => { const k = Math.abs(Math.round(v)) % 100, d = k % 10; return num1(v) + ' ' + (v % 1 ? 'секунды' : k > 10 && k < 20 ? 'секунд' : d === 1 ? 'секунду' : d > 1 && d < 5 ? 'секунды' : 'секунд'); };
