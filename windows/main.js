@@ -231,8 +231,13 @@ const ChatAi = require('./chat-ai.js'), WebAsk = require('./web-ask.js'), Memory
 const fastChat = () => !!conf().fast, canPick = () => !!ggufOf('beseda') && !!ggufOf('golos-noutbuk');
 const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () => path.join(app.getPath('userData'), 'llm'), ctx: 6144, models: (busy) => (busy || fastChat() ? ['golos-noutbuk'] : ['beseda', 'golos-noutbuk']).map(ggufOf).concat((busy || fastChat()) && !ggufOf('golos-noutbuk') ? ggufOf('beseda') : ''), off: aiOff, mark: aiMark, idle: () => power.idle(), busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), heads: { light: () => TalkAi.body('Привет', {}), chat: () => ChatAi.head(conf().chat), web: () => WebAsk.head(conf().chat) } });
 // ---------- интернет по просьбе (web.js): своё соединение без куки и кэша; выключатель и город — в настройках программы, одни на ноутбук и телефон ----------
-let webSes = null; const web = require('./web.js').create({ conf: () => conf().web, setConf: (x) => setConf('web', x), changed: () => tellSay({ ev: 'web' }),
-  get(url, x) { const t = process.env.SVET_TEST && process.env.SVET_WEB /* проверки: выдуманная служба на этом же компьютере */, local = t && /^http:\/\/127\.0\.0\.1:\d+$/.test(t); if (!webSes) { webSes = session.fromPartition('svet-web', { cache: false }); webSes.setSpellCheckerEnabled(false); } return webSes.fetch(local ? t + '/' + url.slice(8) : url, Object.assign({ credentials: 'omit', redirect: 'error', cache: 'no-store' }, x)); },
+// сначала напрямую: в первый раз Windows ищет в сети посредника (прокси) около десяти секунд; не вышло — через него
+const webSes = {}, webVia = (mode) => webSes[mode] || (webSes[mode] = (async () => { const s = session.fromPartition('svet-web-' + mode, { cache: false }); await s.setProxy({ mode }); return s; })());
+const web = require('./web.js').create({ conf: () => conf().web, setConf: (x) => setConf('web', x), changed: () => tellSay({ ev: 'web' }),
+  async get(url, x) {
+    const t = process.env.SVET_TEST && process.env.SVET_WEB /* проверки: выдуманная служба на этом же компьютере */, u = t && /^http:\/\/127\.0\.0\.1:\d+$/.test(t) ? t + '/' + url.slice(8) : url, o = Object.assign({ credentials: 'omit', redirect: 'error', cache: 'no-store' }, x);
+    try { return await (await webVia('direct')).fetch(u, o); } catch (e) { if (x.signal.aborted) throw e; return (await webVia('system')).fetch(u, o); }
+  },
   llm: { has: () => llm.has(), ask: (b, ms, ctl) => llm.ask(b, 'web', ms, null, ctl) } });
 // «Точнее / Быстрее» (С-192): выбор один для ноутбука и телефона; прежняя модель сразу уходит из видеопамяти
 function chatModel(v) { if (v !== 'best' && v !== 'fast') throw new Error('?'); if (!canPick()) throw new Error('Для выбора нужны оба файла — «Беседа» и «Модели голоса».'); const was = fastChat(); setConf('fast', v === 'fast'); if (was !== fastChat()) { llm.swap('chat').catch(() => {}); tellSay({ ev: 'model' }); } return { fast: fastChat() }; }
