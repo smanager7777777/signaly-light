@@ -14,7 +14,8 @@ contextBridge.exposeInMainWorld('SvetNative', {
   libSet: (text) => ipcRenderer.sendSync('svet:libSet', text),
   onLib: on('lib'),
   onSeen: on('seen'), // окно на экране или спрятано: спрятанному рисовать незачем (host.js)
-  awake: (v, playing) => call('awake', !!v, !!playing),
+  onPower: on('power'), // от батареи или от сети (power.js)
+  awake: (v, playing, keep) => call('awake', !!v, !!playing, !!keep),
   savePack: (name, bytes) => call('savePack', name, bytes),
   packReady: () => call('packReady'),
   onPack: on('pack'),

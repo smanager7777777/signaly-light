@@ -30,6 +30,7 @@ jobs:
       - name: По очереди, три прогона
         run: |
           export SEC=10 OUT="$PWD/power.txt" SVET_VOICE_PACK='packs/Svet-modeli-golos-noutbuk-1.svetmodel;packs/Svet-modeli-golos-noutbuk-2.svetmodel;packs/Svet-modeli-golos-pomoshchnik.svetmodel' SVET_VOICE=golos/proba E="$PWD/windows/node_modules/electron/dist/electron.exe"
+          case "$GITHUB_REF_NAME" in *-bat) export BAT=1 SVET_VOICE_PACK=packs/Svet-modeli-golos-pomoshchnik.svetmodel;; esac # только то, что меняется от батареи
           for k in 1 2 3; do LABEL=до node tests/power.mjs "$E" ../before/windows || true; LABEL=после node tests/power.mjs "$E" windows || true; done
           node tests/power-table.mjs power.txt
   # голос помощника: запас памяти движка и потоки, которые ждут впустую

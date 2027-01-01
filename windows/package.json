@@ -39,6 +39,7 @@
       "mic-use.js",
       "say.js",
       "spend.js",
+      "power.js",
       "say-proc.js",
       "say-text.js",
       "silero.js",

@@ -4,11 +4,11 @@
  *   видеокарта (Vulkan) — если нашлась и busy() не говорит, что её занял разбор музыки; не запустилась, упала или медленнее 6 слов-кусочков в секунду — процессор (помнится до следующей версии программы).
  *   Моделей может быть две (С-153): большая — «Беседа», она же понимает и просьбы о свете; не поместилась на видеокарту или карта занята — малая из «Моделей голоса». В памяти всегда одна.
  *   Начало подсказки у всех фраз одного вида (свет, беседа) одно: первый раз модель его читает (на процессоре — десяток секунд и больше), дальше берёт готовым из файла в work() — и при следующем запуске тоже.
- *   Память держится, пока голосом пользуются: через IDLE без вопросов программа закрывается.
+ *   Память держится, пока голосом пользуются: через idle() (от сети — десять минут, от батареи — три) без вопросов программа закрывается.
  */
 'use strict';
 const { spawn, execFile } = require('child_process'), http = require('http'), net = require('net'), os = require('os'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const IDLE = 10 * 60000;
+const IDLE = 10 * 60000, LOOK = 30000;
 function create(o) {
   let srv = null, gen = 0, timer = null, cards = null, warm = null; const st = { state: 'off', by: '', card: '', why: '', tps: 0, load: 0 };
   const exe = () => { const n = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server', p = o.bin(); return p ? path.join(p, n) : ''; };
@@ -59,7 +59,7 @@ function create(o) {
       } catch (e) { st.state = 'off'; st.why = e.message; throw e; } finally { warm = null; }
     })());
   }
-  const idle = () => { clearTimeout(timer); timer = setTimeout(kill, IDLE); if (timer.unref) timer.unref(); };
+  let used = 0; const span = () => (o.idle ? o.idle() : IDLE), watch = () => { clearTimeout(timer); const left = used + span() - Date.now(); if (left <= 0) { kill(); return; } timer = setTimeout(watch, Math.min(left, o.look || LOOK)); if (timer.unref) timer.unref(); }, idle = () => { used = Date.now(); watch(); }; /* питание могло смениться, пока модель ждёт, — срок сверяется заново */
   return {
     has, pid: () => (srv && srv.p && srv.p.pid) || 0, info: () => Object.assign({ has: has(), off: o.off('llm') }, st), ready: (kind) => ready(kind).then(() => { idle(); return true; }),
     async ask(body, kind, ms, on) {

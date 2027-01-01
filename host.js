@@ -17,6 +17,8 @@
     root.requestAnimationFrame = (f) => { if (seen) return raf(f); line.set(--n, f); return n; }; root.cancelAnimationFrame = (id) => { if (id < 0) line.delete(id); else caf(id); };
     el.onSeen((v) => { if (seen === !!v) return; seen = !!v; if (seen) { const l = [...line.values()]; line.clear(); l.forEach((f) => raf(f)); } }); root.__seen = () => seen;
   }
+  // ноутбук от батареи (Host.battery): картинка на «Музыке» — вдвое реже (С-225)
+  let battery = false; if (el && el.onPower) el.onPower((x) => { battery = !!(x && x.battery); });
   const cap = root.Capacitor && root.Capacitor.isNativePlatform && root.Capacitor.isNativePlatform() ? root.Capacitor : null;
   const kind = el ? 'windows' : cap ? 'android' : 'web';
   const P = cap ? (cap.registerPlugin ? cap.registerPlugin('Svet') : cap.Plugins.Svet) : null;
@@ -59,7 +61,7 @@
   }
 
   const Host = {
-    b64, kind, app: kind !== 'web', version: '', name: '', native: P, // native — плагин Android (voice-host.js)
+    b64, kind, get battery() { return battery; }, app: kind !== 'web', version: '', name: '', native: P, // native — плагин Android (voice-host.js)
     canCapture: kind !== 'android', canSend: kind === 'windows', canReceive: kind === 'android',
     ready: Promise.resolve(),
     // запрос мимо ограничений браузера (розетки Tasmota); null — обычный fetch
@@ -77,7 +79,7 @@
     } : null,
     onLib(fn) { libSubs.push(fn); },
     // v — экран не гаснет; playing — идёт показ (Android: служба держит приложение и Wi-Fi; Windows: вопрос при закрытии)
-    awake(v, playing) { if (el) el.awake(!!v, !!playing).catch(() => {}); if (cap) P.awake({ on: !!v, play: !!playing }).catch(() => {}); },
+    awake(v, playing, keep) { if (el) el.awake(!!v, !!playing, !!keep).catch(() => {}); if (cap) P.awake({ on: !!v, play: !!playing }).catch(() => {}); },
     // сохранить пакет: Windows — окно «Сохранить как» (→ путь), Android — «Сохранить» или «Отправить» (→ '')
     async savePack(name, bytes, how) {
       if (el) return el.savePack(name, bytes);

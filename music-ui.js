@@ -680,7 +680,10 @@
     function pulse() { beat(); idle8 = show.wanted || xf || over.on || layers.active() || playing() ? 0 : idle8 + 1; const s = idle8 > 250; if (s !== slow) { slow = s; pace(); } }
     pace();
     let secT = 0;
+    let drawn = -1e9; const stat = { draws: 0 }; // stat — для проверок
     function frame(ts) {
+      // от батареи — не чаще 30 кадров в секунду (С-225): на ленту это не влияет, её кадры — по таймеру
+      if (Host.battery && ts - drawn < 30 && !calOn) { requestAnimationFrame(frame); return; } drawn = ts; stat.draws++;
       if (document.visibilityState === 'visible') {
         const t = live ? live.t : amb ? ambT() : clock.heard(); if (!NATIVE || sec !== 'tracks') draw(t);
         if (!live && cur) { const d = aud().duration * 1000 || (cur.open ? cur.open.len : 0); if (!seekHold) $('pos').value = d ? Math.round(clock.raw() / d * 10000) : 0; $('time').textContent = $('miniTime').textContent = fmt(clock.raw()) + ' / ' + fmt(d); if (playing() && view.b - view.a < d * 0.9 && (t > view.b || t < view.a) && !drag) { const w = view.b - view.a; view.a = clamp(t - w * 0.1, 0, Math.max(0, d - w)); view.b = view.a + w; heatReset(); dirty = true; } }
@@ -705,7 +708,7 @@
       started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {}); if (ai && models) { models.on(renderAi); models.refresh(); }
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
       if (voice && Date.now() - LS.get('voice.ask', 0) < 15000) { LS.set('voice.ask', 0); voice.press(); } // микрофон нажали на пульте
-      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, pc, enqueue, get live() { return live; }, get amb() { return amb; }, startAmb, stopAmb, ambSet, speak, voice, voiceApi, lamp, layers, over, parts, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; } };
+      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, pc, enqueue, get live() { return live; }, get amb() { return amb; }, startAmb, stopAmb, ambSet, speak, voice, voiceApi, lamp, layers, over, parts, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; }, stat };
     })();
     // компьютер: что он сейчас делает для телефона
     function renderTel() {

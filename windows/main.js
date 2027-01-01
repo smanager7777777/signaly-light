@@ -20,7 +20,7 @@ const WWW = path.join(__dirname, 'www');
 const file = (n) => path.join(app.getPath('userData'), n);
 const wins = { light: null, editor: null, music: null }, away = new Set(); // away — окна, спрятанные крестиком в значок у часов
 let quitting = false;
-let playing = false, blocker = null, pending = [], ready = false, lightOn = false, musicOn = false;
+let playing = false, pending = [], ready = false, lightOn = false, musicOn = false;
 
 // ---------- настройки и библиотека ----------
 function readJson(p, d) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return d; } }
@@ -58,7 +58,8 @@ function openPage(page, hidden) {
   });
   wins[page] = w;
   // спрятано или свёрнуто — страница перестаёт рисовать; редактору нельзя: по его кадрам идёт звук
-  if (page !== 'editor') { const seen = () => { if (!w.isDestroyed()) w.webContents.send('svet:seen', w.isVisible() && !w.isMinimized()); }; ['show', 'hide', 'minimize', 'restore'].forEach((n) => w.on(n, seen)); w.webContents.on('dom-ready', seen); }
+  if (page !== 'editor') { const seen = () => { if (!w.isDestroyed()) w.webContents.send('svet:seen', w.isVisible() && !w.isMinimized()); }; ['show', 'hide', 'minimize', 'restore'].forEach((n) => w.on(n, seen)); w.webContents.on('dom-ready', () => { seen(); w.webContents.send('svet:power', { battery: power.battery() }); }); }
+  ['show', 'hide', 'minimize', 'restore'].forEach((n) => w.on(n, () => power.look()));
   if (b.max) { if (hidden) w.once('show', () => w.maximize()); else w.maximize(); } // maximize показывает и спрятанное окно
   // окно осталось на отключённом мониторе — вернуть на основной
   const { screen } = require('electron');
@@ -75,7 +76,7 @@ function openPage(page, hidden) {
     }
     setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() }));
   });
-  w.on('closed', () => { wins[page] = null; away.delete(page); if (!Object.values(wins).some(Boolean) && ear && !ear.isDestroyed()) ear.destroy(); if (page === 'light') { playing = false; ready = false; lightOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
+  w.on('closed', () => { wins[page] = null; away.delete(page); if (!Object.values(wins).some(Boolean) && ear && !ear.isDestroyed()) ear.destroy(); if (page === 'light') { playing = false; ready = false; lightOn = false; keepOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
   // ссылки между пультом и редактором — другим окном: сценарий на пульте не прерывается
   w.webContents.on('will-navigate', (e, url) => {
     e.preventDefault();
@@ -86,10 +87,12 @@ function openPage(page, hidden) {
   w.loadFile(path.join(WWW, page + '.htm'), process.argv.includes('--mock') ? { search: 'mock' } : {});
   return w;
 }
-function awake(v) {
-  if (v && blocker == null) blocker = powerSaveBlocker.start('prevent-display-sleep');
-  if (!v && blocker != null) { powerSaveBlocker.stop(blocker); blocker = null; }
-}
+// питание (power.js): от сети или от батареи — экран, модель беседы, частые ответы, кадры «Музыки»
+let fakeBat = null; const hiddenAll = () => !Object.values(wins).some((w) => w && !w.isDestroyed() && w.isVisible() && !w.isMinimized()), tellPower = (b) => Object.values(wins).forEach((w) => { if (w && !w.isDestroyed()) w.webContents.send('svet:power', { battery: b }); });
+const power = require('./power.js').create({ battery: () => (fakeBat != null ? fakeBat : app.isReady() && require('electron').powerMonitor.isOnBatteryPower()), start: (k) => powerSaveBlocker.start(k), stop: (id) => powerSaveBlocker.stop(id), hidden: hiddenAll, changed: tellPower });
+app.whenReady().then(() => { const pm = require('electron').powerMonitor; ['on-ac', 'on-battery', 'resume'].forEach((n) => pm.on(n, () => power.look())); power.look(); });
+if (process.env.SVET_TEST) global.svetPower = { fake(v) { fakeBat = v; power.look(); }, kind: () => power.kind(), idle: () => power.idle() };
+let keepOn = false; const awake = (v) => { power.light(v, keepOn); };
 
 // ---------- пакеты: двойной щелчок по файлу ----------
 const packArg = (argv) => argv.slice(1).filter((a) => /\.(svetpack|svet\.json)$/i.test(a) && fs.existsSync(a));
@@ -113,7 +116,7 @@ const cmd = {
     const m = /^http:\/\/([\d.]+)(\/\S*)$/.exec(String(url)); if (!m || !LAN.test(m[1])) { res(null); return; }
     const q = require('http').get({ host: m[1], port: 80, path: m[2], agent: false }, (r) => { let t = ''; r.setEncoding('utf8'); r.on('data', (c) => { t += c; if (t.length > 3e5) q.destroy(); }); r.on('end', () => res({ s: r.statusCode, t })); r.on('error', () => res(null)); }), tm = setTimeout(() => q.destroy(), Math.max(200, Math.min(5000, ms | 0))); q.on('close', () => { clearTimeout(tm); res(null); }); q.on('error', () => res(null));
   }),
-  awake: (w, v, play) => { if (w === wins.music) { musicOn = !!play; awake(musicOn || lightOn); return; } if (w !== wins.light) return; playing = !!play; lightOn = !!v; awake(lightOn || musicOn); },
+  awake: (w, v, play, keep) => { if (w === wins.music) { musicOn = !!play; awake(musicOn || lightOn); return; } if (w !== wins.light) return; playing = !!play; lightOn = !!v; keepOn = !!keep; awake(lightOn || musicOn); },
   packReady: () => { ready = true; givePacks([]); },
   async savePack(w, name, bytes) {
     const r = await dialog.showSaveDialog(w, { title: 'Сохранить пакет', defaultPath: path.join(conf().packDir || app.getPath('documents'), name), filters: [{ name: 'Пакет «Свет»', extensions: ['svetpack'] }] });
@@ -225,7 +228,7 @@ cmd.models = async (w, what, a) => {
 const VO = { p: null, w: null, n: 0, wait: new Map(), ready: null, asr: '', idle: null }, TalkAi = require('./talk-ai.js'), Talk = require('./talk.js');
 const ChatAi = require('./chat-ai.js'), Memory = require('./memory.js'), Wave = require('./wave.js'), ggufOf = (id) => { const d = packs.dir(id); if (!d) return ''; const f = fs.readdirSync(d).find((n) => /\.gguf$/.test(n)); return f ? path.join(d, f) : ''; };
 const fastChat = () => !!conf().fast, canPick = () => !!ggufOf('beseda') && !!ggufOf('golos-noutbuk');
-const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () => path.join(app.getPath('userData'), 'llm'), ctx: 6144, models: (busy) => (busy || fastChat() ? ['golos-noutbuk'] : ['beseda', 'golos-noutbuk']).map(ggufOf).concat((busy || fastChat()) && !ggufOf('golos-noutbuk') ? ggufOf('beseda') : ''), off: aiOff, mark: aiMark, busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), heads: { light: () => TalkAi.body('Привет', {}), chat: () => ChatAi.head(conf().chat) } });
+const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () => path.join(app.getPath('userData'), 'llm'), ctx: 6144, models: (busy) => (busy || fastChat() ? ['golos-noutbuk'] : ['beseda', 'golos-noutbuk']).map(ggufOf).concat((busy || fastChat()) && !ggufOf('golos-noutbuk') ? ggufOf('beseda') : ''), off: aiOff, mark: aiMark, idle: () => power.idle(), busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), heads: { light: () => TalkAi.body('Привет', {}), chat: () => ChatAi.head(conf().chat) } });
 // «Точнее / Быстрее» (С-192): выбор один для ноутбука и телефона; прежняя модель сразу уходит из видеопамяти
 function chatModel(v) { if (v !== 'best' && v !== 'fast') throw new Error('?'); if (!canPick()) throw new Error('Для выбора нужны оба файла — «Беседа» и «Модели голоса».'); const was = fastChat(); setConf('fast', v === 'fast'); if (was !== fastChat()) { llm.swap('chat').catch(() => {}); tellSay({ ev: 'model' }); } return { fast: fastChat() }; }
 const smart = async (q) => { const r = await llm.ask(TalkAi.body(String(q.text || '').slice(0, 300), q.ctx || {}, { prev: (Array.isArray(q.prev) ? q.prev : []).map(Talk.norm).filter(Boolean).slice(-3) }), 'light'), o = TalkAi.read(r.r, q.ctx || {}); return { order: o, ms: r.ms, card: r.by === 'gpu' ? r.card || 'видеокарта' : '' }; };
@@ -243,7 +246,7 @@ async function chat(q) {
 }
 // ---------- голос помощника (say.js, say-proc.js): считает эта программа, звук играет окно; телефон просит фразу и меняет настройки по той же связи ----------
 const tellSay = (x) => { Object.values(wins).forEach((w) => { if (w && !w.isDestroyed()) w.webContents.send('svet:say', x); }); };
-const speech = require('./say.js').create({ root: path.join(app.getPath('userData'), 'golos'), dir: () => packs.dir('golos-pomoshchnik'), conf: () => conf().say, setConf: (x) => setConf('say', x), idle: () => !AI.wait.size && !packBusy, changed: () => tellSay({ ev: 'changed' }),
+const speech = require('./say.js').create({ root: path.join(app.getPath('userData'), 'golos'), dir: () => packs.dir('golos-pomoshchnik'), conf: () => conf().say, setConf: (x) => setConf('say', x), idle: () => !AI.wait.size && !packBusy, battery: () => power.battery(), changed: () => tellSay({ ev: 'changed' }),
   cards: async () => (await cardList()).slice(0, 2), key: () => ['1', ortV()].concat((GPU.cards || []).map((c) => c.name + ' ' + c.drv)).join('|'), // скорость беседы — кусочков в секунду на одном и том же ответе
   llm: async () => { if (!llm.has()) return 0; const b = ChatAi.body({ text: 'Расскажи, какое бывает море', now: {}, hist: [], mem: [], extra: [] }, {}); b.temperature = 0; const r = await llm.ask(b, 'chat', 90000); return r.n[4] ? r.n[2] * 1000 / r.n[4] : 0; },
   fork: () => require('electron').utilityProcess.fork(path.join(__dirname, 'say-proc.js'), [], { serviceName: 'Свет — голос помощника', stdio: 'ignore' }) });
