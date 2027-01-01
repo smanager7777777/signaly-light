@@ -30,7 +30,7 @@
     const tell = (q) => event(Object.assign({ t: 'ask', id: q.id, from: q.from, st: q.st }, q.kind ? { kind: q.kind } : null, q.st === 'done' || q.st === 'drop' || q.kind ? { text: q.text, say: q.say || '' } : null));
     function put(q, st, x) { Object.assign(q, { st }, x); tell(q); changed(); }
     function ask(x) {
-      x = isObj(x) ? x : {}; const text = cl(x.text, 300), from = cl(x.from, 40) || 'игрок', id = okId(x.id) ? String(x.id) : me.slice(0, 8) + '-' + now().toString(36) + (n++); if (!text) return { bad: 'Пустой вопрос' }; if (!conf.on && !top()) return { bad: 'Ассистент на игре выключен' };
+      x = isObj(x) ? x : {}; const text = cl(x.text, 300), from = cl(x.from, 40) || 'игрок', id = okId(x.id) ? String(x.id) : me.slice(0, 8) + '-' + now().toString(36) + (n++); if (!text) return { bad: 'Пустой вопрос' }; if (!conf.on && !top()) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' };
       if (!lead()) { const t = top(); if (!t) return { bad: 'Отвечать некому: ни на одном ноутбуке нет моделей для беседы' }; out.set(id, { id, from, text, at: now(), sent: -1e15 }); pass(); return { id, place: 0, by: t.name }; }
       return take({ id, from, text });
     }
@@ -62,7 +62,7 @@
     const api = {
       ask, hear, lead, get on() { return conf.on; }, get conf() { return Object.assign({}, conf); }, get talking() { return talking && talking.id; },
       // слова мастера — голосом ассистента, сразу после того, что звучит сейчас; без вопроса (id нет) — просто сказать
-      reply(id, text) { text = cl(text, 600); if (!text) return { bad: 'Пустой ответ' }; if (!conf.on) return { bad: 'Ассистент на игре выключен' }; let q = id && find(id); if (!q) { q = { id: me.slice(0, 8) + '-m' + now().toString(36) + (n++), from: 'мастер', text: '', at: now(), st: 'done', kind: 'say', say: '' }; log = log.concat(q).slice(-KEEP); } if (q.st === 'ready' && q.kind === 'no') { q.kind = 'say'; q.say = text; q.hold = 0; q.open = false; q.more = text; tell(q); } else { q.add = text; q.more = text; q.open = false; } changed(); go(); return { id: q.id }; },
+      reply(id, text) { text = cl(text, 600); if (!text) return { bad: 'Пустой ответ' }; if (!conf.on) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' }; let q = id && find(id); if (!q) { q = { id: me.slice(0, 8) + '-m' + now().toString(36) + (n++), from: 'мастер', text: '', at: now(), st: 'done', kind: 'say', say: '' }; log = log.concat(q).slice(-KEEP); } if (q.st === 'ready' && q.kind === 'no') { q.kind = 'say'; q.say = text; q.hold = 0; q.open = false; q.more = text; tell(q); } else { q.add = text; q.more = text; q.open = false; } changed(); go(); return { id: q.id }; },
       drop(id) { const q = find(id); if (!q) return; if (q.st === 'say') { api.cut(true); return; } q.open = false; q.hold = 0; if (LIVE.test(q.st)) put(q, 'drop'); else { q.seen = true; changed(); } go(); },
       // замолчать: one — только то, что звучит сейчас
       cut(one) { if (!one) log.forEach((q) => { q.add = ''; if (/^(wait|think|ready)$/.test(q.st)) put(q, 'drop', { open: false }); }); if (talking) { talking.cut = true; if (o.hush) o.hush(); const t = talking; if (t.end) t.end(); } },
