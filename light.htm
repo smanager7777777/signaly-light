@@ -1772,7 +1772,7 @@
     $('gameBtn').style.display = ''; $('gameBtn').onclick = openGame;
     const pc = Host.game.kind === 'pc'; let soon = 0;
     if (pc) gamePlay = GamePlay.createGamePlay({
-      get: (id) => lib.get(id), say: (t) => { Host.game.cmd('note', { from: 'play', text: t }).catch(() => {}); }, dim: (v) => { gameBri = v; setDim(); }, stop: () => { player.stop(); renderScn(); },
+      get: (id) => lib.get(id), say: (t) => { Host.game.cmd('note', { from: 'play', text: t }).catch(() => {}); }, dim: (v, moved) => { gameBri = v; setDim(); if (moved && player.state === 'stop') fleet.selOnline().forEach((d) => { if (d.client.state && d.client.state.on !== false) d.client.setBri(Math.max(1, Math.round(LS.get('scnDim', 100) * v * 255 / 10000))).catch(() => {}); }); }, /* сценария нет — яркостью управляет сам контроллер */ stop: () => { player.stop(); renderScn(); },
       start(id, at, soft) { if (!lib.get(id)) return false; scnId = id; player.load(null); startPlay(at, { soft }); renderScn(); return player.state === 'play'; },
     });
     Host.game.on((v) => {

@@ -2,7 +2,7 @@
  * game-play.js — игровой режим: сценарий нынешнего момента играет проигрыватель пульта. Без DOM и сети.
  * Подключение: после player.js; window.GamePlay / require('./game-play.js').
  *
- * createGamePlay({player, get(id) → сценарий | null, start(id, с какого места, мс, плавно, мс) → да / нет, stop(), dim(0…100 %), say(текст)}) → {set(wish), on, busy — свет сейчас ведёт игра}
+ * createGamePlay({player, get(id) → сценарий | null, start(id, с какого места, мс, плавно, мс) → да / нет, stop(), dim(0…100 %, поменяли на ходу), say(текст)}) → {set(wish), on, busy — свет сейчас ведёт игра}
  *   wish — game.js. Меняется момент (seq) — сценарий начинается; игра шла раньше — с того места, где он был бы сейчас. Перестали управлять — сценарий останавливается, свет остаётся.
  *   У момента нет сценария — горит прежний свет, об этом сказано в say.
  */
@@ -20,7 +20,7 @@
       set(w) {
         w = w || { active: false }; const was = on; on = !!w.active;
         if (!on) { if (was) { seq = null; if (playing) o.stop(); playing = ''; o.say(''); } return; }
-        if (bri !== w.bri) { bri = w.bri; o.dim(bri); } if (was && seq === w.seq) return; seq = w.seq;
+        if (bri !== w.bri) { const moved = was && bri != null; bri = w.bri; o.dim(bri, moved); } if (was && seq === w.seq) return; seq = w.seq;
         if (!w.key) { if (playing && !w.hold) o.stop(); playing = w.hold ? playing : ''; o.say(''); return; }
         if (!w.scn) { o.say('У света «' + (w.name || w.key) + '» нет сценария — горит прежний'); return; }
         const s = o.get(w.scn); if (!s) { o.say('Сценария для «' + (w.name || w.key) + '» здесь нет — откройте пакет на этом ноутбуке'); return; }

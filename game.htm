@@ -26,7 +26,7 @@
   input[type=color] { width: 44px; height: 40px; padding: 2px; border: 1px solid var(--line); border-radius: 10px; background: #0d0e10; } label { display: inline-flex; align-items: center; min-height: 40px; }
   #em { position: sticky; top: var(--sat); z-index: 5; display: flex; gap: 8px; background: var(--bg); padding: 4px 0 10px; } #em button { flex: 1; min-height: 56px; font-weight: 600; } #emOn { background: #f4e3c8; color: #1a1205; } #emOff { background: #000; }
   #who { font-size: 19px; font-weight: 600; } #who.alarm { color: var(--bad); } #who.master { color: var(--acc); } #who.game { color: var(--ok); }
-  #moments { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; } #moments button { min-height: 60px; text-align: left; overflow: hidden; line-height: 1.25; } #moments small { display: block; font-size: 12px; font-weight: 400; opacity: .75; } #moments button.now { border-color: var(--ok); }
+  #moments { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; } #moments button { min-height: 60px; text-align: left; overflow: hidden; line-height: 1.25; } #moments small { display: block; font-size: 12px; font-weight: 400; opacity: .75; } #moments button.now { border-color: var(--ok); }
   #bar { width: 100%; height: 76px; display: block; border-radius: 10px; background: #0b0c0e; } .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chips button { min-height: 40px; padding: 4px 12px; font-size: 14px; } .chips button.off { opacity: .55; }
   .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; } .item { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-bottom: 8px; } .item .row + .row { margin-top: 8px; } .item .nm { flex: 1 1 130px; }
   .g { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr; gap: 4px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); } .g:first-child { border-top: 0; } .st { display: flex; gap: 4px; flex-wrap: wrap; } .st button { min-height: 36px; min-width: 36px; padding: 2px 10px; font-size: 13px; } .st i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
@@ -41,7 +41,7 @@
 <div>
   <section class="card" id="cNow">
     <div id="who">…</div><div class="dim" id="what"></div><div class="hint bad" id="why"></div>
-    <div class="row wrap mt"><button id="hold" class="grow" style="min-width:140px">Перехватить</button><button id="toGame" class="grow" style="min-width:140px">Вернуть игре</button></div>
+    <div class="row wrap mt"><button id="hold" class="grow" style="min-width:118px">Перехватить</button><button id="toGame" class="grow" style="min-width:118px">Вернуть игре</button></div>
     <div class="row mt"><span class="dim" style="flex:none">Яркость</span><input type="range" id="bri" min="1" max="100" aria-label="Яркость"><span class="dim" id="briV" style="width:46px;text-align:right">100%</span></div>
   </section>
   <section class="card"><h2>Свет</h2><div id="moments"></div><div class="hint">Нажали — управляет мастер, пока не нажать «Вернуть игре». Зелёная рамка — что сейчас просит игра.</div></section>
