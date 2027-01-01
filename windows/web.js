@@ -37,11 +37,13 @@ function create(o) {
     let l = []; for (const t of WebAsk.terms(q.q)) { const j = await load('https://ru.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=0&gsrlimit=4&prop=extracts%7Cpageprops&exintro=1&explaintext=1&exlimit=4&ppprop=disambiguation&gsrsearch=' + encodeURIComponent(t), 'Википедия', ctl); l = WebAsk.pages(j); if (l.length) break; }
     if (!l.length) return { bad: 'В Википедии про это ничего не нашла.' }; const top = l[0], src = { name: 'Википедия', url: top.url, note: top.title }, to = cfg && cfg.to;
     if (cfg && cfg.on && o.llm && o.llm.has()) { // ответ своими словами — моделью беседы, но только по тексту статей
-      let a = null; try { const r = await o.llm.ask(WebAsk.body(q.q, l, cfg), 30000, ctl); a = WebAsk.read(r.r, q.q, l, cfg); } catch (e) { if (ctl.signal.aborted) throw fail('отменено'); }
-      if (a) { const s = l.find((p) => WebAsk.based(a, q.q, [p])) || top; return { say: a, src: { name: 'Википедия', url: s.url, note: s.title } }; }
+      const think = async (x) => { try { const r = await o.llm.ask(WebAsk.body(q.q, x, cfg), 30000, ctl); return WebAsk.read(r.r, q.q, x, cfg); } catch (e) { if (ctl.signal.aborted) throw fail('отменено'); return null; } }; let a = await think(l);
+      if (a === '' && !ctl.cut) { // в начале статей ответа нет — поискать в самой подходящей целиком
+        let x = []; try { x = WebAsk.passages(await load('https://ru.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts&explaintext=1&exlimit=1&pageids=' + top.url.split('=')[1], 'Википедия', ctl), q.q); } catch (e) { if (ctl.signal.aborted) throw e; } if (x.length) { const b = await think(x); if (b) return { say: b, src }; } }
+      if (a) { const s = WebAsk.from(a, q.q, l); return { say: a, src: { name: 'Википедия', url: s.url, note: s.title } }; }
       if (a === '') return { say: 'Прямого ответа не нашла. Ближе всего — статья «' + top.title + '», ссылка на экране.', src };
     }
-    return { say: WebAsk.brief(top, to), src };
+    return { say: WebAsk.brief(top, to, q.q), src };
   }
   async function ask(q, cfg, who) {
     q = WebAsk.clean(q); if (!q) throw new Error('?'); const old = runs.get(who); if (old) old.abort(); if (!conf().on) return { bad: OFF, need: 'on' }; const ctl = new AbortController(); runs.set(who, ctl);
