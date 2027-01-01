@@ -617,6 +617,11 @@
     const notice = root.Notice.create({ mem: Host.mem || null, store });
     const speak = root.Speak && Host.say ? root.Speak.create({ lamp, notice, Host, store, models, tip, vol: () => (hasMusic() ? UI.vol / 100 : 1), duck: voiceApi.duck, mute: (v) => { if (Host.voice && Host.voice.mute) Host.voice.mute(v); }, names: () => Talk.phrases(lib.presets().map((p) => p.name), { done: notice.rule('done').v === 'mute', where: notice.rule('where').v === 'mute' }).concat(root.ChatAi.common(root.ChatAi.norm(LS.get('chat', {})).kin)) }) : null;
     const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip, speak }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
+    // ассистент на игре: вопросы и очередь — в программе (desk.js), звук — отсюда, через колонки этого ноутбука
+    if (Host.desk && Host.game && speak) Host.desk.on(async (m) => {
+      if (m.ev === 'deskStop') { speak.stop(); return; } if (m.ev !== 'desk') return; let a = null; try { a = await speak.tell(root.ChatAi.parts(m.text), { mood: 'calm', desk: true }); if (a && a.done) await a.done; } catch (e) { a = null; }
+      if (!a) await new Promise((r) => setTimeout(r, 1200 + m.text.length * 55)); /* голоса нет — ответ на экране: дать прочитать */ Host.game.cmd('said', m.id).catch(() => {});
+    });
     // настройки, одни на ноутбук и телефон (shared.js): правка с любой стороны доходит до другой за секунды, без связи — когда она появится
     const shared = root.Shared && Host.shared && voice && voice.chat && speak ? (() => {
       const chatOf = (c) => ({ on: c.on, simple: c.simple, self: c.self, char: c.char, own: c.own, from: c.from, to: c.to }), two = (c) => ({ beep: c.beep !== false, voice: c.voice !== false }), lampOf = (c) => { const r = Object.assign({}, c); delete r.d; return r; };

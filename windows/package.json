@@ -66,6 +66,8 @@
       "wave.js",
       "assist.js",
       "shared.js",
+      "desk.js",
+      "desk-ai.js",
       "mem-file.js",
       "analyze.js",
       "score.js",

@@ -79,6 +79,7 @@
     // ассистент, которому свет не доверен: что бы ни сказали — только разговор
     async function only(text, d, my, t0) {
       if (!chat) { note({ bad: 'Беседа есть только в программе и приложении.' }); return { do: 'none' }; } const al = root.ChatAi.alarm(text); if (al && !chat.care()) { serious(chat.help(al, text)); return { do: 'none' }; }
+      if (st.as.kind === 'game' && Host.game) { let r; try { r = await Host.game.cmd('ask', { from: Host.kind === 'android' ? 'телефон' : 'микрофон', text }); } catch (e) { r = { bad: e.message || String(e) }; } if (my === seq) { st.mode = 'idle'; st.bad = !!(r && r.bad); st.did = (r && r.bad) || 'Вопрос принят — ответит голосом' + (r && r.by ? ' ноутбук «' + r.by + '»' : '') + (r && r.place ? ', перед ним ' + r.place : '') + '. Ответ и очередь — на экране «Игра».'; draw(); } return { do: 'talk' }; }
       if (d.order.do === 'web' && st.as.web) return inet(d.order, my, t0); if (d.order.do === 'mem' && st.as.kind !== 'game') { st.mode = 'think'; draw(); let r; try { r = await chat.tune(d.order); } catch (e) { r = { bad: e.message || String(e) }; } if (my === seq) note(r, 'set'); return d.order; }
       const r = await converse(text, { order: { do: 'none' }, sure: false }, my, t0); if (r === false && my === seq) note({ bad: st.as.name + ' сейчас не отвечает. ' + (st.err || '') }); return r || { do: 'none' };
     }
@@ -158,7 +159,7 @@
       if (x.ev === 'error') { api.duck(false); if (cfg.always && (st.mode === 'always' || st.mode === 'idle')) { later(x.why); return; } st.mode = 'idle'; st.bad = true; st.did = 'Распознавание остановилось: ' + x.why; draw(); rest(); return; }
       if (x.ev !== 'text') return;
       if (st.mode === 'always' || (cfg.always && st.mode !== 'listen' && st.mode !== 'hear')) { // постоянное слушание: только с обращением или сразу после него
-        const h = hearing(x.text), a = h && h.rest, armed = Date.now() < st.armed; if (a == null && !armed) return; if (a === '') { st.armed = Date.now() + 8000; st.armedAs = st.as = h.as; st.heard = x.text; st.did = 'Слушаю…'; st.bad = false; if (sp) sp.ok(); open(true); clearTimeout(armT); armT = setTimeout(draw, 8100); draw(); return; }
+        const h = hearing(x.text), desk = (Host.game && Host.game.get && Host.game.get() || {}).desk; if (desk && desk.on && desk.only && h && !(h.as && h.as.kind === 'game')) return; /* на игре отзывается только ассистент игры: свет голосом игроки не меняют */ const a = h && h.rest, armed = Date.now() < st.armed; if (a == null && !armed) return; if (a === '') { st.armed = Date.now() + 8000; st.armedAs = st.as = h.as; st.heard = x.text; st.did = 'Слушаю…'; st.bad = false; if (sp) sp.ok(); open(true); clearTimeout(armT); armT = setTimeout(draw, 8100); draw(); return; }
         st.armed = 0; open(true); await say(a == null ? x.text : a, { as: h ? h.as : st.armedAs }); st.mode = cfg.always ? 'always' : 'idle'; draw(); return;
       }
       if (!x.text) { st.mode = 'idle'; st.bad = true; st.did = 'Не разобрала слов. Попробуйте ещё раз.'; tell(false); draw(); rest(); return; }

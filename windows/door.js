@@ -2,7 +2,7 @@
  * door.js — дверь для центра игры: центр сообщает, что происходит, «Свет» сам решает, чем светить. Описание обмена — DOOR.md.
  * Подключается «Свет»: он звонит центру по домашней сети (ws://центр:порт/light), поэтому Windows ничего не спрашивает про брандмауэр; наружу, в интернет, адреса не принимаются.
  * Ключ по сети не ходит: стороны доказывают, что он у них один, подписью случайного числа (HMAC-SHA256). Центр доказывает первым.
- * create({conf() → {on, key, ip, port}, nets() → ['192.168.1', …], known() → прежний адрес, met(ip), id, name(), data(сообщение) → true — прислать всё заново, now() → что сейчас на ленте, state(есть связь, текст)}) → {start, stop, look — настройки поменялись, tell — на ленте что-то поменялось, on}
+ * create({conf() → {on, key, ip, port}, nets() → ['192.168.1', …], known() → прежний адрес, met(ip), id, name(), data(сообщение) → true — прислать всё заново, now() → что сейчас на ленте, state(есть связь, текст)}) → {start, stop, look — настройки поменялись, tell — на ленте что-то поменялось, send(сообщение) — ассистент (desk.js), on}
  */
 'use strict';
 const net = require('net'), crypto = require('crypto'), ws = require('./ws.js'), LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/, V = 1;
@@ -47,6 +47,6 @@ function create(o) {
     }
   }
   const again = () => { gen++; clearTimeout(timer); if (conn) { const c = conn; conn = null; c.close(); } bad = new Map(); scanAt = -1e15; tries = 0; if (!stopped) loop(gen); };
-  return { start() { stopped = false; again(); }, stop() { stopped = true; again(); say(false, ''); }, look: again, tell, get on() { return !!conn; } };
+  return { start() { stopped = false; again(); }, stop() { stopped = true; again(); say(false, ''); }, look: again, tell, send(m) { if (!conn) return false; conn.send(JSON.stringify(m)); return true; }, get on() { return !!conn; } };
 }
 module.exports = { create, sign, clean, newKey, same, V };

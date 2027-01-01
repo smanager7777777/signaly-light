@@ -20,5 +20,7 @@ windows/notice.js
 windows/wave.js
 windows/assist.js
 windows/shared.js
+windows/desk.js
+windows/desk-ai.js
 windows/web-ask.js
 windows/game.js

@@ -43,7 +43,7 @@
     const say = (text, x) => tell([text], x); let cur = null;
     // ответ звучит по мере счёта: первый кусок — сразу, остальные подходят, пока он звучит; музыка всё это время тише
     async function tell(list, x) {
-      list = notice.pick(list); if (!S || !list.length || (!cfg.voice && !(x && x.test))) return null; const my = ++seq, far = phone && cfg.out === 'pc', lamp = lampOf(x), log = { at: Date.now(), n: list[0].length, after: (x && x.after) || 0 }; let a = null; if (lamp) wake(); if (cur) cur.stop();
+      list = notice.pick(list); if (!S || !list.length || (!cfg.voice && !(x && (x.test || x.desk)))) return null; const my = ++seq, far = phone && cfg.out === 'pc', lamp = lampOf(x), log = { at: Date.now(), n: list[0].length, after: (x && x.after) || 0 }; let a = null; if (lamp) wake(); if (cur) cur.stop();
       try { a = await S.flow(list, Object.assign({}, far ? { here: true, gain: cfg.vol / 100 } : null, x && x.test ? { look: true, plain: !!x.plain || undefined } : null)); } catch (e) { if (my !== seq) return null; st.err = e.message || String(e); if (x && x.test) throw e; return null; } st.err = ''; log.got = Date.now() - log.at;
       await tail; if (my !== seq) { a.stop(); return null; } cur = a; note1(log, a); a.all.then(() => { if (a.err) st.err = a.err; });
       if (far) { on++; ear(true); clearTimeout(quiet); const t0 = Date.now() + 40; log.play = 40; if (a.env && light(lamp)) o.lamp.sound(a, () => Date.now() - t0, 'pc', lamp.id); a.done = a.all.then(() => new Promise((r) => { a.cut = r; setTimeout(r, Math.max(0, t0 + (a.sec || 0) * 1000 + 900 - Date.now())); })).then(() => { dim(lamp); if (!--on) ear(false); }); return a; }
