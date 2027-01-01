@@ -22,7 +22,7 @@ jobs:
         with: { node-version: 22 }
       - run: |
           npm i --no-save playwright@1 > /dev/null; node tools/build.mjs 0.0.2 > /dev/null; (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci > /dev/null 2>&1; node node_modules/electron/install.js)
-          node tests/web-diag.mjs windows/node_modules/electron/dist/electron.exe windows 6
+          node tests/web-dns.mjs; node tests/web-diag.mjs windows/node_modules/electron/dist/electron.exe windows 6
   service:
     if: ${{ !endsWith(github.ref_name, '-diag') }}
     runs-on: windows-latest
