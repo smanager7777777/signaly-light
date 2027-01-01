@@ -47,8 +47,8 @@ await page.click('#sndOn');
 await W(() => window.__pult.sndOn && window.__pult.player.scenario && window.__pult.player.scenario.zones.length === 2);
 const t0 = Date.now();
 // темп — медиана за последние 3 с: одно мгновенное значение на загруженной машине сборки прыгает на 2–3 удара
-await page.waitForTimeout(3000); const bpms = []; for (let i = 0; i < 15; i++) { await page.waitForTimeout(200); bpms.push(await page.evaluate(() => window.__pult.engine.detector.bpm)); }
-const bpm = bpms.sort((a, b) => a - b)[7];
+// темп на загруженном сервере подходит к верному медленнее (117,2 → 117,7 за три секунды) — ждать, пока дойдёт, но не дольше пятнадцати секунд; середина последних пятнадцати замеров
+await page.waitForTimeout(3000); let bpms = [], bpm = 0; for (let i = 0; i < 75; i++) { await page.waitForTimeout(200); bpms = bpms.concat(await page.evaluate(() => window.__pult.engine.detector.bpm)).slice(-15); bpm = bpms.slice().sort((a, b) => a - b)[bpms.length >> 1]; if (bpms.length === 15 && Math.abs(bpm - 120) <= 2) break; }
 const r = await page.evaluate(() => {
   const L = window.__mockFetch.log.filter((x) => x.method === 'WS' && x.at > Date.now() - 5000);
   const bri = L.map((x) => (x.body.seg && x.body.seg[0] && x.body.seg[0].bri) || 0);

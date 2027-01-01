@@ -32,7 +32,7 @@
   const mix = (a, c) => (a ? Object.assign({}, c, { on: a.answer === 'chat' || a.answer === 'both', simple: a.answer !== 'chat', self: a.light, char: a.char, own: a.own, from: a.from, to: a.to }) : c);
   const does = (a) => [a.kind === 'game' ? 'говорит с игроками' : a.light ? 'меняет свет и музыку' : 'свет не трогает', ANSWER[a.answer][1], a.web ? 'ходит в интернет' : '', a.mem === 'own' ? 'своя память' : a.mem === 'none' ? 'без памяти' : ''].filter(Boolean).join(', ');
   // заготовки — по примерам автора
-  const START = [['light', 'Свет без слов', { name: 'Вспышка', answer: 'none', mem: 'none' }], ['simple', 'Коротко', { name: 'Помощник', answer: 'simple', mem: 'none' }], ['talk', 'Только беседа, без света', { name: 'Собеседник', light: false }], ['game', 'Для игры', { name: 'Оракул', kind: 'game' }]];
+  const START = [['light', 'Свет без слов', { name: 'Вспышка', answer: 'none', mem: 'none' }], ['simple', 'Коротко', { name: 'Помощник', answer: 'simple', mem: 'none' }], ['talk', 'Только беседа, без света', { name: 'Собеседник', light: false }], ['game', 'Для игры', { name: 'Оракул', kind: 'game', brain: 'best' }]];
 
   const Assist = { MAX, NAME, ANSWER, BRAIN, MEM, START, norm, one, hear, clash, mix, does, newId, okId };
   if (typeof module !== 'undefined' && module.exports) module.exports = Assist;
