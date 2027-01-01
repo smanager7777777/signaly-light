@@ -7,7 +7,8 @@
  * Новая просьба того же места отменяет прежнюю. Ответ сайта — данные: разбирается по известным полям, в приказы не превращается.
  */
 'use strict';
-const WebAsk = require('./web-ask.js'), HOSTS = new Set(['api.open-meteo.com', 'geocoding-api.open-meteo.com', 'ru.wikipedia.org']), UA = 'SvetLight/0.5 (https://github.com/smanager7777777/signaly-light)', MAX = 1.5e6, SRC = { weather: { name: 'Open-Meteo', url: 'https://open-meteo.com/' } };
+let WebAsk; try { WebAsk = require('./web-ask.js'); } catch (e) { WebAsk = require('../web-ask.js'); } // копию рядом кладёт сборка
+const HOSTS = new Set(['api.open-meteo.com', 'geocoding-api.open-meteo.com', 'ru.wikipedia.org']), UA = 'SvetLight/0.5 (https://github.com/smanager7777777/signaly-light)', MAX = 1.5e6, SRC = { weather: { name: 'Open-Meteo', url: 'https://open-meteo.com/' } };
 const OFF = 'Интернет выключен. Включить его можно в настройках голоса: «Интернет по просьбе».';
 function create(o) {
   const wait = o.wait || 9000, runs = new Map(), jobs = new Map(), geo = new Map(); let n = 0;
