@@ -10,7 +10,21 @@ env:
   LC_ALL: C.UTF-8
   LLAMA: https://github.com/ggml-org/llama.cpp/releases/download/b13700/llama-b13700-bin
 jobs:
+  # почему соединение программы медлит — ветка web-…-diag
+  diag:
+    if: endsWith(github.ref_name, '-diag')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          npm i --no-save playwright@1 > /dev/null; node tools/build.mjs 0.0.2 > /dev/null; (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci > /dev/null 2>&1; node node_modules/electron/install.js)
+          node tests/web-diag.mjs windows/node_modules/electron/dist/electron.exe windows 6
   service:
+    if: ${{ !endsWith(github.ref_name, '-diag') }}
     runs-on: windows-latest
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
@@ -24,6 +38,7 @@ jobs:
           npm i --no-save playwright@1 > /dev/null; node tools/build.mjs 0.0.2 > /dev/null; (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci > /dev/null 2>&1; node node_modules/electron/install.js)
           node tests/web-real.mjs app windows/node_modules/electron/dist/electron.exe windows
   model:
+    if: ${{ !endsWith(github.ref_name, '-diag') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
