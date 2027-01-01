@@ -1,5 +1,5 @@
 # Беседа: языковые модели на всех фразах (Свет-16) — только по ветке chat-*; в релизы не входит. Итог — в журналах (строки ИТОГ и REPLY).
-# chat-NN-имя — только эти модели (несколько — через «_»).
+# chat-NNigra-имя — ассистент на игре (tests/desk-models.mjs). chat-NN-имя — только эти модели (несколько — через «_»).
 name: chat
 on:
   push:
@@ -39,4 +39,5 @@ jobs:
           mkdir -p /tmp/l /tmp/m; curl -sSfL "$LLAMA-ubuntu-x64.tar.gz" | tar -xz -C /tmp/l
           F=$(curl -sSfL "https://huggingface.co/api/models/$2/tree/main?recursive=true" | python3 -c "import json,re,sys; l=[x['path'] for x in json.load(sys.stdin) if x['path'].endswith('.gguf')]; print(l, file=sys.stderr); print(next(iter([p for q in sys.argv[1].split('|') for p in l if q.lower() in p.lower() and 'mmproj' not in p and 'mtp' not in p.lower()]), ''))" "$3")
           echo "$2 / $F"; curl -sSfL --retry 3 -o "/tmp/m/$(basename "$F")" "https://huggingface.co/$2/resolve/main/$F"; ls -l /tmp/m; sha256sum /tmp/m/*
-          SVET_LLM_LOG=/tmp/llm.log node tests/chat-models.mjs "$(dirname "$(find /tmp/l -name llama-server | head -1)")" "/tmp/m/$(basename "$F")" 4
+          case "$GITHUB_REF_NAME" in chat-*igra*) T=desk-models;; *) T=chat-models;; esac
+          SVET_LLM_LOG=/tmp/llm.log node tests/$T.mjs "$(dirname "$(find /tmp/l -name llama-server | head -1)")" "/tmp/m/$(basename "$F")" 4
