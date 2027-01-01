@@ -231,7 +231,7 @@ const ChatAi = require('./chat-ai.js'), WebAsk = require('./web-ask.js'), Memory
 const fastChat = () => !!conf().fast, canPick = () => !!ggufOf('beseda') && !!ggufOf('golos-noutbuk');
 const llm = require('./llm.js').create({ bin: () => UNPACK('llama'), work: () => path.join(app.getPath('userData'), 'llm'), ctx: 6144, models: (busy) => (busy || fastChat() ? ['golos-noutbuk'] : ['beseda', 'golos-noutbuk']).map(ggufOf).concat((busy || fastChat()) && !ggufOf('golos-noutbuk') ? ggufOf('beseda') : ''), off: aiOff, mark: aiMark, idle: () => power.idle(), busy: () => !!AI.mode && !!AI.mode.gpu && [...AI.wait.values()].some((q) => q.what === 'run'), heads: { light: () => TalkAi.body('Привет', {}), chat: () => ChatAi.head(conf().chat), web: () => WebAsk.head(conf().chat) } });
 // ---------- интернет по просьбе (web.js): своё соединение без куки и кэша; выключатель и город — в настройках программы, одни на ноутбук и телефон ----------
-// каждая попытка — своим соединением: по настройкам Windows, напрямую и ещё раз так же (web.js говорит, какая по счёту)
+// соединений до шести, по очереди: по настройкам Windows и напрямую (каким идти, решает web.js)
 const webSes = {}, webVia = (k) => webSes[k] || (webSes[k] = (async () => { const s = session.fromPartition('svet-web-' + k, { cache: false }); await s.setProxy({ mode: k % 2 ? 'direct' : 'system' }); return s; })());
 const web = require('./web.js').create({ conf: () => conf().web, setConf: (x) => setConf('web', x), changed: () => tellSay({ ev: 'web' }),
   async get(url, x, k) {

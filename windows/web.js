@@ -1,7 +1,7 @@
 /*
  * web.js — выход в интернет по просьбе (С-193, С-226…): единственное место программы, которое ходит наружу. Ходит, только когда об этом прямо попросили и включён общий выключатель.
  * Адресов три, и других не бывает: прогноз и города — Open-Meteo (без ключа, некоммерческое использование, CC BY 4.0), поиск — русская Википедия (CC BY-SA). Наружу уходит только город или сам вопрос: ни имени, ни памяти, ни разговора.
- * create({get(адрес, {signal, headers}, какая попытка) → ответ как у fetch, conf() → {on, city}, setConf(x), llm: {has(), ask(тело, мс, руль) → {r}} | null, changed(), now}) →
+ * create({get(адрес, {signal, headers}, каким соединением: 0…5) → ответ как у fetch, conf() → {on, city}, setConf(x), llm: {has(), ask(тело, мс, руль) → {r}} | null, changed(), now}) →
  *   {run(просьба, кто) — одна дверь для окна и телефона: {cmd: 'info'} → {on, city}; {cmd: 'set', on | city}; {cmd: 'ask', q — приказ web-ask.js, cfg — длина и характер} → {say, src: {name, url}, …} | {bad, need};
  *     {cmd: 'start', q, cfg} → {job}, {cmd: 'got', job} → {wait} | ответ — для телефона: пока ноутбук ищет, связь свободна для других фраз; {cmd: 'stop'}}, quiet() — уступить модель: пришла фраза о свете или беседа}
  * Новая просьба того же места отменяет прежнюю. Ответ сайта — данные: разбирается по известным полям, в приказы не превращается.
@@ -11,20 +11,20 @@ let WebAsk; try { WebAsk = require('./web-ask.js'); } catch (e) { WebAsk = requi
 const HOSTS = new Set(['api.open-meteo.com', 'geocoding-api.open-meteo.com', 'ru.wikipedia.org']), UA = 'SvetLight/0.5 (https://github.com/smanager7777777/signaly-light)', MAX = 1.5e6, SRC = { weather: { name: 'Open-Meteo', url: 'https://open-meteo.com/' } };
 const OFF = 'Интернет выключен. Включить его можно в настройках голоса: «Интернет по просьбе».';
 function create(o) {
-  const wait = o.wait || 10000, runs = new Map(), jobs = new Map(), geo = new Map(); let n = 0;
+  const wait = o.wait || 11000, runs = new Map(), jobs = new Map(), geo = new Map(); let n = 0;
   const conf = () => { const c = o.conf() || {}, p = c.city; return { on: c.on === true, city: p && typeof p.name === 'string' && p.name ? p : null }; }, put = (x) => { o.setConf(Object.assign(conf(), x)); if (o.changed) o.changed(); return info(); }, info = () => { const c = conf(); return { on: c.on, city: c.city ? c.city.name : '', country: (c.city && c.city.country) || '', known: !!(c.city && c.city.lat != null) }; };
   const fail = (t) => Object.assign(new Error(t), { told: true });
   // одна попытка: ответ целиком, не длиннее предела
   async function once(url, signal, k) {
     const r = await o.get(url, { signal, headers: { 'User-Agent': UA, Accept: 'application/json' } }, k), rd = r.body && r.body.getReader(), d = new TextDecoder(); let t = ''; if (rd) for (let n1 = 0; ;) { const x = await rd.read(); if (x.done) break; n1 += x.value.length; if (n1 > MAX) return { status: r.status, text: null }; t += d.decode(x.value, { stream: true }); } return { status: r.status, text: t + d.decode() };
   }
-  // соединение со службой иногда молчит секунд десять, а соседнее отвечает сразу (Свет-23: примерно каждое третье новое с сервера сборки). Поэтому: нет ответа — ещё попытка новым соединением, берётся первая ответившая
-  const STEPS = [0, 1500, 3500, 6000].map((v) => v * wait / 10000);
+  // соединение со службой иногда молчит секунд десять, а соседнее отвечает сразу (Свет-23: с сервера сборки — каждое второе-третье новое, случайно). Поэтому: нет ответа — ещё попытка новым соединением, берётся первая ответившая; следующий вопрос начинает с того, что ответило в прошлый раз
+  const STEPS = [0, 1200, 2400, 3700, 5200, 7000].map((v) => v * wait / 11000), good = new Map();
   function load(url, who, ctl) {
     const u = new URL(url); if (u.protocol !== 'https:' || !HOSTS.has(u.hostname)) return Promise.reject(new Error('чужой адрес')); if (!conf().on) return Promise.reject(fail(OFF)); if (ctl.signal.aborted) return Promise.reject(fail('отменено'));
     return new Promise((res, rej) => {
       const all = [], tms = []; let live = 0, next = 0, done = false; const end = (f, v) => { if (done) return; done = true; tms.forEach(clearTimeout); ctl.signal.removeEventListener('abort', cut); all.forEach((c) => c.abort()); f(v); }, cut = () => end(rej, fail('отменено')); ctl.signal.addEventListener('abort', cut);
-      const go = () => { if (done || next >= STEPS.length) return; const k = next++, c = new AbortController(); all.push(c); live++; once(u.href, c.signal, k).then((r) => {
+      const go = () => { if (done || next >= STEPS.length) return; const k = next++, c = new AbortController(); all.push(c); live++; const via = ((good.get(u.hostname) || 0) + k) % STEPS.length; once(u.href, c.signal, via).then((r) => { if (!done) good.set(u.hostname, via);
         if (r.status === 429) return end(rej, fail(who + ' просит подождать: слишком много вопросов подряд.')); if (r.status !== 200) return end(rej, fail(who + ' сейчас не отвечает. Попробуйте позже.')); let j; try { if (r.text == null) throw new Error('длинно'); j = JSON.parse(r.text); } catch (e) { return end(rej, fail(who + ' прислала непонятный ответ. Попробуйте позже.')); } end(res, j);
       }, () => { live--; if (done) return; if (next < STEPS.length) go(); else if (!live) end(rej, fail('Не получилось выйти в интернет. Проверьте, есть ли он на ноутбуке.')); }); };
       STEPS.forEach((ms, k) => { if (!k) go(); else tms.push(setTimeout(() => { if (next <= k) go(); }, ms)); }); tms.push(setTimeout(() => end(rej, fail(who + ' не ответила вовремя. Попробуйте ещё раз чуть позже.')), wait));
