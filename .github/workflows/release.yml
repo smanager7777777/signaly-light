@@ -23,7 +23,7 @@ jobs:
         run: node tools/check.mjs
       - name: Модули на заглушке
         run: |
-          for t in unit core plug audio app net colors music modelpack ai-gpu talk chat notice spend power-rules web-ask web llm link ledbar say voicelight parts strips assist game; do node tests/$t.js; done
+          for t in unit core plug audio app net colors music modelpack ai-gpu talk chat notice spend power-rules web-ask web llm link ledbar say voicelight parts strips assist desk game; do node tests/$t.js; done
           javac -d /tmp/ps android/native/app/src/main/java/com/signaly/svet/PackServer.java tests/java/PackServerTest.java && java -cp /tmp/ps PackServerTest
           javac -d /tmp/ml tests/java/stub/org/json/JSONObject.java android/native/app/src/main/java/com/signaly/svet/{VoiceLink,MusicLink,GameLink}.java tests/java/com/signaly/svet/{MusicLinkRun,GameLinkRun}.java && node tests/link.js /tmp/ml && node tests/game-net.js && node tests/game-net.js /tmp/ml # та же проверка с дверью приложения
       - name: Сборка страниц

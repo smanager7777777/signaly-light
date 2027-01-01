@@ -11,7 +11,7 @@
  */
 (function (root) {
   'use strict';
-  const MAX = 3000, LEN = 200, BEST = 120, ROOM = 3600; // записей; знаков в записи; знаков памяти в подсказке — остальное находится по словам фразы
+  const MAX = 3000, LEN = 200, BEST = 120, ROOM = 3600, GAME = 6500; // записей; знаков в записи; знаков памяти в подсказке (у ассистента на игре — GAME: разговоры у него короче) — остальное находится по словам фразы
   const tidy = (t) => { const s = String(t == null ? '' : t).replace(/[\u0000-\u001f<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LEN); return s.charAt(0).toUpperCase() + s.slice(1); };
   const STOP = new Set('и в во на с со к ко о об у за по до от из не ни но а что как это эта этот я мне меня мой моя мое мои мы нас нам она ее ей он его ему их они ты тебе тебя мной зовут есть был была были быть же ли бы очень'.split(' '));
   // основа слова: без окончания — «кота», «коту», «котом» → «кот»
@@ -46,6 +46,6 @@
   }
   // запись опирается на сказанное? Модель иногда «вспоминает» людей из примеров подсказки
   const based = (text, said) => { const k = key(text), s = key((Array.isArray(said) ? said : [said]).join(' ')); return k.some((x) => s.some((y) => eq(x, y))); };
-  const id = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), Memory = { blank, norm, apply, find, best, pick, based, id, tidy, alike, MAX, LEN, BEST, ROOM };
+  const id = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), Memory = { blank, norm, apply, find, best, pick, based, id, tidy, alike, MAX, LEN, BEST, ROOM, GAME };
   if (typeof module !== 'undefined' && module.exports) module.exports = Memory; else root.Memory = Memory;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
