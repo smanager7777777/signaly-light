@@ -64,6 +64,8 @@
       "memory.js",
       "notice.js",
       "wave.js",
+      "assist.js",
+      "shared.js",
       "mem-file.js",
       "analyze.js",
       "score.js",

@@ -18,5 +18,7 @@ windows/chat-ai.js
 windows/memory.js
 windows/notice.js
 windows/wave.js
+windows/assist.js
+windows/shared.js
 windows/web-ask.js
 windows/game.js

@@ -1833,6 +1833,7 @@
   $('emBri').value = LS.get('emBri', 80);
   const renderEm = () => { $('emBriVal').textContent = $('emBri').value + '%'; };
   renderEm();
+  window.addEventListener('storage', (e) => { if (e.key === 'signaly-light.emColor') $('emColor').value = LS.get('emColor', '#ffdbba'); if (e.key === 'signaly-light.emBri') { $('emBri').value = LS.get('emBri', 80); renderEm(); } }); // поменяли на телефоне или ноутбуке (shared.js)
   $('emColor').addEventListener('input', () => LS.set('emColor', $('emColor').value));
   $('emBri').addEventListener('input', () => { renderEm(); LS.set('emBri', +$('emBri').value); });
 
