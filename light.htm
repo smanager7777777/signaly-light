@@ -21,7 +21,7 @@
   html.phone { --in: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px)); --sat: max(8px, var(--in), min(calc(var(--in) * 99), calc(var(--in) / 2 + 15px))); overscroll-behavior: none; scroll-padding: calc(84px + var(--sat)) 0 calc(12px + var(--sab)); }
   #ledbar { position: fixed; top: 0; left: 0; width: 100%; height: var(--sat); z-index: 90; pointer-events: none; }
   /* поверх пульта открыто окно — пульт под ним стоит на месте */
-  html.phone:has(#edFrame), html.phone:has(#musFrame:not([style*="none"]):not([style*="hidden"])), html.phone:has(.cpk-w), html.phone:has(#lockOv.on) { overflow: hidden; }
+  html.phone:has(#edFrame), html.phone:has(#gameFrame), html.phone:has(#musFrame:not([style*="none"]):not([style*="hidden"])), html.phone:has(.cpk-w), html.phone:has(#lockOv.on) { overflow: hidden; }
   h1 { font-size: 20px; margin: 4px 0 12px; display: flex; align-items: center; gap: 10px; }
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; margin-bottom: 12px; }
@@ -173,7 +173,7 @@
   html.app:not(.manualip) .manual, html.app .web { display: none !important; }
   #scnSnd button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #bakWarn { color: var(--acc); }
-  #edFrame, #musFrame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 40; background: var(--bg); }
+  #edFrame, #musFrame, #gameFrame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 40; background: var(--bg); }
   #ver { display: inline-block; padding: 10px 4px; user-select: none; -webkit-user-select: none; }
   /* ночной режим: всё в тусклом красном — глаза не слепнут в тёмном зале */
   html.night { filter: brightness(.55) sepia(1) saturate(5) hue-rotate(-50deg); background: #000; }
@@ -257,6 +257,7 @@
 <section class="card" id="musCard">
   <h2>Музыка</h2>
   <div class="row" style="align-items:stretch"><button id="musBtn" class="main" style="flex:1;min-width:0;min-height:56px">♫ Музыка света</button><button id="voiceBtn" class="main" style="flex:none;min-width:64px" aria-label="Голос: сказать, какой сделать свет" title="Сказать, какой сделать свет"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="display:block;margin:auto"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
+  <button id="gameBtn" style="display:none;width:100%;min-height:56px;margin-top:8px">Игра</button>
   <div class="hint" id="musMsg">Программа сама разбирает трек на инструменты и ноты, и каждый светодиод живёт под них.</div>
 </section>
 
@@ -494,6 +495,7 @@
 <script src="scene.js"></script>
 <script src="render.js"></script>
 <script src="player.js"></script>
+<script src="game-play.js"></script>
 <script src="library.js"></script>
 <script src="fleet.js"></script>
 <script src="plug.js"></script>
@@ -1110,9 +1112,9 @@
   function clientFor(key) { const d = mapOf(player.scenario)[key]; return d && d.online ? d.client : null; }
   // розетки сценария → розетки списка (С-29); сопоставление — при загрузке сценария
   const plugs = Plug.createPlugs({ store: { get: LS.get, set: LS.set }, fetch: Host.fetch });
-  let plugMap = {};
-  player.setSink(Player.createWledSink(clientFor, { plug: (key, on) => { const p = plugMap[key]; return p ? plugs.set(p, on).then((ok) => { if (!ok) throw new Error('розетка не ответила'); }) : null; } }));
-  player.setDim(Math.round(LS.get('scnDim', 100) * 255 / 100));
+  let plugMap = {}, gamePlay = null; // gamePlay — игровой режим (game-play.js): сценарии моментов играет пульт
+  player.setSink(Player.createWledSink(clientFor, { lor: () => (gamePlay && gamePlay.on ? 0 : null), plug: (key, on) => { const p = plugMap[key]; return p ? plugs.set(p, on).then((ok) => { if (!ok) throw new Error('розетка не ответила'); }) : null; } }));
+  let gameBri = 100; const setDim = () => player.setDim(Math.round(LS.get('scnDim', 100) * gameBri * 255 / 10000)); setDim();
   // нужные сценарию контроллеры опрашиваются и переподключаются, даже если не отмечены
   function markWant(s) {
     const need = new Set(Object.values(mapOf(s)).filter(Boolean));
@@ -1202,13 +1204,17 @@
     bindScnSound();
     return s;
   }
-  function startPlay(from) {
+  function startPlay(from, x) {
+    const no = !x && Host.game && Host.game.bar(); if (no) { scnMsg(no, true); return; }
+    if (!x) gameHold();
     if (!loadSel()) return;
     emergency = false;
     if (from) player.seek(from);
-    player.play();
-    scnMsg('Играет «' + player.scenario.name + '»');
+    player.play(x);
+    scnMsg((x ? 'Игра: «' : 'Играет «') + player.scenario.name + '»');
   }
+  // сценарий на пульте сменил человек — это перехват: игра ждёт «Вернуть игре»
+  function gameHold() { if (gamePlay && gamePlay.on) { gamePlay.lost(); Host.game.cmd('hold', 'Пульт').catch(() => {}); } }
   function jumpTo(t) {
     const st = player.state;
     if (st === 'stop' || st === 'end') { startPlay(t); return; }
@@ -1217,17 +1223,17 @@
   }
   $('scnPlay').onclick = () => {
     const st = player.state;
-    if (st === 'play') { player.pause(); scnMsg('Пауза: свет и эффекты остались как есть'); }
+    if (st === 'play') { gameHold(); player.pause(); scnMsg('Пауза: свет и эффекты остались как есть'); }
     else if (st === 'wait' || st === 'pause') { const was = emergency; emergency = false; player.next(); if (was) resyncAll(); scnMsg('Играет «' + player.scenario.name + '»'); }
     else startPlay(0);
     renderScn();
   };
-  $('scnStop').onclick = () => { player.stop(); scnMsg('Остановлено — свет остался как есть («Погасить всё» — погасить)'); renderScn(); };
+  $('scnStop').onclick = () => { gameHold(); player.stop(); scnMsg('Остановлено — свет остался как есть («Погасить всё» — погасить)'); renderScn(); };
   $('scnSel').onchange = () => { scnId = $('scnSel').value; LS.set('scnId', scnId); player.load(null); renderScn(); bindScnSound(); };
   $('scnDim').value = LS.get('scnDim', 100);
   function renderDim() { $('scnDimVal').textContent = $('scnDim').value + '%'; }
   renderDim();
-  $('scnDim').addEventListener('input', () => { renderDim(); LS.set('scnDim', +$('scnDim').value); player.setDim(Math.round(+$('scnDim').value * 255 / 100)); });
+  $('scnDim').addEventListener('input', () => { renderDim(); LS.set('scnDim', +$('scnDim').value); setDim(); });
   holdWhileDrag($('scnDim'));
   // библиотека: из памяти контроллера и из файлов
   function libClient() { const o = fleet.selOnline(); return (o[0] || fleet.online()[0] || {}).client || null; }
@@ -1583,7 +1589,8 @@
   // ---------- пакеты .svetpack (С-53, С-63) ----------
   if (Host.onScore) Host.onScore((key) => music.score(key).then((s) => (s ? Score.toText(s) : null))); // телефон просит разбор: может быть, он уже есть
   const music = MusicLib.createMusicLib({ colors: colorSets, store: { get: LS.get, set: LS.set }, media: Media.createStore({ db: 'svet-music' }), scores: Media.createStore({ db: 'svet-scores' }) });
-  const packs = Pack.createPacks({ music, lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => quick, set: (l) => { quick = normQuick(l); LS.set('quick', quick); renderQuick(); } } });
+  // настройки игры из пакета: участки, которые уже расставлены здесь, остаются
+  const packs = Pack.createPacks({ game: Host.game && Host.game.kind === 'pc' ? { get: () => { const v = Host.game.get(); return v && v.cfg; }, take: (cfg) => Host.game.cmd('pack', { cfg }) } : null, music, lib, media, plugs, fleet, app: 'Свет ' + Host.kind, quick: { get: () => quick, set: (l) => { quick = normQuick(l); LS.set('quick', quick); renderQuick(); } } });
   function packMsg(t, bad) { $('packMsg').textContent = t; $('packMsg').style.color = bad ? 'var(--bad)' : ''; }
   const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' МБ';
   const lackOf = (p) => (p.missing.length ? ' · без звука: ' + p.missing.join(', ') + ' (файл не открывали на этом устройстве)' : '');
@@ -1755,8 +1762,29 @@
   $('musBtn').onclick = openMusic;
   $('voiceBtn').onclick = () => { try { localStorage.setItem('signaly-light.voice.ask', String(Date.now())); } catch (e) { /* откроется без микрофона */ } openMusic(); if (Host.bus) Host.bus({ type: 'voice' }, 'pult'); }; // микрофон — на экране «Музыка» (voice.js)
   setInterval(() => { const l = fleet.selOnline().some((d) => d.client && d.client.info && d.client.info.live); $('musBtn').textContent = '♫ Музыка света' + (musicPlays() ? ' — играет' : ''); $('musMsg').textContent = l ? 'Сейчас лентой управляет музыка или речь помощника: цвет и эффекты пульта будут видны, когда они закончатся. Аварийные кнопки действуют сразу.' : 'Программа сама разбирает трек на инструменты и ноты, и каждый светодиод живёт под них.'; }, 1000);
+  // ---------- «Игра»: на компьютере — своё окно, на телефоне — пульт мастера поверх этого ----------
+  function openGame() {
+    if (Host.kind === 'windows') { Host.openPage('game'); return; }
+    if ($('gameFrame')) return; const f = el('iframe'); f.id = 'gameFrame'; f.src = 'game.htm' + location.search; document.body.appendChild(f);
+    window.__closeGame = () => { f.remove(); window.__closeGame = null; };
+  }
+  if (Host.game) {
+    $('gameBtn').style.display = ''; $('gameBtn').onclick = openGame;
+    const pc = Host.game.kind === 'pc'; let soon = 0;
+    if (pc) gamePlay = GamePlay.createGamePlay({
+      get: (id) => lib.get(id), say: (t) => { Host.game.cmd('note', { from: 'play', text: t }).catch(() => {}); }, dim: (v) => { gameBri = v; setDim(); }, stop: () => { player.stop(); renderScn(); },
+      start(id, at, soft) { if (!lib.get(id)) return false; scnId = id; player.load(null); startPlay(at, { soft }); renderScn(); return player.state === 'play'; },
+    });
+    Host.game.on((v) => {
+      if (pc && v) gamePlay.set(v.wish);
+      const m = v && v.moments.find((q) => q.key === v.key); $('gameBtn').textContent = !v ? (pc ? 'Игра' : 'Игра — ноутбук не найден') : !v.on ? 'Игра — выключена' : 'Игра' + (m ? ' · ' + m.name : '') + ' · ' + (v.alarm ? 'аварийный свет' : v.who === 'master' ? 'управляет мастер' : !v.mine && pc ? 'управляет «' + v.owner + '»' : 'управляет игра');
+      $('gameBtn').classList.toggle('cur', !!(v && v.on));
+    });
+    // свет под показателями считает «Музыка»: что послано контроллеру — ей сразу
+    if (pc) { const was = {}; setInterval(() => { if (!gamePlay.on) return; fleet.selOnline().forEach((d) => { const c = d.client; if (!c || !c.idle || !c.shown || was[d.ip] === c.shown) return; was[d.ip] = c.shown; const px = {}; (c.shown.seg || []).forEach((s) => { const p = s && c.pixels(s.id); if (p) px[s.id] = p; }); Host.bus({ type: 'shown', ip: d.ip, state: c.shown, at: c.stateAt, ms: c.shiftMs, px }, 'pult'); }); }, 80); }
+  }
   // начался другой показ: последняя команда выигрывает
-  Host.onBus((m) => { if (m && m.type === 'take') { if (player.state === 'play') { player.pause(); scnMsg('Лентой управляет «Музыка» — сценарий на паузе'); } if (sndOn) setSound(false); } }, 'pult');
+  Host.onBus((m) => { if (m && m.type === 'take') { if (gamePlay) gamePlay.lost(); if (player.state === 'play') { player.pause(); scnMsg('Лентой управляет «Музыка» — сценарий на паузе'); } if (sndOn) setSound(false); } }, 'pult');
   player.on((type) => { if (type === 'state' && player.state === 'play') Host.bus({ type: 'take' }, 'pult'); });
 
   // «назад» на телефоне: закрыть редактор; иначе — свернуть (не выходить: сценарий может играть)
@@ -1764,6 +1792,7 @@
     if (document.body.classList.contains('locked')) return true; // экран заблокирован на время показа
     if (ColorPick.back()) return true;
     const mf = $('musFrame'); if (mf && mf.style.display !== 'none' && mf.style.visibility !== 'hidden') { if (!(mf.contentWindow.__back && mf.contentWindow.__back())) window.__closeMusic(); return true; }
+    const gf = $('gameFrame'); if (gf) { if (!(gf.contentWindow.__back && gf.contentWindow.__back())) window.__closeGame(); return true; }
     const f = $('edFrame');
     if (f) { if (!(f.contentWindow.__back && f.contentWindow.__back())) window.__closeEditor(); return true; }
     return false;
@@ -1774,7 +1803,7 @@
   async function blast(kind) {
     if (player.state === 'play' || player.state === 'wait') player.pause();
     if (finder) finder.stop(); // перебор адресов не занимает сеть, пока идёт аварийная команда
-    emergency = true; Host.bus({ type: 'stop' }, 'pult');
+    emergency = true; Host.bus({ type: 'stop', kind: kind === 'on' ? 'light' : 'dark' }, 'pult'); if (Host.game && Host.game.kind === 'phone') Host.game.cmd('alarm', kind === 'on' ? 'light' : 'dark', '*').catch(() => {});
     const bri = Math.max(1, Math.round(+$('emBri').value * 255 / 100));
     const body = kind === 'on' ? (d, c) => Fleet.emergencyBody(c, emRgb(), bri) : (d, c) => Fleet.blackoutBody(c);
     renderScn();
@@ -1837,7 +1866,7 @@
   function startScenarios() {
     scnReady = true;
     renderScn();
-    window.__pult = { track, media, packs, finder, openBytes, player, lib, fleet, plugs, react, get engine() { return engine; }, get sndOn() { return sndOn; }, get delays() { return delays; } };
+    window.__pult = { blast, get gamePlay() { return gamePlay; }, track, media, packs, finder, openBytes, player, lib, fleet, plugs, react, get engine() { return engine; }, get sndOn() { return sndOn; }, get delays() { return delays; } };
   }
 
   // ---------- старт ----------

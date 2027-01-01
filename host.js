@@ -130,6 +130,15 @@
     // сообщения между пультом, редактором и «Музыкой»: {type: 'stop' (аварийная кнопка), 'take' (начался другой показ), 'music' (изменились наборы)}
     bus(msg, from) { busSubs.slice().forEach((s) => { if (s.who !== from) { try { s.fn(msg); } catch (e) { /* чужая ошибка */ } } }); if (el && el.bus) el.bus(msg); else if (chan) chan.postMessage(msg); },
     onBus(fn, who) { busSubs.push({ fn, who }); },
+    // игровой режим: на компьютере — мозг программы (windows/game-host.js), на телефоне — пульт мастера: ноутбуки подключаются сами (GameLink.java), в браузере — нет
+    //   {kind, get() → состояние (game.js, view) | null, pcs() → [{id, name, st}], on(fn), cmd(имя, значение, id ноутбука — на телефоне; '*' — всем) → Promise, bar() → почему лентой сейчас нельзя управлять отсюда}
+    game: el && el.game ? (() => { let v = null; const subs = []; el.onGame((x) => { v = x; subs.slice().forEach((f) => f(v)); }); const g = { kind: 'pc', get: () => v, pcs: () => [], on(f) { subs.push(f); if (v) f(v); return () => { subs.splice(subs.indexOf(f), 1); }; }, cmd: async (c, a) => el.game(c, a), bar: () => (v && v.bar) || '' }; el.game('get').then((x) => { if (!v) { v = x; subs.slice().forEach((f) => f(v)); } }).catch(() => {}); return g; })()
+      : cap ? (() => {
+        let l = [], going = false; const subs = [], take = (r) => { l = ((r && r.list) || []).map((t) => { const i = t.indexOf('\t'); try { const st = JSON.parse(t.slice(i + 1)); return { id: t.slice(0, i), name: st.name, st }; } catch (e) { return null; } }).filter(Boolean); subs.slice().forEach((f) => f(g.get())); }, ask = async () => { try { take(await P.game({ cmd: 'list' })); } catch (e) { /* ноутбуков не видно */ } };
+        const best = () => l.find((x) => x.st.on && x.st.mine) || l.find((x) => x.st.on) || l[0] || null;
+        const g = { kind: 'phone', get: () => (best() || { st: null }).st, pcs: () => l, on(f) { if (!going) { going = true; P.addListener('game', ask); setInterval(ask, 4000); ask(); } subs.push(f); f(g.get()); return () => { subs.splice(subs.indexOf(f), 1); }; }, bar() { const b = best(); return b && b.st.on && b.st.mine ? 'Светом игры управляет ноутбук «' + b.name + '». Пульт мастера — кнопка «Игра».' : ''; },
+          cmd: async (c, a, id) => { /* async: сбой моста — отказ обещания, а не ошибка посреди аварийной кнопки */ const b = best(), to = id === '*' ? '' : id || (b && b.id); if (to == null) return Promise.reject(new Error('Ноутбук с программой «Свет» не найден')); return P.game({ cmd: 'send', id: to, q: JSON.stringify({ cmd: c, a }) }).then((r) => { take(r); if (!r.ok && id !== '*') throw new Error('Ноутбук не на связи'); return true; }); } }; return g;
+      })() : null,
     // редактор: Windows — отдельное окно; Android — поверх пульта (сценарий не прерывается)
     openPage(page) { if (el) el.open(page); },
   };

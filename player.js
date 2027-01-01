@@ -9,7 +9,7 @@
  * но не чаще liveMinMs на зону; очередь модуля wled.js склеивает команды («последняя выигрывает»).
  *
  * Выход — «сток» (sink): {prepare(dev, zones), looks(dev, [{zone, look, tt}]), live(dev, zone, bri, rgb?),
- * master(dev, bri, tt), blackout(dev), plug(key, on)} — plug: умные розетки сценария (v2, С-29). createWledSink(resolve) — сток на контроллеры WLED;
+ * master(dev, bri, tt), blackout(dev), plug(key, on)} — plug: умные розетки сценария (v2, С-29). createWledSink(resolve, {plug, lor}) — сток на контроллеры WLED (lor() — запрещать ли чужой живой поток: 0 — нет, null — как обычно);
  * для проверок подходит любой объект с теми же методами.
  */
 (function (root) {
@@ -30,7 +30,7 @@
     let scn = null, state = 'stop', t0 = 0, pos = 0, lastT = 0, timer = null, dim = 255;
     let passed = -1; // метки до этого момента уже пройдены (nudge назад не останавливает на них второй раз)
     let sent = {}, sentLive = {}, sentMaster = {}, prepared = {}, sentPlug = {};
-    let liveSource = null;
+    let liveSource = null, soft = 0; // soft — первый свет сценария приходит не быстрее, чем за столько мс (игровой режим: сцены перетекают)
     const listeners = [];
     const emit = (type, data) => listeners.slice().forEach((fn) => { try { fn(type, data); } catch (e) { /* чужая ошибка */ } });
     const devKeys = () => (scn ? scn.devices.map((d) => d.key) : []);
@@ -62,7 +62,7 @@
         const L = Scene.lookAt(scn, z.id, t);
         const s = sent[z.id];
         if (!s || s.k !== L.k) {
-          const tt = L.kf ? Math.max(0, L.kf.fade - (t - L.kf.t)) : 0;
+          const tt = Math.max(soft, L.kf ? Math.max(0, L.kf.fade - (t - L.kf.t)) : 0);
           (byDev[z.dev] = byDev[z.dev] || []).push({ zone: z, look: L.look, tt });
           sent[z.id] = { k: L.k };
           sentLive[z.id] = { sig: String(L.look.fx === 'off' ? 0 : L.look.bri), at: -1e15 };
@@ -100,7 +100,7 @@
         const target = Math.round(((k >= 0 ? arr[k].bri : 255) * dim) / 255);
         const key = k + ':' + target;
         if (sentMaster[dev] !== key) {
-          const tt = k >= 0 && sentMaster[dev] != null ? Math.max(0, arr[k].fade - (t - arr[k].t)) : 0;
+          const tt = Math.max(soft, k >= 0 && sentMaster[dev] != null ? Math.max(0, arr[k].fade - (t - arr[k].t)) : 0);
           call('master', dev, target, tt);
           sentMaster[dev] = key;
         }
@@ -158,7 +158,7 @@
           tick();
         } else { state = 'stop'; pos = 0; lastT = 0; stopTimer(); sent = {}; sentLive = {}; sentMaster = {}; sentPlug = {}; liveAt = {}; prepared = {}; emit('state', state); }
       },
-      play() {
+      play(x) {
         if (!scn || state === 'play') return;
         if (state === 'stop' || state === 'end') {
           if (state === 'end') pos = 0;
@@ -167,7 +167,7 @@
           lastT = pos - 1;
         } else lastT = pos;
         t0 = now() - pos; state = 'play';
-        startTimer(); emit('state', state); tick();
+        startTimer(); emit('state', state); soft = (x && x.soft) || 0; try { tick(); } finally { soft = 0; }
       },
       pause() {
         if (state !== 'play') return;
@@ -249,7 +249,7 @@
         zones.forEach((z, i) => { segOf[z.id] = i; });
         if (!c) return null;
         // на ленте чужой живой поток (музыка с другого устройства) — последняя команда выигрывает
-        return c.layout(zones.map((z) => ({ start: z.start, stop: z.stop, fields: { n: String(z.name || '').slice(0, 32) } })), c.info && c.info.live ? { lor: 1 } : undefined);
+        return c.layout(zones.map((z) => ({ start: z.start, stop: z.stop, fields: { n: String(z.name || '').slice(0, 32) } })), o.lor && o.lor() != null ? { lor: o.lor() } : c.info && c.info.live ? { lor: 1 } : undefined);
       },
       looks(dev, list) {
         const c = resolve(dev);

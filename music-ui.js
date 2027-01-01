@@ -27,7 +27,8 @@
     if (MOCK) { const f = WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }); fleet.setFetch(f); root.__mockFetch = f; udp = /[?&]noudp\b/.test(location.search) ? null : f.udp; }
     const show = MusicPlay.createShow({ fleet, udp });
     // слои поверх света (overlay.js): играет «Музыка» — кладёт их она, иначе — отдельный вывод поверх цвета, эффекта или сценария
-    const layers = Overlay.createLayers(), over = Overlay.createOver({ fleet, udp, show, layers, calm: () => !!LS.get('lamp.calm', false), steady: () => !!parts && parts.running, halt: (why) => { if (parts) parts.stop(why, true); }, peer: (ip) => { try { const p = root.parent !== root && root.parent.__pult, d = p && p.fleet.get(ip); return d && d.client; } catch (e) { return null; } } }); show.over(layers);
+    const layers = Overlay.createLayers(), over = Overlay.createOver({ fleet, udp, show, layers, calm: () => !!LS.get('lamp.calm', false), steady: () => (!!parts && parts.running) || game.on(), again: () => (game.on() ? 500 : 4000), bar: () => game.bar(), halt: (why) => { if (parts) parts.stop(why, true); game.halt(why); }, peer: (ip) => { const w = game.peer(ip); if (w) return w; try { const p = root.parent !== root && root.parent.__pult, d = p && p.fleet.get(ip); return d && d.client; } catch (e) { return null; } } }); show.over(layers);
+    const game = root.GameLayer.install({ host: Host.game, bus: (f) => Host.onBus(f, 'game'), layers, over: () => over, busy: () => show.wanted, fleet }); // игровой режим: показатели и сбои поверх света главы
     const UI = Object.assign({ vol: 80, auto: true, xfade: true, sec: 'play', tab: 'tune', stripMode: 'same', strips: [], offs: {} }, LS.get('music.ui', {}));
     const saveUI = () => LS.set('music.ui', UI);
     // раздел (С-106): play — играть, light — свет, tracks — треки; tab — вкладка внутри «Света»
@@ -538,7 +539,7 @@
       $('dot').className = 'dot ' + (n ? 'ok' : fleet.selected().length ? '' : 'none'); $('devs').textContent = n ? fleet.selOnline().map((d) => fleet.name(d) + ' (' + ((d.client && d.client.count) || '?') + ')').join(', ') : fleet.selected().length ? 'нет связи с контроллером' : 'контроллер не найден';
       if (on && st.length) msg(st.map((s) => (s.via === 'udp' ? 'Каждый светодиод отдельно, ' + Math.round(s.fps) + ' кадров/с' : s.via === 'ws' ? 'Запасной канал (кусками ленты)' + (s.why ? ': ' + s.why : '') : 'Подключаю…')).join(' · ') + (off() ? ' · сдвиг ' + off() + ' мс' : '') + parts.brief()); else if (on && !n) msg('Свет включится, как только контроллер появится в сети'); else if (!on && !$('msg').classList.contains('bad')) msg(!n && NARROW.matches ? 'Свет: ' + $('devs').textContent : ''); // на телефоне наверху — только точка
     }
-    function light(v, x) { tail = null; if (v) { Host.bus({ type: 'take' }, 'music'); } show.light(v, x); UI.light = !!v; saveUI(); if (v) parts.lit(); else parts.stop('свет на ленту выключен'); renderLight(); awake(); }
+    function light(v, x) { const no = v && game.bar(); if (no) { tip(no, true); v = false; } tail = null; if (v) { Host.bus({ type: 'take' }, 'music'); } show.light(v, x); UI.light = !!v; saveUI(); if (v) parts.lit(); else parts.stop('свет на ленту выключен'); renderLight(); awake(); }
     $('lightOn').onclick = $('miniLight').onclick = () => light(!show.wanted);
     show.on((t, d) => { if (t === 'override') { parts.stop('управление взяло другое устройство', true); UI.light = false; saveUI(); tip('На «' + fleet.name(d) + '» управление взяло другое устройство (аварийная кнопка или показ) — музыка света остановлена', true); renderLight(); awake(); } else renderLight(); });
     Host.onBus((m) => { if (!m) return; if (m.type === 'voice') { LS.set('voice.ask', 0); if (voice) voice.press(); return; } if (m.type === 'stop') { noLamp(false); setTimeout(() => over.mark(), 700); } if (m.type === 'take') parts.stop('на пульте начался показ'); if (m.type === 'stop' || m.type === 'take') { if (show.wanted) { light(false, { quiet: m.type === 'stop' }); tip(m.type === 'stop' ? 'Нажата аварийная кнопка — музыка света остановлена' : 'На пульте начался показ — музыка света остановлена'); } } }, 'music');
@@ -546,7 +547,7 @@
     const noLamp = (calm) => { parts.stop(calm ? 'свет погашен' : 'нажата аварийная кнопка', true); over.kill(); over.alarm.reset(); LS.set('lamp.calm', calm); };
     async function blast(kind, calm) {
       noLamp(!!calm);
-      if (finder) finder.stop(); light(false, { quiet: true }); Host.bus({ type: 'stop' }, 'music'); const rgb = Wled.hexToRgb ? Wled.hexToRgb(LS.get('emColor', '#ffdbba')) : [255, 219, 186], bri = Math.max(1, Math.round(+LS.get('emBri', 80) * 255 / 100));
+      if (finder) finder.stop(); light(false, { quiet: true }); Host.bus({ type: 'stop', kind: kind === 'on' ? 'light' : 'dark' }, 'music'); if (Host.game && Host.game.kind === 'phone') Host.game.cmd('alarm', kind === 'on' ? 'light' : 'dark', '*').catch(() => {}); const rgb = root.Scene.rgb(LS.get('emColor', '#ffdbba')), bri = Math.max(1, Math.round(+LS.get('emBri', 80) * 255 / 100));
       const r = await fleet.broadcast(kind === 'on' ? (d, c) => Fleet.emergencyBody(c, rgb || [255, 219, 186], bri) : (d, c) => Fleet.blackoutBody(c), { tries: 20, retry: 1500 }); over.mark(); const bad = r.filter((x) => !x.ok).length; tip((kind === 'on' ? 'Аварийный свет включён' : 'Всё погашено') + (bad ? ', но ' + bad + ' контроллер не ответил' : ''), !!bad);
     }
     $('emOn').onclick = () => blast('on'); $('emOff').onclick = () => blast('off');
@@ -708,7 +709,7 @@
       started = true; renderAi(); if (ai) ai.ready.then(() => { renderAi(); renderInfo(); }).catch(() => {}); if (ai && models) { models.on(renderAi); models.refresh(); }
       const last = LS.get('music.last', ''); if (lib.track(last)) await open(last, false); else if (lib.tracks[0]) await open(lib.tracks[0].key, false);
       if (voice && Date.now() - LS.get('voice.ask', 0) < 15000) { LS.set('voice.ask', 0); voice.press(); } // микрофон нажали на пульте
-      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, pc, enqueue, get live() { return live; }, get amb() { return amb; }, startAmb, stopAmb, ambSet, speak, voice, voiceApi, lamp, layers, over, parts, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; }, stat };
+      root.__music = { colorSets, lists, go, get sec() { return sec; }, get tab() { return tab; }, lib, show, fleet, packs, open, get cur() { return cur; }, get job() { return job; }, jobs, pc, enqueue, get live() { return live; }, get amb() { return amb; }, startAmb, stopAmb, ambSet, speak, voice, voiceApi, lamp, layers, over, game, parts, addFiles, light, scnLib, clock: () => clock, startLive, get undo() { return undo; }, get sel() { return sel; }, view, get xf() { return xf; }, off, lightAt, aud, get heat() { return [heatX, heat.width]; }, stat };
     })();
     // компьютер: что он сейчас делает для телефона
     function renderTel() {

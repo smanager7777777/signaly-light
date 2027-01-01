@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('SvetNative', {
   onSay: on('say'),
   udp: (ip, port, bytes) => ipcRenderer.send('svet:udp', ip, port, bytes),
   spend: (cmd, a) => call('spend', cmd, a), // сколько тратит программа (spend.js)
+  game: (cmd, a) => call('game', cmd, a), // игровой режим (game-host.js)
+  onGame: on('game'),
   bus: (msg) => ipcRenderer.send('svet:bus', msg),
   onBus: on('bus'),
 });

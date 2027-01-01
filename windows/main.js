@@ -18,7 +18,7 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 
 const WWW = path.join(__dirname, 'www');
 const file = (n) => path.join(app.getPath('userData'), n);
-const wins = { light: null, editor: null, music: null }, away = new Set(); // away — окна, спрятанные крестиком в значок у часов
+const wins = { light: null, editor: null, music: null, game: null }, away = new Set(); // away — окна, спрятанные крестиком в значок у часов
 let quitting = false;
 let playing = false, pending = [], ready = false, lightOn = false, musicOn = false;
 
@@ -50,7 +50,7 @@ function openPage(page, hidden) {
   const old = wins[page]; if (!hidden) away.delete(page);
   if (old && hidden) return old;
   if (old) { if (old.isMinimized()) old.restore(); old.show(); old.focus(); return old; }
-  const b = conf()['win.' + page] || (page === 'light' ? { width: 620, height: 940 } : { width: 1440, height: 900 });
+  const b = conf()['win.' + page] || (page === 'light' ? { width: 620, height: 940 } : page === 'game' ? { width: 1100, height: 860 } : { width: 1440, height: 900 });
   const w = new BrowserWindow({
     show: !hidden, width: b.width, height: b.height, x: b.x, y: b.y, minWidth: 380, minHeight: 480, backgroundColor: '#111214', autoHideMenuBar: true,
     title: 'Свет', icon: path.join(__dirname, 'icon.png'),
@@ -69,18 +69,25 @@ function openPage(page, hidden) {
   w.on('close', (e) => {
     // слушание в фоне включено: крестик прячет к часам (С-170); редактор закрывается как обычно
     if (back.on() && !quitting && page !== 'editor' && !w.forceClose) { e.preventDefault(); setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() })); w.hide(); away.add(page); back.first(); return; }
-    if (page === 'light' && playing && !w.forceClose) {
+    // идёт игра: сценарии играет пульт, показатели рисует «Музыка» — их окна прячутся, а не закрываются; закрыть программу — с вопросом
+    if (gameOn() && !quitting && !w.forceClose && page !== 'editor') {
+      const seen = Object.entries(wins).some(([k, x]) => k !== page && x && !x.isDestroyed() && (x.isVisible() || x.isMinimized()));
+      if (page === 'game' ? !seen : !seen && page !== 'light') openPage('light'); // последнее видимое окно — вместо него пульт
+      if (page === 'light' && !seen) { const k = dialog.showMessageBoxSync(w, { type: 'question', buttons: ['Закрыть программу', 'Отмена'], defaultId: 1, cancelId: 1, title: 'Свет', message: 'Идёт игра — светом управляет эта программа', detail: 'Если закрыть, лента останется в последнем виде, управление сможет взять другой ноутбук. Игровой режим включится сам при следующем запуске.' }); e.preventDefault(); if (k === 0) { quitting = true; app.quit(); } return; }
+      if (page !== 'game') { e.preventDefault(); setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() })); w.hide(); return; }
+    }
+    if (page === 'light' && playing && !w.forceClose && !(quitting && gameOn())) { /* об игре уже спросили */
       if (!w.isVisible()) w.show();
       const k = dialog.showMessageBoxSync(w, { type: 'question', buttons: ['Закрыть', 'Отмена'], defaultId: 1, cancelId: 1, title: 'Свет', message: 'Сценарий играет', detail: 'Если закрыть пульт, лента останется в последнем виде, дальше сценарий не пойдёт.' });
       if (k !== 0) { e.preventDefault(); quitting = false; return; }
     }
     setConf('win.' + page, Object.assign(w.getNormalBounds(), { max: w.isMaximized() }));
   });
-  w.on('closed', () => { wins[page] = null; away.delete(page); if (!Object.values(wins).some(Boolean) && ear && !ear.isDestroyed()) ear.destroy(); if (page === 'light') { playing = false; ready = false; lightOn = false; keepOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
+  w.on('closed', () => { wins[page] = null; away.delete(page); gameLeft(); if (!Object.values(wins).some(Boolean) && ear && !ear.isDestroyed()) ear.destroy(); if (page === 'light') { playing = false; ready = false; lightOn = false; keepOn = false; } if (page === 'music') musicOn = false; awake(lightOn || musicOn); });
   // ссылки между пультом и редактором — другим окном: сценарий на пульте не прерывается
   w.webContents.on('will-navigate', (e, url) => {
     e.preventDefault();
-    const m = /\/(light|editor|music)\.htm(?:[?#].*)?$/.exec(url);
+    const m = /\/(light|editor|music|game)\.htm(?:[?#].*)?$/.exec(url);
     if (m && url.startsWith('file:')) openPage(m[1]); else if (/^https:\/\//.test(url)) shell.openExternal(url);
   });
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -93,7 +100,7 @@ let fakeBat = null; const hiddenAll = () => !Object.values(wins).some((w) => w &
 const power = require('./power.js').create({ battery: () => (fakeBat != null ? fakeBat : app.isReady() && require('electron').powerMonitor.isOnBatteryPower()), start: (k) => powerSaveBlocker.start(k), stop: (id) => powerSaveBlocker.stop(id), hidden: hiddenAll, changed: tellPower });
 app.whenReady().then(() => { const pm = require('electron').powerMonitor; ['on-ac', 'on-battery', 'resume'].forEach((n) => pm.on(n, () => power.look())); power.look(); });
 if (process.env.SVET_TEST) global.svetPower = { fake(v) { fakeBat = v; power.look(); }, kind: () => power.kind(), idle: () => power.idle() };
-let keepOn = false; const awake = (v) => { power.light(v, keepOn); };
+let keepOn = false; const awake = (v) => { power.light(v || gameOn(), keepOn); }; // идёт игра — компьютер не засыпает, даже если лентой управляет сосед
 
 // ---------- пакеты: двойной щелчок по файлу ----------
 const packArg = (argv) => argv.slice(1).filter((a) => /\.(svetpack|svet\.json)$/i.test(a) && fs.existsSync(a));
@@ -268,7 +275,17 @@ cmd.say = async (w, what, a) => {
   if (what === 'pick') { const r = await dialog.showOpenDialog(w, { title: 'Ваш голос: файлы .pth и .index', filters: [{ name: 'Голос RVC (Applio)', extensions: ['pth', 'index'] }], properties: ['openFile', 'multiSelections'] }); return r.canceled ? null : speech.attach(r.filePaths); }
   if (what === 'files' && process.env.SVET_TEST) return speech.attach(a); throw new Error('?');
 };
-const link = require('./link.js').create({ say: sayLink, chat, mem: memOp, model: chatModel, web: (q) => web.run(q, 'phone'), can: () => ['web', llm.has() && 'llm', llm.has() && 'chat', 'mem', speech.has() && 'say', canPick() && 'pick', canPick() && fastChat() && 'fast'].filter(Boolean).join(), name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => true, warm: (kind) => { if (llm.has()) llm.ready(kind === 'chat' ? 'chat' : 'light').catch(() => {}); }, think: smart, music: (p) => { jobs.meet(p); }, nets: () => mdns.subnets(), known: () => conf().phoneIps || [], live: () => jobs.live() });
+const link = require('./link.js').create({ say: sayLink, chat, mem: memOp, model: chatModel, web: (q) => web.run(q, 'phone'), can: () => ['web', llm.has() && 'llm', llm.has() && 'chat', 'mem', speech.has() && 'say', canPick() && 'pick', canPick() && fastChat() && 'fast'].filter(Boolean).join(), name: () => require('os').hostname(), find: (ms) => mdns.query('_svetvoice._tcp', ms), has: () => true, warm: (kind) => { if (llm.has()) llm.ready(kind === 'chat' ? 'chat' : 'light').catch(() => {}); }, think: smart, music: (p) => { jobs.meet(p); game.meet(p); }, nets: () => mdns.subnets(), known: () => conf().phoneIps || [], live: () => jobs.live() });
+// ---------- игровой режим (game-host.js): центр игры, другие ноутбуки, пульт мастера ----------
+const game = require('./game-host.js').create({ id: conf().pcId || (setConf('pcId', require('crypto').randomUUID()), conf().pcId), name: () => require('os').hostname(), nets: () => mdns.subnets(), peers: process.env.SVET_TEST && process.env.SVET_PEERS ? { port: +process.env.SVET_PEERS.split('|')[0], to: () => process.env.SVET_PEERS.split('|')[1].split(',') } : null, read: () => readJson(file('game.json'), null), write: (x) => { try { writeSafe(file('game.json'), JSON.stringify(x, null, 1)); } catch (e) { /* диск полон — не мешать показу */ } },
+  show: (v) => Object.values(wins).forEach((w) => { if (w && !w.isDestroyed()) w.webContents.send('svet:game', v); }),
+  // сценарии играет пульт, показатели рисует «Музыка»: открыть их невидимыми; игра кончилась, а на экране ничего нет — показать пульт
+  wake(v) { app.whenReady().then(() => { awake(lightOn || musicOn); if (v) { openPage('light', true); openPage('music', true); } else if (!back.on() && hiddenAll()) openPage('light'); }); } });
+const gameOn = () => game.brain.on; cmd.game = (w, c, a) => game.cmd(c, a); if (process.env.SVET_TEST) global.svetGame = game;
+// аварийная кнопка в любом окне главнее игры; «Музыка» или редактор начали свой показ — это перехват
+function gameHears(e, m) { if (!m || !gameOn()) return; if (m.type === 'stop') game.cmd('alarm', m.kind === 'dark' ? 'dark' : 'light'); if (m.type === 'take' && game.brain.mine && !(wins.light && e.sender === wins.light.webContents)) { try { game.cmd('hold', wins.music && e.sender === wins.music.webContents ? 'Музыка' : 'Редактор'); } catch (x) { /* управление только что ушло */ } } }
+// закрыли последнее видимое окно — невидимые, открытые ради игры, программу не держат
+function gameLeft() { if (quitting || gameOn() || back.on()) return; const l = Object.values(wins).filter((x) => x && !x.isDestroyed()); if (l.length && !l.some((x) => x.isVisible() || x.isMinimized())) l.forEach((x) => { x.forceClose = true; x.close(); }); }
 const vPost = (m) => { if (VO.p) VO.p.postMessage(m); };
 function voiceProc() {
   if (VO.p) return VO.p; const { utilityProcess } = require('electron'), p = VO.p = utilityProcess.fork(path.join(__dirname, 'voice-proc.js'), [], { serviceName: 'Свет — распознавание речи', stdio: 'ignore' }); VO.ready = null;
@@ -290,7 +307,7 @@ app.whenReady().then(() => { if (!earConf().on) return; back.set({ on: true, liv
 const earInfo = () => ({ on: back.on(), hold: using.busy(), ignore: earConf().ignore || [] });
 const vIdle = () => { clearTimeout(VO.idle); VO.idle = setTimeout(() => { if (VO.p && !VO.always) VO.p.kill(); }, 10 * 60000); };
 // ---------- сколько тратит программа (spend.js): мерит по просьбе с экрана «Музыка» ----------
-const PAGE = { light: 'окно «Пульт»', music: 'окно «Музыка»', editor: 'окно «Редактор»' }, spend = require('./spend.js').create({ app, llama: () => llm.pid(), windows: () => { const m = {}; Object.keys(PAGE).forEach((p) => { const w = wins[p]; if (w && !w.isDestroyed()) m[w.webContents.getOSProcessId()] = PAGE[p]; }); return m; } }); let folded = [];
+const PAGE = { game: 'окно «Игра»', light: 'окно «Пульт»', music: 'окно «Музыка»', editor: 'окно «Редактор»' }, spend = require('./spend.js').create({ app, llama: () => llm.pid(), windows: () => { const m = {}; Object.keys(PAGE).forEach((p) => { const w = wins[p]; if (w && !w.isDestroyed()) m[w.webContents.getOSProcessId()] = PAGE[p]; }); return m; } }); let folded = [];
 cmd.spend = async (w, what, a) => {
   if (what === 'measure') { const c = require('os').cpus(); return Object.assign(await spend.measure(a), { cpuName: String((c[0] || {}).model || '').trim() + ', потоков ' + c.length + ', память ' + Math.round(require('os').totalmem() / 1073741824) + ' ГБ' }); }
   if (what === 'models') return { llm: llm.has(), say: speech.has() }; if (what === 'min') { if (a) { folded = Object.values(wins).filter((x) => x && !x.isDestroyed() && x.isVisible() && !x.isMinimized()); folded.forEach((x) => x.minimize()); } else folded.splice(0).forEach((x) => { if (!x.isDestroyed()) x.restore(); }); return null; }
@@ -308,8 +325,8 @@ cmd.voice = async (w, what, a) => {
   if (what === 'think') return smart(a || {}); if (what === 'file' && process.env.SVET_TEST) { await vInit(); return vAsk({ cmd: 'file', x: a }); } throw new Error('?');
 };
 ipcMain.on('svet:voiceAudio', (e, x) => { if (mine(e) && x instanceof Float32Array && x.length <= 16000) vPost({ cmd: 'audio', x }); });
-app.whenReady().then(() => { link.start(); setTimeout(() => { ahead0 = null; aheadBase(); }, 60000); }); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
-app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); speech.dispose(); llm.dispose(); link.stop(); jobs.stop(); using.watch(false); back.dispose(); });
+app.whenReady().then(() => { link.start(); setTimeout(() => { ahead0 = null; aheadBase(); }, 60000); }); if (process.env.SVET_TEST && process.env.SVET_PHONE) setInterval(() => { const [ip, port] = process.env.SVET_PHONE.split(':'); jobs.meet({ ip, port: +port }); game.meet({ ip, port: +port }); link.talk({ ip, port: +port, name: 'проверка' }); }, 1000);
+app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); speech.dispose(); llm.dispose(); link.stop(); game.stop(); jobs.stop(); using.watch(false); back.dispose(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;
 const LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|4\.3\.2\.1)$/;
@@ -319,7 +336,7 @@ ipcMain.on('svet:udp', (e, ip, port, bytes) => {
   sock.send(bytes, port, ip, () => {});
 });
 // сообщение остальным окнам: «аварийная кнопка», «начинаю показ»
-ipcMain.on('svet:bus', (e, msg) => { if (mine(e)) Object.values(wins).forEach((w) => { if (w && w.webContents !== e.sender) w.webContents.send('svet:bus', msg); }); });
+ipcMain.on('svet:bus', (e, msg) => { if (mine(e)) gameHears(e, msg); if (mine(e)) Object.values(wins).forEach((w) => { if (w && w.webContents !== e.sender) w.webContents.send('svet:bus', msg); }); });
 const mine = (e) => { const f = e.senderFrame; return !!f && f.url.startsWith(pathToFileURL(WWW).href + '/'); };
 ipcMain.handle('svet', async (e, name, ...a) => {
   if (!mine(e) || !Object.prototype.hasOwnProperty.call(cmd, name)) return { error: 'нет такой команды' };

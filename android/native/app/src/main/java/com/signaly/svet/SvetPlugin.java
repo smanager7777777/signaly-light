@@ -489,6 +489,7 @@ public class SvetPlugin extends Plugin {
     private Voice voice = null;
     private Llm llm = null;
     private VoiceLink link = null;
+    private GameLink game = null;
     private int linkPort = 0;
     private MusicLink music = null;
     private WifiManager.MulticastLock ear = null; // без него Wi-Fi телефона не слышит, что ноутбук его ищет
@@ -602,6 +603,7 @@ public class SvetPlugin extends Plugin {
         llm = new Llm(new File(libs, "libllama-server.so"), libs, new File(getContext().getNoBackupFilesDir(), "llm"));
         link = new VoiceLink();
         link.music = music = new MusicLink(dir("link"), what -> main.post(() -> notifyListeners("music", new JSObject().put("ev", what))));
+        link.game = game = new GameLink(() -> main.post(() -> notifyListeners("game", new JSObject())));
         try {
             NsdServiceInfo s = new NsdServiceInfo();
             s.setServiceName("Svet voice " + phoneName());
@@ -749,6 +751,23 @@ public class SvetPlugin extends Plugin {
     }
 
     // ---------- музыку разбирает ноутбук (music-pc.js → MusicLink → windows/jobs.js) ----------
+    /** Игровой режим: ноутбуки на связи ('list') и команда одному или всем ('send'; GameLink). */
+    @PluginMethod
+    public void game(final PluginCall call) {
+        pool.execute(() -> {
+            try {
+                startVoice();
+                JSObject r = new JSObject();
+                if ("send".equals(call.getString("cmd", ""))) r.put("ok", game.send(call.getString("id", ""), call.getString("q", "{}")));
+                com.getcapacitor.JSArray l = new com.getcapacitor.JSArray();
+                for (String s : game.list()) l.put(s);
+                call.resolve(r.put("list", l));
+            } catch (Exception e) {
+                call.reject(e.getMessage() == null ? e.toString() : e.getMessage());
+            }
+        });
+    }
+
     @PluginMethod
     public void music(final PluginCall call) {
         pool.execute(() -> {

@@ -19,12 +19,16 @@ import org.json.JSONObject;
  * Телефон спрашивает ноутбук: текст фразы → приказ свету; ответ помощника → звук его голоса (say.js). Ноутбук сам подключается к телефону (windows/link.js) и ждёт —
  * поэтому Windows ничего не спрашивает про брандмауэр. Только домашняя сеть.
  * GET /voice/next?pc=имя&can=llm,say — до 25 с ждёт фразу: 200 {id, q} или 204; POST /voice/answer {id, a}.
+ * Пути /game/… — пульт мастера (GameLink).
  * Пути /music/… — треки на разбор (MusicLink): та же дверь, от «Моделей голоса» не зависит.
  */
 public class VoiceLink {
 
     /** Разбор музыки на ноутбуке; null — путей /music/ нет. */
     volatile MusicLink music = null;
+
+    /** Пульт мастера (игровой режим); null — путей /game/ нет. */
+    volatile GameLink game = null;
 
     private static class Ask {
         int id;
@@ -148,6 +152,11 @@ public class VoiceLink {
             MusicLink m = music;
             if (m != null && ours && r.length > 1 && r[1].startsWith("/music/")) {
                 m.serve(r[0], r[1], len, in, out);
+                return;
+            }
+            GameLink g = game;
+            if (g != null && ours && r.length > 1 && r[1].startsWith("/game/")) {
+                g.serve(r[0], r[1], len, in, out);
                 return;
             }
             if (r.length > 1 && r[0].equals("GET") && r[1].startsWith("/voice/next")) {

@@ -8,7 +8,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ver = process.argv[2] || 'сборка ' + new Date().toISOString().slice(0, 10);
 const out = path.join(root, 'dist');
 fs.mkdirSync(out, { recursive: true });
-for (const page of ['light.htm', 'editor.htm', 'mini.htm', 'music.htm']) {
+for (const page of ['light.htm', 'editor.htm', 'mini.htm', 'music.htm', 'game.htm']) {
   let html = fs.readFileSync(path.join(root, page), 'utf8');
   let n = 0;
   html = html.replace(/<script src="([\w.-]+\.js)"><\/script>/g, (m, f) => {
@@ -27,6 +27,6 @@ for (const page of ['light.htm', 'editor.htm', 'mini.htm', 'music.htm']) {
   console.log(page + ': модулей ' + n + ', ' + Math.round(Buffer.byteLength(html) / 1024) + ' КБ');
 }
 // процессу разбора (windows/ai-core.js) — те же модули
-for (const f of ['analyze.js', 'score.js', 'grid.js', 'talk.js', 'talk-ai.js', 'chat-ai.js', 'web-ask.js', 'memory.js', 'notice.js', 'wave.js']) fs.copyFileSync(path.join(root, f), path.join(root, 'windows', f));
+for (const f of ['analyze.js', 'score.js', 'grid.js', 'talk.js', 'talk-ai.js', 'chat-ai.js', 'web-ask.js', 'memory.js', 'notice.js', 'wave.js', 'game.js']) fs.copyFileSync(path.join(root, f), path.join(root, 'windows', f));
 // Android открывает index.html
 fs.writeFileSync(path.join(root, 'android', 'www', 'index.html'), fs.readFileSync(path.join(out, 'light.htm'))); fs.copyFileSync(path.join(root, 'windows', 'LICENSES-VOICE.txt'), path.join(root, 'android', 'www', 'LICENSES-VOICE.txt'));
