@@ -24,7 +24,7 @@
     const fleet = Fleet.createFleet({ store });
     if (Host.lan) fleet.setFetch(Host.lan);
     let udp = Host.udp, finder = null;
-    if (MOCK) { const f = WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }); fleet.setFetch(f); root.__mockFetch = f; udp = /[?&]noudp\b/.test(location.search) ? null : f.udp; }
+    if (MOCK) { const f = WledMock.createMockFetch(WledMock.lent(location.search) || { hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 } }); fleet.setFetch(f); root.__mockFetch = f; udp = /[?&]noudp\b/.test(location.search) ? null : f.udp; }
     const show = MusicPlay.createShow({ fleet, udp });
     // слои поверх света (overlay.js): играет «Музыка» — кладёт их она, иначе — отдельный вывод поверх цвета, эффекта или сценария
     const layers = Overlay.createLayers(), over = Overlay.createOver({ fleet, udp, show, layers, calm: () => !!LS.get('lamp.calm', false), steady: () => (!!parts && parts.running) || game.on(), again: () => (game.on() ? 500 : 4000), bar: () => game.bar(), halt: (why) => { if (parts) parts.stop(why, true); game.halt(why); }, peer: (ip) => { const w = game.peer(ip); if (w) return w; try { const p = root.parent !== root && root.parent.__pult, d = p && p.fleet.get(ip); return d && d.client; } catch (e) { return null; } } }); show.over(layers);

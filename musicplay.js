@@ -13,7 +13,7 @@
   'use strict';
   const req = typeof require === 'function' ? require : null;
   const Stream = root.Stream || (req ? req('./stream.js') : null), Fx = root.Fx || (req ? req('./fx.js') : null);
-  const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), Over = root.Overlay || (req ? req('./overlay.js') : null);
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), Over = root.Overlay || (req ? req('./overlay.js') : null), Strips = root.Strips || (req ? req('./strips.js') : null);
 
   function createClock(o) {
     const m = o.media, now = o.now || (() => (root.performance ? root.performance.now() : Date.now())), lat = o.latency || (() => 0);
@@ -57,7 +57,7 @@
     }
     async function start(x) {
       const ip = x.d.ip, g = gen;
-      const s = Stream.createStream({ udp: o.udp, client: x.d.client, ip, count: x.n, fps: o.fps || 60, now, wait: o.wait, onState: () => emit('state') });
+      const s = Stream.createStream({ udp: o.udp, client: x.d.client, ip, count: x.n, long: Strips.longest(x.d.client), fps: o.fps || 60, now, wait: o.wait, onState: () => emit('state') });
       outs[ip] = { s, n: x.n, buf: new Float32Array(x.n * 3), since: now(), ok: false };
       const r = await s.start().catch((e) => ({ ok: false, why: e.message }));
       if (g !== gen || !outs[ip] || outs[ip].s !== s) { s.stop(); return; }
@@ -94,7 +94,7 @@
         const P = plan(), long = !score ? null : mode === 'chain' && P.total ? pic(P.total, P.list.length === 1 && P.list[0].loop, t) : null;
         P.list.forEach((x) => {
           const q = outs[x.d.ip]; if (!q || !q.s.on) return;
-          const src = !score ? null : long || pic(x.len, x.loop, t), b = q.buf, m = top ? layers.mix(tt, P.total || x.len) : null; b.fill(0);
+          const src = !score ? null : long || pic(x.len, x.loop, t), b = q.buf, m = top ? layers.mix(tt, P.total || x.len, x) : null; b.fill(0);
           if (src) for (let i = 0; i < x.len; i++) { const f = (x.off + (x.rev ? x.len - 1 - i : i)) * 3, to = (x.a + i) * 3; b[to] = src.buf[f] * k; b[to + 1] = src.buf[f + 1] * k; b[to + 2] = src.buf[f + 2] * k; }
           if (m) for (let i = 0; i < x.len; i++) Over.over(b, (x.a + i) * 3, m, (x.off + (x.rev ? x.len - 1 - i : i)) * 4);
           q.s.push(b); q.at = now();
@@ -107,7 +107,7 @@
       sceneFor(n) { return score ? scene(n, false).S : null; },
       stat() { return Object.keys(outs).map((ip) => Object.assign({ ip }, outs[ip].s.stat())); },
       // свет видно позже отправки: сеть, показ ленты, половина кадра
-      lagMs() { const l = plan().list; if (!l.length) return 0; const n = Math.max(...l.map((x) => x.n)), ws = Object.values(outs).some((q) => q.s.via === 'ws'); return Math.round((ws ? 45 : 8) + n * 0.03 + 500 / (ws ? 30 : Stream.maxFps(n))); },
+      lagMs() { const l = plan().list; if (!l.length) return 0; const n = Math.max(...l.map((x) => Strips.longest(x.d.client) || x.n)), ws = Object.values(outs).some((q) => q.s.via === 'ws'); return Math.round((ws ? 45 : 8) + n * 0.03 + 500 / (ws ? 30 : Stream.maxFps(n))); },
       dispose() { api.light(false, { quiet: true }); subs.length = 0; },
     };
     return api;

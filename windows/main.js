@@ -329,7 +329,7 @@ app.whenReady().then(() => { link.start(); setTimeout(() => { ahead0 = null; ahe
 app.on('will-quit', () => { if (AI.p) AI.p.kill(); if (VO.p) VO.p.kill(); speech.dispose(); llm.dispose(); link.stop(); game.stop(); jobs.stop(); using.watch(false); back.dispose(); });
 // ---------- живой поток на ленту (stream.js): UDP только контроллеру в своей сети ----------
 let sock = null;
-const LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|4\.3\.2\.1)$/;
+const LAN = /^(127\.0\.0\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|4\.3\.2\.1)$/;
 ipcMain.on('svet:udp', (e, ip, port, bytes) => {
   if (!mine(e) || !LAN.test(String(ip)) || !Number.isInteger(port) || port < 1024 || port > 65535 || !(bytes instanceof Uint8Array) || bytes.length > 1472) return;
   if (!sock) { sock = require('dgram').createSocket('udp4'); sock.on('error', () => { try { sock.close(); } catch (err) { /* уже закрыт */ } sock = null; }); sock.unref(); }

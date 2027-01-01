@@ -488,6 +488,7 @@
 
 <script src="host.js"></script>
 <script src="phone.js"></script>
+<script src="strips.js"></script>
 <script src="wled.js"></script>
 <script src="colors.js"></script>
 <script src="colorpick.js"></script>
@@ -1198,12 +1199,18 @@
   function loadSel() {
     const s = scnSel();
     if (!s) return null;
-    player.load(Scene.clone(s));
+    const p = gameFit(s); player.load(p);
     plugMap = plugs.resolve(s.plugs);
-    markWant(s);
+    markWant(p);
     bindScnSound();
     return s;
   }
+  // игровой режим: сценарий сам раскладывается по лентам (strips.js) — сколько их и сколько в каждой светодиодов, спрашиваем у контроллеров
+  let gameStrips = '';
+  const stripsNow = () => { const v = Host.game.get && Host.game.get(), c = v && v.cfg && v.cfg.strips; return { c, l: Strips.of(fleet, c) }; };
+  function gameFit(s) { const c = Scene.clone(s); gameStrips = ''; if (!gamePlay || !gamePlay.on) return c; const x = stripsNow(); gameStrips = Strips.sig(x.l) + JSON.stringify(x.c || 0); return Strips.fit(c, x.l, x.c, Strips.segs(fleet)); }
+  // лент стало больше или меньше, поменяли настройку — переложить на ходу, с того же места
+  function refit() { if (!gamePlay || !gamePlay.on) return; Strips.learn(fleet); const x = stripsNow(), s = scnSel(); if (!gameStrips || !x.l.length || gameStrips === Strips.sig(x.l) + JSON.stringify(x.c || 0) || !s || player.state === 'stop' || emergency) return; const p = gameFit(s); player.load(p); markWant(p); }
   function startPlay(from, x) {
     const no = !x && Host.game && Host.game.bar(); if (no) { scnMsg(no, true); return; }
     if (!x) gameHold();
@@ -1781,6 +1788,7 @@
       $('gameBtn').classList.toggle('cur', !!(v && v.on));
     });
     // свет под показателями считает «Музыка»: что послано контроллеру — ей сразу
+    if (pc) setInterval(refit, 700);
     if (pc) { const was = {}; setInterval(() => { if (!gamePlay.on) return; fleet.selOnline().forEach((d) => { const c = d.client; if (!c || !c.idle || !c.shown || was[d.ip] === c.shown) return; was[d.ip] = c.shown; const px = {}; (c.shown.seg || []).forEach((s) => { const p = s && c.pixels(s.id); if (p) px[s.id] = p; }); Host.bus({ type: 'shown', ip: d.ip, state: c.shown, at: c.stateAt, ms: c.shiftMs, px }, 'pult'); }); }, 80); }
   }
   // начался другой показ: последняя команда выигрывает
@@ -1874,7 +1882,7 @@
     if (window.Phone) Phone.pult();
     drawWheel(); renderPower(); renderBri(); renderColor(true); renderKel(); renderFavs(); segForm();
     if (MOCK && window.WledMock) {
-      fleet.setFetch(WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 }, plugs: { '192.168.1.60': { kind: 'shelly2' }, '192.168.1.61': { kind: 'tasmota' } } }));
+      fleet.setFetch(WledMock.createMockFetch({ hosts: ['192.168.1.50', '192.168.1.51'], leds: { '192.168.1.51': 30 }, ...WledMock.lent(location.search), plugs: { '192.168.1.60': { kind: 'shelly2' }, '192.168.1.61': { kind: 'tasmota' } } }));
       fetchImpl = fleet.fetch;
       window.__mockFetch = fetchImpl;
       plugs.setFetch(fetchImpl);

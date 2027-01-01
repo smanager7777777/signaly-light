@@ -4,7 +4,8 @@
  *
  * createLayers() → {add({id, order, on(), lit(), draw(t, n, px)}), remove(id), active(), lit(), mix(t, n)}
  *   px — 4·n чисел: R, G, B (линейный свет 0…1, уже умноженный на прозрачность) и сама прозрачность; draw возвращает false, если показывать нечего.
- *   mix(t, n) — все слои вместе (больший order — выше) или null; over(куда, i, mix, j) — светодиод j слоя поверх светодиода i картинки.
+ *   mix(t, n, x) — все слои вместе (больший order — выше) или null; x — для какого контроллера; over(куда, i, mix, j) — светодиод j слоя поверх светодиода i картинки.
+ *   own: true — слой рисует прямо по светодиодам контроллера, а не по общей картине: draw(t, n, px, x), x — контроллер из плана показа (musicplay.js); at(x) — есть ли ему что показать на этом контроллере.
  *   lit() — слой просит показать себя и на погашенной ленте.
  * createOver({fleet, udp, show, layers, now, calm(), peer(ip) — клиент соседнего экрана: на телефоне сценарий играет пульт, его команды видны сразу}) — вывод слоёв на ленту, когда «Музыка» на неё ничего не посылает:
  *   под слоем — цвет, эффект или сценарий контроллера, посчитанные из его состояния; слой погас — контроллер продолжает сам. Состояние контроллера не меняется.
@@ -19,7 +20,7 @@
 (function (root) {
   'use strict';
   const req = typeof require === 'function' ? require : null;
-  const Stream = root.Stream || (req ? req('./stream.js') : null), LedBar = root.LedBar || (req ? req('./ledbar.js') : null);
+  const Strips = root.Strips || (req ? req('./strips.js') : null), Stream = root.Stream || (req ? req('./stream.js') : null), LedBar = root.LedBar || (req ? req('./ledbar.js') : null);
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
   function over(to, i, m, j) { const a = 1 - m[j + 3]; to[i] = to[i] * a + m[j]; to[i + 1] = to[i + 1] * a + m[j + 1]; to[i + 2] = to[i + 2] * a + m[j + 2]; }
@@ -30,11 +31,14 @@
     return {
       add(l) { list = list.filter((x) => x.id !== l.id).concat(l).sort((a, b) => (a.order || 0) - (b.order || 0)); },
       remove(id) { list = list.filter((x) => x.id !== id); },
-      active: () => list.some((l) => l.on()), lit: () => list.some((l) => l.on() && l.lit && l.lit()),
-      mix(t, n) {
-        const l = live(); if (!l.length || !(n > 0)) return null; const b = bufs[n] || (bufs[n] = { at: null, out: new Float32Array(n * 4), one: new Float32Array(n * 4), any: false }); if (b.at === t) return b.any ? b.out : null;
+      active: (x) => list.some((l) => l.on() && (!x || !l.own || !l.at || l.at(x))), lit: () => list.some((l) => l.on() && l.lit && l.lit()),
+      mix(t, n, x) {
+        const l = live(); if (!l.length || !(n > 0)) return null; if (!x || !l.some((q) => q.own)) x = null; const key = n + (x ? '|' + x.d.ip : ''), b = bufs[key] || (bufs[key] = { at: null, out: new Float32Array(n * 4), one: new Float32Array(n * 4), any: false }); if (b.at === t) return b.any ? b.out : null;
         b.at = t; b.any = false; b.out.fill(0);
-        l.forEach((x) => { b.one.fill(0); if (x.draw(t, n, b.one) === false) return; b.any = true; for (let i = 0; i < b.out.length; i += 4) { const a = 1 - b.one[i + 3]; for (let j = 0; j < 4; j++) b.out[i + j] = b.out[i + j] * a + b.one[i + j]; } });
+        l.forEach((q) => {
+          b.one.fill(0);
+          if (x && q.own) { if (!b.dev || b.dev.length !== x.n * 4) b.dev = new Float32Array(x.n * 4); b.dev.fill(0); if (q.draw(t, x.n, b.dev, x) === false) return; for (let i = 0; i < x.len; i++) { const f = (x.a + i) * 4, to = (x.off + (x.rev ? x.len - 1 - i : i)) * 4; for (let j = 0; j < 4; j++) b.one[to + j] = b.dev[f + j]; } } else if (q.draw(t, n, b.one) === false) return;
+          b.any = true; for (let i = 0; i < b.out.length; i += 4) { const a = 1 - b.one[i + 3]; for (let j = 0; j < 4; j++) b.out[i + j] = b.out[i + j] * a + b.one[i + j]; } });
         return b.any ? b.out : null;
       },
     };
@@ -77,7 +81,7 @@
       if (q.gone || outs[ip] !== q) return; if (!s) { delete outs[ip]; return; }
       const st = c.state, a = alarm.look(ip, st, x.n), off = !st || st.on === false || !st.bri, bad = a === 'light' ? 'горит аварийный свет' : a === 'dark' ? 'всё погашено аварийной кнопкой' : off && !layers.lit() ? 'лента погашена' : s.live && !(s.mine && now() - s.mine < 3500) ? 'лентой управляет другое устройство' : '';
       if (bad) { delete outs[ip]; s.at = -1e9; no(ip, bad); if (a) halt(bad); return; }
-      q.lit = !off; q.gamma = s.gamma; q.snap = s.snap; q.sig = ''; q.s = Stream.createStream({ udp: o.udp, client: c, ip, count: x.n, fps: 60, now, wait: o.wait, soft: true, cfg: s.cfg }); q.t0 = now(); delete refused[ip];
+      q.lit = !off; q.gamma = s.gamma; q.snap = s.snap; q.sig = ''; q.s = Stream.createStream({ udp: o.udp, client: c, ip, count: x.n, long: Strips.longest(c), fps: 60, now, wait: o.wait, soft: true, cfg: s.cfg }); q.t0 = now(); delete refused[ip];
       const r = await q.s.start().catch((e) => ({ ok: false, why: e.message })); if (q.gone) return; if (!r.ok) { drop(ip, q); no(ip, r.why || 'контроллер не принял поток'); return; } q.ok = true;
     }
     async function look2(d) { if (busy) await busy; return look(d); }
@@ -102,11 +106,11 @@
         const want = !dead && !!o.udp && layers.active() && !bar(), t = now(), ips = Object.keys(outs); if (!want && !ips.length) return;
         if (taken()) { ips.forEach((ip) => { drop(ip, outs[ip], { hand: true }); }); return; }
         if (!want) { ips.forEach((ip) => { drop(ip, outs[ip], { last: true }); }); return; }
-        if (t - lastAt < 13) return; lastAt = t; const P = show.plan(), have = new Set(P.list.map((x) => x.d.ip)); ips.forEach((ip) => { if (!have.has(ip)) drop(ip, outs[ip]); });
+        if (t - lastAt < 13) return; lastAt = t; const P = show.plan(), full = P.list; P.list = full.filter((x) => layers.active(x)); /* на этом контроллере показывать нечего — он светит сам */ const have = new Set(P.list.map((x) => x.d.ip)), all = new Set(full.map((x) => x.d.ip)); ips.forEach((ip) => { if (!have.has(ip)) drop(ip, outs[ip], all.has(ip) ? { last: true } : null); });
         P.list.forEach((x, k) => {
           const ip = x.d.ip, q = outs[ip]; if (!q) { if (!refused[ip] || (steady() && t - refused[ip].at > again())) start(x); return; } if (!q.s || !q.s.on || !client(x.d).shown) return; if (q.n !== x.n) { drop(ip, q); return; }
           const st = client(x.d).shown, off = st.on === false || !st.bri; if (off && q.lit) halt('ленту погасили'); q.lit = !off;
-          const b = base(x, q, t), m = layers.mix(t, P.total || x.len), to = q.buf; to.set(b); if (m) for (let i = 0; i < x.len; i++) over(to, (x.a + i) * 3, m, (x.off + (x.rev ? x.len - 1 - i : i)) * 4);
+          const b = base(x, q, t), m = layers.mix(t, P.total || x.len, x), to = q.buf; to.set(b); if (m) for (let i = 0; i < x.len; i++) over(to, (x.a + i) * 3, m, (x.off + (x.rev ? x.len - 1 - i : i)) * 4);
           if (q.s.push(to) && !k) frame = { n: x.n, rgb: to, at: t };
           if (t - q.polled > 500) { q.polled = t; client(x.d).getState().then((st) => { if (st && st.lor && outs[ip] === q) { alarm.look(ip, st, q.n); drop(ip, q); no(ip, 'нажата аварийная кнопка'); halt('нажата аварийная кнопка'); } }, () => {}); } // свет под слоем могли поменять с другого экрана
         });

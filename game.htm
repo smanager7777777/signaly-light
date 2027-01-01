@@ -45,19 +45,20 @@
     <div class="row mt"><span class="dim" style="flex:none">Яркость</span><input type="range" id="bri" min="1" max="100" aria-label="Яркость"><span class="dim" id="briV" style="width:46px;text-align:right">100%</span></div>
   </section>
   <section class="card"><h2>Свет</h2><div id="moments"></div><div class="hint">Нажали — управляет мастер, пока не нажать «Вернуть игре». Зелёная рамка — что сейчас просит игра.</div></section>
-  <section class="card"><h2>Показатели на ленте</h2><div class="row wrap"><button id="all" class="small"></button></div><div class="chips mt" id="zchips"></div><div class="hint" id="zhint">Светлая кнопка — участок показывает показатель, тёмная — на нём свет главы.</div></section>
+  <section class="card"><h2>Показатели на ленте</h2><div class="row wrap"><button id="all" class="small"></button><button id="peek" class="small" style="display:none"></button></div><div class="hint" id="quiet" style="display:none">Сейчас их нет нарочно: на этот свет показатели гаснут сами.</div><div class="chips mt" id="zchips"></div><div class="hint" id="zhint">Светлая кнопка — участок показывает показатель, тёмная — на нём свет главы.</div></section>
   <section class="card" id="cMode"><h2>Ноутбуки</h2><div class="row wrap"><button id="mode" class="grow" style="min-width:200px"></button><button id="take" class="grow" style="min-width:200px">Взять управление</button></div><div id="pcs" class="dim mt"></div>
     <div class="hint pc">Контроллером управляет один ноутбук, остальные ждут и знают, что горит. При первом включении Windows спросит разрешение на связь с другими ноутбуками — нажмите «Разрешить».</div></section>
 </div>
 <div class="pc">
   <section class="card"><h2>Как это выглядит</h2><canvas id="bar" aria-label="Лента"></canvas><div class="hint" id="barT"></div></section>
-  <section class="card"><div class="tabs" id="tabs"><button data-t="try">Проба</button><button data-t="zones">Участки</button><button data-t="gauges">Показатели</button><button data-t="moments">Свет глав</button><button data-t="link">Центр и пакет</button></div>
-    <div id="t-try"></div><div id="t-zones"></div><div id="t-gauges"></div><div id="t-moments"></div><div id="t-link"></div></section>
+  <section class="card"><div class="tabs" id="tabs"><button data-t="try">Проба</button><button data-t="strips">Ленты</button><button data-t="zones">Участки</button><button data-t="gauges">Показатели</button><button data-t="moments">Свет глав</button><button data-t="link">Центр и пакет</button></div>
+    <div id="t-try"></div><div id="t-strips"></div><div id="t-zones"></div><div id="t-gauges"></div><div id="t-moments"></div><div id="t-link"></div></section>
 </div>
 </div>
 <div id="tip" role="status"></div>
 <script src="host.js"></script>
 <script src="phone.js"></script>
+<script src="strips.js"></script>
 <script src="wled.js"></script>
 <script src="wled-mock.js"></script>
 <script src="fleet.js"></script>

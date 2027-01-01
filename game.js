@@ -2,11 +2,12 @@
  * game.js — игровой режим света: что сейчас происходит в игре, кто управляет лентой и что из этого следует для света. Без DOM и сети.
  * Одинаков на компьютере (windows/game-host.js), на странице «Игра» и в проверках. window.Game / require('./game.js').
  *
- * Настройки (norm): {gauges: [показатель], zones: [участок], moments: [момент], colors, blink, door}
+ * Настройки (norm): {gauges: [показатель], zones: [участок], moments: [момент], colors, blink, strips, door}
  *   показатель {id, name, kind: 'sys' — система | 'total' — общий прогресс | 'hero' — прогресс персонажа}
  *   участок    {id, name, on, leds: [[с, до)…], n, gauge, view: 'state' — цвет состояния | 'bar' — полоса, colors — свои цвета, bri, rev, blink, edge — последний светодиод тёмный: соседние участки не сливаются}
  *   момент     {key, name, kind: 'base' — сама глава | 'over' — поверх неё, scn — сценарий, glitch — сколько сбоев, когда ничего не починено, %, sec — сколько держится, если это событие без конца}
- *   Кто выше в списке моментов «поверх» — тот и главнее.
+ *   Кто выше в списке моментов «поверх» — тот и главнее. quiet у момента — показатели на это время гаснут сами (мастер может вернуть — peek, до следующего света).
+ *   strips {mode: 'each' — на каждой ленте вся картина | 'one' — одна на все, at: 'one' | 'all' | 'split' — где показатели, strip — номер ленты, per — светодиодов в ленте, by: {mac: лент на контроллере}} — strips.js
  * Данные игры (от центра, рукой или от другого ноутбука): {chapter, on: {ключ: с какого времени}, scene, g: {id: {s, v, u, name}}}
  *   s — состояние: work, repair, broken, closed; v — заполнение 0…100; u — срочная поломка, мигает.
  *
@@ -40,7 +41,10 @@
     return { id: isKey(x.id) ? String(x.id) : uid('z'), name: text(x.name, 40) || 'Участок ' + ((i || 0) + 1), on: x.on !== false, leds, n, gauge: isKey(x.gauge) ? String(x.gauge) : '', view: x.view === 'bar' ? 'bar' : 'state', colors: normColors(x.colors), bri: num(x.bri, 5, 100, 100), rev: !!x.rev, blink: x.blink !== false, edge: !!x.edge };
   }
   const normGauge = (x) => ({ id: String(x.id), name: text(x.name, 40) || String(x.id), kind: KINDS[x.kind] ? x.kind : 'sys' });
-  const normMoment = (x) => ({ key: String(x.key), name: text(x.name, 40) || String(x.key), kind: x.kind === 'over' ? 'over' : 'base', scn: text(x.scn, 80), glitch: num(x.glitch, 0, 100, 0), sec: num(x.sec, 1, 3600, 20) });
+  // где картина важнее показателей (ключи — как в DOOR.md): в старом пакете этой настройки ещё нет
+  const QUIET = ['prologue', 'interlude', 'expedition', 'finale'];
+  function normStrips(x, by) { x = isObj(x) ? x : {}; const r = { mode: x.mode === 'one' ? 'one' : 'each', at: /^(all|split)$/.test(x.at) ? x.at : 'one', strip: num(x.strip, 1, 16, 1), per: num(x.per, 10, 2000, 300), by: {} }, b = by || x.by; if (isObj(b)) Object.keys(b).slice(0, 16).forEach((k) => { const v = num(b[k], 1, 16, 0); if (v && /^[0-9a-f.:]{4,40}$/i.test(k)) r.by[k] = v; }); return r; }
+  const normMoment = (x) => ({ key: String(x.key), name: text(x.name, 40) || String(x.key), kind: x.kind === 'over' ? 'over' : 'base', scn: text(x.scn, 80), glitch: num(x.glitch, 0, 100, 0), sec: num(x.sec, 1, 3600, 20), quiet: x.quiet == null ? QUIET.includes(String(x.key)) : !!x.quiet });
   const LAN = /^(127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
   const normDoor = (x) => { x = isObj(x) ? x : {}; return { on: !!x.on, key: String(x.key || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 40), ip: LAN.test(x.ip) ? x.ip : '', port: num(x.port, 1, 65535, 8790) }; };
   // заготовка: нейтральные названия, место участков человек выбирает сам; персонажи сначала выключены (участков под них нет)
@@ -50,15 +54,15 @@
   };
   function norm(x) {
     x = isObj(x) ? x : {}; const list = (l, k, max, f) => uniq((Array.isArray(l) ? l : []).filter((y) => isObj(y) && (k === 'zone' || isKey(y[k]))).slice(0, max).map(f), k === 'zone' ? 'id' : k);
-    return { gauges: list(Array.isArray(x.gauges) ? x.gauges : START.gauges, 'id', LIMIT.gauges, normGauge), zones: list(x.zones, 'zone', LIMIT.zones, normZone), moments: list(Array.isArray(x.moments) ? x.moments : START.moments, 'key', LIMIT.moments, normMoment), colors: normColors(x.colors, true), blink: BLINK[x.blink] ? x.blink : 'mid', door: normDoor(x.door) };
+    return { gauges: list(Array.isArray(x.gauges) ? x.gauges : START.gauges, 'id', LIMIT.gauges, normGauge), zones: list(x.zones, 'zone', LIMIT.zones, normZone), moments: list(Array.isArray(x.moments) ? x.moments : START.moments, 'key', LIMIT.moments, normMoment), colors: normColors(x.colors, true), blink: BLINK[x.blink] ? x.blink : 'mid', strips: normStrips(x.strips), door: normDoor(x.door) };
   }
-  // в пакет .svetpack — всё, кроме ключа и адреса центра
-  const packOf = (cfg) => { const c = norm(cfg); delete c.door; return c; };
+  // в пакет .svetpack — всё, кроме ключа, адреса центра и числа лент на здешних контроллерах
+  const packOf = (cfg) => { const c = norm(cfg); delete c.door; c.strips.by = {}; return c; };
 
   // пакет поверх своих настроек: моменты и показатели — из пакета, своё, чего в нём нет, остаётся; участки и цвета — свои, если они уже есть; full — всё из пакета
   function merge(cfg, pack, full) {
     const a = norm(cfg), b = norm(Object.assign({ gauges: [], moments: [] }, pack)), mix = (x, y, k) => y.concat(x.filter((q) => !y.some((w) => w[k] === q[k]))), keep = !full && a.zones.length > 0;
-    const c = norm(full ? Object.assign(b, { door: a.door }) : { gauges: mix(a.gauges, b.gauges, 'id'), moments: mix(a.moments.filter((m) => m.scn || b.moments.length === 0), b.moments, 'key'), zones: keep ? a.zones : b.zones, colors: keep ? a.colors : b.colors, blink: keep ? a.blink : b.blink, door: a.door });
+    const st = (x) => normStrips(x, a.strips.by), own = st(isObj(pack) && pack.strips && !keep ? b.strips : a.strips), c = norm(full ? Object.assign(b, { door: a.door, strips: own }) : { gauges: mix(a.gauges, b.gauges, 'id'), moments: mix(a.moments.filter((m) => m.scn || b.moments.length === 0), b.moments, 'key'), zones: keep ? a.zones : b.zones, colors: keep ? a.colors : b.colors, blink: keep ? a.blink : b.blink, strips: own, door: a.door });
     return { cfg: c, text: 'настройки игры: моментов ' + b.moments.length + ', показателей ' + b.gauges.length + (keep && b.zones.length ? ', участки остались свои' : b.zones.length ? ', участков ' + b.zones.length : '') };
   }
 
@@ -84,7 +88,7 @@
   function createBrain(o) {
     const now = o.now || (() => Date.now()), me = String(o.id || uid('pc')), changed = o.changed || (() => {}), send = o.send || (() => {});
     const was = isObj(o.saved) ? o.saved : {}; let cfg = norm(o.cfg), on = false, game = empty(), events = {}, tries = null, seq = 0, shown = { key: null, scn: '', since: 0, scene: '' }, rev = 0, center = { on: false, text: '' }, notes = {}, odd = '';
-    let ctl = { who: 'game', key: '', note: '', alarm: '', bri: num(was.bri, 1, 100, 100), all: was.all !== false, off: Array.isArray(was.off) ? was.off.filter(isKey).slice(0, 40) : [] };
+    let ctl = { who: 'game', key: '', note: '', alarm: '', bri: num(was.bri, 1, 100, 100), all: was.all !== false, peek: false, off: Array.isArray(was.off) ? was.off.filter(isKey).slice(0, 40) : [] };
     const own = { mine: false, term: 0, at: -1e15, seek: 0 }, peers = new Map(); let beatAt = -1e15, alarmN = 0, alarmSeen = {};
     const moment = (k) => cfg.moments.find((m) => m.key === k) || null;
 
@@ -96,16 +100,19 @@
     }
     function decide(force) {
       const w = ctl.who === 'master' ? { key: ctl.key, since: ctl.since || now() } : auto(), m = moment(w.key);
-      if (!force && shown.key === w.key && (!m || shown.scn === m.scn)) return; shown = { key: w.key, scn: m ? m.scn : '', since: force === 'fresh' ? now() : w.since }; seq++;
+      if (!force && shown.key === w.key && (!m || shown.scn === m.scn)) return; shown = { key: w.key, scn: m ? m.scn : '', since: force === 'fresh' ? now() : w.since }; ctl.peek = false; seq++;
     }
     const settled = () => own.mine && now() - own.at >= SETTLE;
     function wish() { const m = moment(shown.key), r = repaired(cfg, vals()); return { active: on && settled() && !ctl.alarm, mine: on && own.mine, seq, key: shown.key, scn: shown.scn, name: m ? m.name : '', fast: !!m && m.kind === 'over', hold: ctl.who === 'master' && !ctl.key, since: shown.since, bri: ctl.bri, glitch: m && r != null ? m.glitch / 100 * (1 - r) : 0 }; }
+    // показатели гаснут сами: у мастера — по его свету, в игре — если этого просит глава или что-то поверх неё (тревога в прологе их не зажигает)
+    const lives = () => cfg.moments.filter((m) => m.key === game.scene || (m.kind === 'over' ? game.on[m.key] || (events[m.key] && events[m.key].to > now()) : m.key === game.chapter));
+    const quiet = () => !ctl.peek && (ctl.who === 'master' ? !!(moment(shown.key) || {}).quiet : lives().some((m) => m.quiet));
     const vals = () => (tries ? Object.assign({}, game.g, tries) : game.g);
 
     // ---- соседи: кто управляет
     const alive = (p) => now() - p.seen < LOST, rival = () => [...peers.values()].filter((p) => p.mine && p.on).sort((a, b) => b.term - a.term || (a.id < b.id ? 1 : -1))[0] || null;
     const stronger = (p) => p.term > own.term || (p.term === own.term && p.id > me);
-    function beat(x) { beatAt = now(); const m = Object.assign({ t: 'here', id: me, name: text(o.name, 40), on, mine: own.mine, term: own.term, ctl: { who: ctl.who, key: ctl.key, note: ctl.note, alarm: ctl.alarm, bri: ctl.bri, all: ctl.all, off: ctl.off }, game: own.mine ? { chapter: game.chapter, scene: game.scene, on: Object.keys(game.on), g: game.g } : undefined }, x); send(m); return m; }
+    function beat(x) { beatAt = now(); const m = Object.assign({ t: 'here', id: me, name: text(o.name, 40), on, mine: own.mine, term: own.term, ctl: { who: ctl.who, key: ctl.key, note: ctl.note, alarm: ctl.alarm, bri: ctl.bri, all: ctl.all, peek: ctl.peek, off: ctl.off }, game: own.mine ? { chapter: game.chapter, scene: game.scene, on: Object.keys(game.on), g: game.g } : undefined }, x); send(m); return m; }
     function claim() { const top = Math.max(own.term, ...[...peers.values()].map((p) => p.term || 0)); own.mine = true; own.term = top + 1; own.at = now(); own.seek = 0; decide(true); beat(); }
     function yieldTo() { own.mine = false; own.seek = 0; beat(); }
     function hear(m) {
@@ -116,7 +123,7 @@
       // управляет другой: его состояние — наше, чтобы подхватить с того же места; данные игры берём у него, только если сами без центра
       if (on && !own.mine && rival() === p) {
         const c = p.ctl; ctl = Object.assign(ctl, { who: c.who === 'master' ? 'master' : 'game', key: isKey(c.key) ? c.key : '', note: text(c.note, 40), alarm: c.alarm === 'dark' || c.alarm === 'light' ? c.alarm : '', bri: num(c.bri, 1, 100, ctl.bri), all: c.all !== false, off: Array.isArray(c.off) ? c.off.filter(isKey).slice(0, 40) : [] });
-        if (!center.on && p.game) state({ chapter: p.game.chapter, scene: p.game.scene, on: p.game.on, gauges: p.game.g }); decide();
+        if (!center.on && p.game) state({ chapter: p.game.chapter, scene: p.game.scene, on: p.game.on, gauges: p.game.g }); decide(); ctl.peek = !!c.peek;
       }
       if (!old || old.mine !== p.mine || old.on !== p.on || (on && !own.mine)) changed();
     }
@@ -150,7 +157,7 @@
       back() { mine(); ctl.who = 'game'; ctl.key = ctl.note = ctl.alarm = ''; decide(true); beat(); },
       bri(v) { mine(); ctl.bri = num(v, 1, 100, ctl.bri); beat(); },
       // {all: да / нет} — все участки; {zone, on} — один: показатель или то, что под ним
-      show(x) { mine(); if (!isObj(x)) return; if (x.all != null) ctl.all = !!x.all; if (isKey(x.zone)) ctl.off = ctl.off.filter((z) => z !== x.zone).concat(x.on ? [] : [String(x.zone)]); beat(); },
+      show(x) { mine(); if (!isObj(x)) return; if (x.all != null) ctl.all = !!x.all; if (x.peek != null) ctl.peek = !!x.peek; if (isKey(x.zone)) ctl.off = ctl.off.filter((z) => z !== x.zone).concat(x.on ? [] : [String(x.zone)]); beat(); },
       alarm: (k) => alarm(k), cfg(x) { cfg = norm(Object.assign({}, cfg, isObj(x) ? x : {})); ctl.off = ctl.off.filter((z) => cfg.zones.some((q) => q.id === z)); decide(); },
       // проба: показатель рукой, настоящие данные копятся под ним
       try(x) { tries = Object.assign({}, tries); if (isObj(x)) Object.keys(x).forEach((k) => { const v = isKey(k) && normVal(x[k]); if (v) tries[k] = Object.assign({}, game.g[k], tries[k], v); }); },
@@ -165,8 +172,8 @@
     function view(full) {
       const r = rival(), v = vals(), w = wish(), a = auto();
       const q = { id: me, name: text(o.name, 40), on, mine: own.mine, settled: settled(), seeking: !!own.seek, owner: own.mine ? text(o.name, 40) : r ? r.name : '', lost: !own.mine && !!r && !alive(r), others: [...peers.values()].filter(alive).map((p) => ({ id: p.id, name: p.name, on: p.on, mine: p.mine })),
-        who: ctl.who, note: ctl.note, alarm: ctl.alarm, bri: ctl.bri, all: ctl.all, off: ctl.off.slice(), key: shown.key || '', auto: a.key, chapter: game.chapter, over: cfg.moments.filter((m) => m.kind === 'over' && (game.on[m.key] || (events[m.key] && events[m.key].to > now()))).map((m) => m.key), trying: !!tries, bar: bar(), center: { on: center.on, text: center.text, want: cfg.door.on },
-        moments: cfg.moments.map((m) => ({ key: m.key, name: m.name, kind: m.kind, scn: !!m.scn })), gauges: cfg.gauges.map((g) => Object.assign({ id: g.id, name: (v[g.id] && v[g.id].name) || g.name, kind: g.kind }, { s: (v[g.id] || {}).s, v: (v[g.id] || {}).v, u: !!(v[g.id] || {}).u })), zones: cfg.zones.filter((z) => z.on).map((z) => ({ id: z.id, name: z.name, gauge: z.gauge })), notes: Object.values(notes).filter(Boolean), unknown: known().concat(odd ? [odd] : []), glitch: Math.round(w.glitch * 100) };
+        who: ctl.who, note: ctl.note, alarm: ctl.alarm, bri: ctl.bri, all: ctl.all, quiet: quiet(), peek: ctl.peek, off: ctl.off.slice(), key: shown.key || '', auto: a.key, chapter: game.chapter, over: cfg.moments.filter((m) => m.kind === 'over' && (game.on[m.key] || (events[m.key] && events[m.key].to > now()))).map((m) => m.key), trying: !!tries, bar: bar(), center: { on: center.on, text: center.text, want: cfg.door.on },
+        moments: cfg.moments.map((m) => ({ key: m.key, name: m.name, kind: m.kind, scn: !!m.scn, quiet: m.quiet })), gauges: cfg.gauges.map((g) => Object.assign({ id: g.id, name: (v[g.id] && v[g.id].name) || g.name, kind: g.kind }, { s: (v[g.id] || {}).s, v: (v[g.id] || {}).v, u: !!(v[g.id] || {}).u })), zones: cfg.zones.filter((z) => z.on).map((z) => ({ id: z.id, name: z.name, gauge: z.gauge })), notes: Object.values(notes).filter(Boolean), unknown: known().concat(odd ? [odd] : []), glitch: Math.round(w.glitch * 100) };
       return full ? Object.assign(q, { cfg, wish: w, vals: v }) : q;
     }
     return {
@@ -180,7 +187,7 @@
     };
   }
 
-  const Game = { STATES, KINDS, COLORS, BLINK, LIMIT, SETTLE, LOST, norm, normZone, normVal, packOf, merge, tidy, fit, count, look, repaired, createBrain, uid, LAN };
+  const Game = { STATES, KINDS, COLORS, BLINK, LIMIT, SETTLE, LOST, norm, normZone, normVal, normStrips, packOf, merge, QUIET, tidy, fit, count, look, repaired, createBrain, uid, LAN };
   if (typeof module !== 'undefined' && module.exports) module.exports = Game;
   else root.Game = Game;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

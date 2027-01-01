@@ -10,6 +10,7 @@
  * mockFetch.reboot(ip) — перезагрузка (участки сбрасываются, uptime с нуля).
  * mockFetch.WebSocket — заглушка ws://<IP>/ws (канал живых команд): JSON → состояние, "p" → "pong",
  *   {"lv":true} → двоичные кадры того, что горит (эффект № k — цвет k, 255−k, 7), раз в 40 мс, пока не придёт {"lv":false}; o.noLv — не отвечать;
+ * o.outs: {ip: сколько выходов или список длин} — несколько лент на одном контроллере; lent('?lent=4x300') — то же из адреса страницы: 4x300 — один контроллер с четырьмя лентами, 300,300 — два контроллера.
  * o.noWs: [ip] — контроллеры без WebSocket (соединение закрывается). Розетки — o.plugs.
  * mockFetch.udp(ip, порт, байты) — живой поток (DRGB 21324, DDP 4048) как в WLED 0.15: поверх состояния, до таймаута;
  * "lor": 1 — поток не показывать; mockFetch.live(ip) → {on, frames, pixels}; o.noUdp: [ip] — приём выключен.
@@ -47,6 +48,8 @@
       };
       devices[ip].state.seg[0].sel = true;
     });
+    // выходы контроллера: o.outs[ip] — сколько их, длина поровну, или список длин
+    function portsOf(d) { const n = d.info.leds.count, x = (o.outs && o.outs[d.info.ip]) || 1, l = Array.isArray(x) ? x : Array.from({ length: x }, (_, i) => Math.round((i + 1) * n / x) - Math.round(i * n / x)); let at = 0; return l.map((len, i) => { const r = { start: at, len, pin: [[16, 12, 4, 2][i] || 20 + i], order: 0, rev: false, skip: 0, type: 22 }; at += len; return r; }); }
     function newSeg(id, start, stop) {
       return { id, start, stop, len: stop - start, grp: 1, spc: 0, of: 0, on: true, frz: false, bri: 255, cct: 127,
         n: '', col: [[255, 160, 80], [0, 0, 0], [0, 0, 0]], fx: 0, sx: 128, ix: 128, pal: 0, sel: false, rev: false, mi: false };
@@ -174,7 +177,7 @@
       const d = devices[host], get = (init.method || 'GET') === 'GET';
       d.info.uptime = d.upBase + Math.floor((Date.now() - d.boot) / 1000);
       d.info.live = rtOn(d); d.info.lm = d.rt.mode;
-      if (path === '/json/cfg' && get) return resp({ if: { live: d.live }, light: { gc: { bri: 1, col: o.gamma || 2.8, val: o.gamma || 2.8 } } });
+      if (path === '/json/cfg' && get) return resp({ hw: { led: { total: d.info.leds.count, ins: portsOf(d) } }, if: { live: d.live }, light: { gc: { bri: 1, col: o.gamma || 2.8, val: o.gamma || 2.8 } } });
       if (path === '/json/info') return resp(d.info);
       if (path === '/json/si') return resp({ state: d.state, info: d.info });
       if (path === '/upload' && !get) {
@@ -260,7 +263,8 @@
     mockFetch.reboot = reboot;
     return mockFetch;
   }
-  const api = { createMockFetch, EFFECTS };
+  function lent(q) { const m = /[?&]lent=([\dx,]+)/.exec(q || ''); if (!m) return null; const r = { hosts: [], leds: {}, outs: {} }; m[1].split(',').slice(0, 8).forEach((t, i) => { const ip = '192.168.1.' + (50 + i), a = t.split('x').map(Number), k = a.length > 1 ? a[0] : 1; r.hosts.push(ip); r.leds[ip] = k * (a[a.length - 1] || 60); r.outs[ip] = k; }); return r; }
+  const api = { createMockFetch, EFFECTS, lent };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WledMock = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

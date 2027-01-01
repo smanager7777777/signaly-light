@@ -13,7 +13,7 @@
  *   Гамма: для потока WLED её не применяет (if.live."no-gc", по умолчанию true) — считаем сами: движок даёт линейный свет,
  *   светодиод линейный; если в контроллере гамма для потока включена — посылаем обратную.
  *
- * createStream({udp(ip, port, bytes), client, ip, count, fps, now, onState}) — один контроллер.
+ * createStream({udp(ip, port, bytes), client, ip, count, long — самый длинный выход, fps, now, onState}) — один контроллер.
  *   start() → {ok, via: 'udp'|'ws', why}; push(rgb Float32Array 0…1 линейный, 3·count); stop({restore}); stat().
  *   Нет UDP (браузер, приём выключен, контроллер не ответил, что поток принят) — запасной путь: усреднение по кускам ленты → WebSocket.
  *   soft: true — ненадолго поверх обычного света (overlay.js): состояние контроллера не трогать (погашенную ленту WLED сам зажигает на время потока и гасит после),
@@ -45,7 +45,8 @@
     return out;
   }
   // сколько кадров в секунду лента вообще успевает: 30 мкс на светодиод + запас контроллеру
-  const maxFps = (n) => clamp(Math.floor(1000 / (n * 0.03 + 5)), 15, 60);
+  // выходов несколько — они светят одновременно: время кадра — по самому длинному (long), а разобрать контроллеру надо всё (48 тысяч светодиодов в секунду — с запасом)
+  const maxFps = (n, long) => clamp(Math.floor(Math.min(1000 / ((long || n) * 0.03 + 5), long && long < n ? 48000 / n : 60)), 15, 60);
 
   // линейный свет 0…1 → байты. Остаток округления переносится в следующий кадр (дрожание во времени):
   // медленное затухание у самого низа не идёт ступеньками. gamma — если контроллер сам применит гамму (тогда обратная).
@@ -77,7 +78,7 @@
     const now = o.now || (() => Date.now()), wait = o.wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
     const ip = String(o.ip || '').replace(/:\d+$/, ''), n = o.count | 0, parts = clamp(o.parts || Math.min(16, Math.ceil(n / 8)), 1, 32);
     const packer = createPacker(n);
-    let on = false, via = '', why = '', seq = 0, lastAt = -1e9, sent = 0, t0 = 0, fps = Math.min(o.fps || 60, maxFps(n)), errs = 0, gen = 0, wsAt = -1e9, layoutDone = false, pushed = 0, wasOff = false;
+    let on = false, via = '', why = '', seq = 0, lastAt = -1e9, sent = 0, t0 = 0, fps = Math.min(o.fps || 60, maxFps(n, o.long)), errs = 0, gen = 0, wsAt = -1e9, layoutDone = false, pushed = 0, wasOff = false;
     const say = () => { if (o.onState) o.onState({ on, via, why }); };
     function put(bytes, port) {
       try { const p = o.udp(ip, port, bytes); if (p && p.catch) p.catch(() => { errs++; }); } catch (e) { errs++; }
