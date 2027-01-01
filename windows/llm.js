@@ -39,14 +39,14 @@ function create(o) {
   // готовое начало подсказки: из файла, а нет его — посчитать и сохранить
   const file = (s, k) => path.join(o.work(), s.state[k]);
   const restore = async (s, k) => { if (!s.state[k] || !fs.existsSync(file(s, k))) return false; try { await post({ port: s.port, path: '/slots/0?action=restore' }, { filename: s.state[k] }, 20000); return true; } catch (e) { fs.rmSync(file(s, k), { force: true }); return false; } };
-  async function prepare(s, k) {
+  async function prepare(s, k, ctl) {
     const b = heads[k](), key = crypto.createHash('sha1').update(JSON.stringify(b.messages)).digest('hex'); if (s.head[k] === key) return; s.head[k] = key; // характер или длину ответа поменяли — начало другое
     try {
       const u = b.messages[b.messages.length - 1].content, t = (await post({ port: s.port, path: '/apply-template' }, b, 10000)).prompt, i = t.lastIndexOf(u), h = (i > 0 ? t.slice(0, i) : '').trimEnd(); if (!h) return;
       s.state[k] = 'svet-' + k + '-' + crypto.createHash('sha256').update(h + '|' + fs.statSync(s.model).size + '|' + s.by + '|' + (o.ctx || 4096)).digest('hex').slice(0, 16) + '.bin'; if (await restore(s, k)) { s.last = ''; return; }
-      const r = await post({ port: s.port, path: '/completion' }, { prompt: h, n_predict: 0, cache_prompt: true }, 300000); s.last = ''; await post({ port: s.port, path: '/slots/0?action=save' }, { filename: s.state[k] }, 20000);
-      fs.readdirSync(o.work()).filter((n) => /^svet-.*\.bin$/.test(n)).map((n) => ({ n, t: fs.statSync(path.join(o.work(), n)).mtimeMs })).sort((x, y) => y.t - x.t).slice(o.keep || 4).forEach((x) => fs.rmSync(path.join(o.work(), x.n), { force: true })); return r;
-    } catch (e) { if (s.dead) throw e; s.state[k] = ''; } // без файла тоже работает, просто дольше начинает
+      const r = await post({ port: s.port, path: '/completion' }, { prompt: h, n_predict: 0, cache_prompt: true }, 300000, s); s.last = ''; await post({ port: s.port, path: '/slots/0?action=save' }, { filename: s.state[k] }, 20000);
+      fs.readdirSync(o.work()).filter((n) => /^svet-.*\.bin$/.test(n)).map((n) => ({ n, t: fs.statSync(path.join(o.work(), n)).mtimeMs })).sort((x, y) => y.t - x.t).slice(o.keep || 6).forEach((x) => fs.rmSync(path.join(o.work(), x.n), { force: true })); return r;
+    } catch (e) { if (s.dead) throw e; s.state[k] = ''; if (ctl && ctl.cut) s.head[k] = ''; } // без файла тоже работает, просто дольше начинает
   }
   function ready(kind) {
     kind = kind || Object.keys(heads)[0]; if (!has()) return Promise.reject(new Error('нет модели')); if (srv && !(srv.by === 'gpu' && o.busy())) return Promise.resolve(srv); if (srv) kill();
@@ -62,14 +62,16 @@ function create(o) {
   let used = 0; const span = () => (o.idle ? o.idle() : IDLE), watch = () => { clearTimeout(timer); const left = used + span() - Date.now(); if (left <= 0) { kill(); return; } timer = setTimeout(watch, Math.min(left, o.look || LOOK)); if (timer.unref) timer.unref(); }, idle = () => { used = Date.now(); watch(); }; /* питание могло смениться, пока модель ждёт, — срок сверяется заново */
   return {
     has, pid: () => (srv && srv.p && srv.p.pid) || 0, info: () => Object.assign({ has: has(), off: o.off('llm') }, st), ready: (kind) => ready(kind).then(() => { idle(); return true; }),
-    async ask(body, kind, ms, on) {
+    async ask(body, kind, ms, on, ctl) { // ctl: {signal — больше не нужно, model — сюда кладётся «прервать счёт»}
       kind = kind || Object.keys(heads)[0]; const t = Date.now();
       for (let k = 0; ; k++) {
-        const s = await ready(kind); idle();
+        const s = await ready(kind); idle(); if (ctl && ctl.signal.aborted) throw new Error('отменено');
         try { // разговор продолжается — модель помнит его начало сама; не помнит (так устроены не все) — вернуть готовое начало
-          await prepare(s, kind); if (s.last !== kind || !s.stick || kind === 'light') await restore(s, kind); const same = s.last === kind; s.last = kind; const at = { port: s.port, path: '/v1/chat/completions' }, r = on ? await flow(at, body, ms || 25000, s, on) : await post(at, body, ms || 25000, s), g = r.timings || {}; st.tps = g.predicted_per_second || st.tps; if (same && s.stick && kind !== 'light' && !(g.cache_n > 0)) s.stick = false;
+          const no = () => { if (ctl) { ctl.cut = true; if (s.stop) s.stop(); } }; if (ctl) { s.stop = null; ctl.model = no; ctl.signal.addEventListener('abort', no); }
+          try { await prepare(s, kind, ctl); } finally { if (ctl) { ctl.model = null; ctl.signal.removeEventListener('abort', no); } } if (ctl && ctl.cut) throw new Error('отменено');
+          if (s.last !== kind || !s.stick || kind === 'light') await restore(s, kind); const same = s.last === kind; s.last = kind; const at = { port: s.port, path: '/v1/chat/completions' }, job = on ? flow(at, body, ms || 25000, s, on) : post(at, body, ms || 25000, s), cut = s.stop, end = () => { if (ctl) { ctl.cut = true; cut(); } }; if (ctl) { ctl.model = end; ctl.signal.addEventListener('abort', end); } let r; try { r = await job; } finally { if (ctl) { ctl.model = null; ctl.signal.removeEventListener('abort', end); } } const g = r.timings || {}; st.tps = g.predicted_per_second || st.tps; if (same && s.stick && kind !== 'light' && !(g.cache_n > 0)) s.stick = false;
           return { r: { choices: r.choices }, ms: Date.now() - t, by: s.by, card: st.card, model: path.basename(s.model), n: [g.cache_n, g.prompt_n, g.predicted_n, Math.round(g.prompt_ms), Math.round(g.predicted_ms)] };
-        } catch (e) { s.last = ''; if (!k && !s.dead) await Promise.race([s.gone, new Promise((r) => setTimeout(r, 700))]); if (k || !s.dead) throw e; } // упала на видеокарте — ещё раз на процессоре
+        } catch (e) { s.last = ''; if (ctl && ctl.cut) throw e; if (!k && !s.dead) await Promise.race([s.gone, new Promise((r) => setTimeout(r, 700))]); if (k || !s.dead) throw e; } // упала на видеокарте — ещё раз на процессоре
       }
     },
     // выбрали другую модель (С-192): прежняя — вон из памяти, новая готовится сразу

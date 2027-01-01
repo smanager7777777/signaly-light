@@ -28,6 +28,8 @@
     witty: 'Характер: остроумная приятельница. На «ты», легко, с живой шуткой, но без насмешки над хозяйкой. Когда ей плохо — без шуток. Игру поддерживай.',
   };
   const tone = (c) => (c.char === 'own' && c.own ? 'Характер, как описала хозяйка: ' + String(c.own).replace(/\s+/g, ' ').slice(0, 300) : c.char === 'mem' || !TONE[c.char] ? TONE.dark + ' Но если в памяти сказано, как с ней говорить (на «ты», веселее, без мрачности), — говори так, как там: это важнее.' : TONE[c.char]);
+  // манера без памяти — для ответа по тексту с сайта (web-ask.js): записи о хозяйке туда не попадают
+  const manner = (c) => (c.char === 'own' && c.own ? tone(c) : TONE[c.char] || TONE.dark);
   const system = (c) => `Ты — помощница в комнате, где на стене светодиодная лента и играет музыка. Ты говоришь вслух, о себе — в женском роде. С тобой говорит хозяйка комнаты.
 ${tone(c)}
 
@@ -119,7 +121,7 @@ ${tone(c)}
   const ChatAi = {
     // готовые ответы — голос готовит их заранее
     common: (kin) => [...new Set(Object.values(HELP).flatMap(parts).concat(kin && kinLine(kin) ? parts(kinLine(kin).say) : []))],
-    DEF, CHARS, LIM, HELP, kinLine, norm, alarm, dark, fit, parts, state, clock, grammar, system, sents,
+    DEF, CHARS, LIM, HELP, kinLine, norm, alarm, dark, fit, manner, parts, state, clock, grammar, system, sents,
     messages(q, c) {
       c = norm(c); const you = c.char === 'warm' || c.char === 'witty' ? 7 : 6, m = [{ role: 'system', content: q.care ? CARE : system(c) }];
       (q.care ? EX.filter((e) => e[2] === 'беда') : EX).forEach((e) => m.push({ role: 'user', content: ask(e[0], e[1]) }, { role: 'assistant', content: lines([e[2], e[3], e[4], e[5], e[q.care ? 6 : you]]) }));

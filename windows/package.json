@@ -40,6 +40,8 @@
       "say.js",
       "spend.js",
       "power.js",
+      "web.js",
+      "web-ask.js",
       "say-proc.js",
       "say-text.js",
       "silero.js",

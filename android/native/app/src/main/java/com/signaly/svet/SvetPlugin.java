@@ -812,7 +812,7 @@ public class SvetPlugin extends Plugin {
                     if (llm != null) llm.stop();
                     packs().remove(call.getString("id", ""));
                     again();
-                } else if ("page".equals(cmd) && call.getString("url", "").startsWith("https://github.com/smanager7777777/signaly-light/releases/")) getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(call.getString("url"))));
+                } else if ("page".equals(cmd) && (call.getString("url", "").startsWith("https://github.com/smanager7777777/signaly-light/releases/") || call.getString("url", "").startsWith("https://ru.wikipedia.org/?curid=") || "https://open-meteo.com/".equals(call.getString("url", "")))) getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(call.getString("url"))));
                 else if ("file".equals(cmd)) r = modelsInstall(Collections.singletonList(Uri.fromFile(new File(getContext().getFilesDir(), PackServer.cleanName(call.getString("name")))))); // проверка на эмуляторе
                 else throw new IOException("?");
                 call.resolve(r);

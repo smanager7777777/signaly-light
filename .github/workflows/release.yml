@@ -31,7 +31,7 @@ jobs:
       - name: Собранные страницы в Chrome на заглушке
         run: |
           npm i --no-save playwright@1
-          for t in ui pult editor mini phone sound colors music voice speak lamp parts chat notice spend bars pc gpu; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
+          for t in ui pult editor mini phone sound colors music voice speak lamp parts chat web notice spend bars pc gpu; do node tests/$t-smoke.mjs "$(which google-chrome)" dist; done
 
   # модели нейросетевого разбора: из источников авторов → ONNX (tools/models.py); хранятся в кэше сборки
   models:

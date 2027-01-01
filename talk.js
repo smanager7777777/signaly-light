@@ -20,6 +20,7 @@
   'use strict';
   const Notice = root.Notice || (typeof require === 'function' ? (() => { try { return require('./notice.js'); } catch (e) { return null; } })() : null);
   const PartTalk = root.PartTalk || (typeof require === 'function' ? (() => { try { return require('./part-talk.js'); } catch (e) { return null; } })() : null); // процессу программы (windows/) части не нужны
+  const WebAsk = root.WebAsk || (typeof require === 'function' ? (() => { try { return require('./web-ask.js'); } catch (e) { return null; } })() : null); // погода и поиск (С-193)
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c || ''));
   // ---------- цвета: имя → [цвет для ленты, основы слов] ----------
   const COLORS = {
@@ -196,6 +197,8 @@
     // ---------- что говорить вслух, а что нет (notice.js): раньше памяти — «запомни: не говори, где сменился свет» — и «не говори» ----------
     { const q = Notice && Notice.parse(orig); if (q) return done(q.ask ? { do: 'ask', what: 'notice' } : Object.assign({ do: 'set', key: 'notice' }, q), true); }
     if (/^((а|ну|скажи|подскажи|напомни|мне|пожалуйста) )*((где|на каком месте|в каком месте|на какой части ленты) (у нас |сейчас |теперь |вообще )*((горит|светит|включен|стоит) )?(сейчас )?(свет|подсветка)( сейчас| теперь)?( горит| включен| светит)?|что (сейчас |теперь )?(горит|светит|включено) на ленте( сейчас)?|что (сейчас |теперь )?на ленте|какой (сейчас |теперь )?свет( сейчас| горит| включен| на ленте)*)$/.test(line)) return done({ do: 'ask', what: 'where' }, true);
+    // ---------- интернет по просьбе (web-ask.js): погода, «найди…», город. Мимо norm: такой приказ даёт только сама фраза — ни модель, ни текст с сайта ----------
+    { const q = WebAsk && WebAsk.parse(text, ctx.web); if (q) return { order: q, sure: true, left: [] }; }
     // ---------- память: раньше «сохрани как», у него своё «запомни» ----------
     { const add = /^\s*(?:а\s+)?(?:запомни|запиши|имей в виду)(?:\s+себе|\s+пожалуйста|,?\s*пожалуйста)?\s*(?:[:,—-]+\s*(?:что\s+)?|\s+что\s+)(.+)$/i.exec(orig) || /^\s*(?:запомни|запиши)\s+((?:меня|я|мо[йяеёи]|у меня|мы|наш[аеи]?)\s.+)$/i.exec(orig); if (add) return done({ do: 'mem', act: 'add', text: add[1] }, true);
       if (/^(пожалуйста )?(забудь|сотри|удали|очисти) (все|всю память|память|все что (ты )?(обо мне )?(помнишь|знаешь|запомнила)( обо мне)?|все обо мне)$/.test(line)) return done({ do: 'mem', act: 'clear' }, true); const dr = /^\s*(?:забудь|удали из памяти|сотри из памяти)(?:\s*,?\s*(?:про то\s*,?\s*)?что|\s+про|\s+о|\s+об)?\s+(.+)$/i.exec(orig); if (dr) return done(/^(это|последнее|последнюю запись)$/i.test(dr[1]) ? { do: 'mem', act: 'drop', text: '' } : { do: 'mem', act: 'drop', text: dr[1] }, true);

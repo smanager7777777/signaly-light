@@ -1,0 +1,41 @@
+# Интернет по просьбе с настоящими службами (Свет-23) — только по ветке web-*; в релизы не входит: обычные проверки ходят к выдуманным (tests/fake-web.js). Ответы — строки WEB, читать глазами.
+name: web
+on:
+  push:
+    branches: ['web-*']
+permissions:
+  contents: read
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+  LLAMA: https://github.com/ggml-org/llama.cpp/releases/download/b13700/llama-b13700-bin
+jobs:
+  service:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node tests/web-real.mjs
+      - name: Из самой программы
+        run: |
+          npm i --no-save playwright@1 > /dev/null; node tools/build.mjs 0.0.2 > /dev/null; (cd windows && ONNXRUNTIME_NODE_INSTALL=skip npm ci > /dev/null 2>&1; node node_modules/electron/install.js)
+          node tests/web-real.mjs app windows/node_modules/electron/dist/electron.exe windows
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        m: ['unsloth/Qwen3.5-4B-GGUF Q4_K_M', 'unsloth/gemma-4-12B-it-qat-GGUF Q4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - env: { M: '${{ matrix.m }}' }
+        run: |
+          set -- $M; mkdir -p /tmp/l /tmp/m; curl -sSfL "$LLAMA-ubuntu-x64.tar.gz" | tar -xz -C /tmp/l
+          F=$(curl -sSfL "https://huggingface.co/api/models/$1/tree/main?recursive=true" | python3 -c "import json,sys; l=[x['path'] for x in json.load(sys.stdin) if x['path'].endswith('.gguf')]; print(next(iter([p for p in l if sys.argv[1].lower() in p.lower() and 'mmproj' not in p and 'mtp' not in p.lower()]), ''))" "$2")
+          curl -sSfL --retry 3 -o /tmp/m/model.gguf "https://huggingface.co/$1/resolve/main/$F"; echo "$1 / $F"; node tests/web-real.mjs model "$(dirname "$(find /tmp/l -name llama-server | head -1)")" /tmp/m/model.gguf 4
