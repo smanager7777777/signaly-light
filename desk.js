@@ -14,7 +14,7 @@
  */
 (function (root) {
   'use strict';
-  const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x), cl = (t, n) => String(t == null ? '' : t).replace(/[\u0000-\u001f<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n), okId = (v) => /^[\wа-яё.:-]{1,60}$/i.test(String(v || ''));
+  const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x), cl = (t, n) => String(t == null ? '' : t).replace(/[\u0000-\u001f<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n), okId = (v) => /^[\wа-яё.:~-]{1,60}$/i.test(String(v || ''));
   const LIVE = /^(wait|think|ready|say)$/, KEEP = 60, MANY = 12, LOST = 4500;
   // сколько может звучать текст: с запасом, чтобы телефоны не включили фильтр раньше времени, и с пределом, чтобы включили, если связь пропала
   const lasts = (t) => Math.round(4000 + String(t).length * 110);
@@ -28,7 +28,7 @@
     const lead = () => { const t = top(); return !!t && t.id === me; };
     function beat() { beatAt = now(); send(Object.assign({ t: 'desk', able: able(), got: log.slice(-12).map((q) => q.id) }, mine())); }
     // ---------- очередь ----------
-    const tell = (q) => event(Object.assign({ t: 'ask', id: q.id, from: q.from, st: q.st }, q.kind ? { kind: q.kind } : null, q.st === 'done' || q.st === 'drop' || q.kind ? { text: q.text, say: q.say || '' } : null));
+    const tell = (q) => event(Object.assign({ t: 'ask', id: q.id, from: q.from, st: q.st, text: q.text }, q.kind ? { kind: q.kind } : null, q.st === 'done' || q.st === 'drop' || q.kind ? { say: q.say || '' } : null));
     function put(q, st, x) { Object.assign(q, { st }, x); tell(q); changed(); }
     function ask(x) {
       x = isObj(x) ? x : {}; const text = cl(x.text, 400), from = cl(x.from, 40) || 'игрок', id = okId(x.id) ? String(x.id) : me.slice(0, 8) + '-' + now().toString(36) + (n++); if (!text) return { bad: 'Пустой вопрос' }; if (!conf.on && !top()) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' };
