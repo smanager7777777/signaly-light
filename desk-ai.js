@@ -5,6 +5,7 @@
  * Отвечает игрокам вслух: по записям своей памяти и из общих знаний. О корабле, людях и событиях игры, чего в записях нет, не выдумывает — «нет данных»: тогда звучит готовая фраза (DENY), а вопрос видит мастер.
  * Светом, музыкой и системами не управляет: в ответе им просто нет места.
  * body({text, from, hist: [{q, a}], mem: [строки], extra: [вспомнилось]}, {name, own — характер, from, to}) → тело запроса; read(ответ модели, c) → {kind: 'say' | 'no' | 'alarm', say} | null
+ * nowOf(фраза, показатели — из game.js, view().gauges) → [строки]: спросили о состоянии систем — что с ними прямо сейчас (сообщил центр игры); идут вместе с «вспомнилось»
  * alarm(фраза) → '' или готовые слова: похоже на настоящую беду — роль прекращается, мастер видит вопрос первым
  */
 (function (root) {
@@ -35,9 +36,16 @@ ${c.own ? 'Твоя роль и характер: ' + c.own : 'Говоришь 
     let t = ''; try { t = r.choices[0].message.content; } catch (e) { return null; } const k = conf(c), g = (w) => { const m = new RegExp('(?:^|\\n)' + w + ': ?([^\\n]*)').exec(t); return m ? m[1].trim() : ''; }; if (/^нет данных/.test(g('вид')) || /^(доступ ограничен|у меня нет (таких )?данных|нет данных)[.!]?$/i.test(g('ответ'))) return { kind: 'no', say: DENY };
     const say = ChatAi.fit(g('ответ'), k.from, k.to); return say && /[а-яё]/i.test(say) ? { kind: 'say', say } : null;
   }
+  const ASKS = /слома|полом|неисправ|повреж|ремонт|почин|чинит|исправн|работа[ею]т|систем|состояни|статус|прогресс|авари|сбо[йяею]/i, stem = (w) => w.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]/g, '').slice(0, 6);
+  function nowOf(t, l) {
+    l = (Array.isArray(l) ? l : []).filter((g) => g && g.name && (g.s || g.v != null)); const words = String(t || '').split(/\s+/).map(stem).filter((w) => w.length > 3), own = l.filter((g) => g.kind === 'sys' && g.name.split(/\s+/).map(stem).some((w) => w.length > 3 && words.includes(w))), all = ASKS.test(t || ''); if (!own.length && !all) return [];
+    const sys = own.length ? own : l.filter((g) => g.kind === 'sys' && g.s !== 'closed'), of = (f) => sys.filter(f).map((g) => g.name).join(', '), out = [], put = (k, v) => { if (v) out.push(cl('прямо сейчас ' + k + ': ' + v, 200)); };
+    put('срочно сломано', of((g) => g.s === 'broken' && g.u)); put('сломано, требует ремонта', of((g) => g.s === 'broken' && !g.u)); put('работает, но ремонт не закончен', of((g) => g.s === 'repair')); put('работает исправно', of((g) => g.s === 'work')); if (own.length) put('ещё закрыто', of((g) => g.s === 'closed'));
+    const tot = l.find((g) => g.kind === 'total' && g.v != null); if (tot && !own.length) put('выполнено работ этого цикла', Math.round(tot.v) + ' процентов'); return out;
+  }
   const alarm = (t) => { const k = ChatAi.alarm(t); return !k ? '' : k === 'life' ? LIFE : REAL; };
   // голос готовит эти слова заранее
-  const DeskAi = { DENY, REAL, LIFE, conf, system, messages, grammar, body, head, read, alarm, common: () => [...new Set([DENY, REAL, LIFE].flatMap(ChatAi.parts))] };
+  const DeskAi = { DENY, REAL, LIFE, conf, system, messages, grammar, body, head, read, nowOf, alarm, common: () => [...new Set([DENY, REAL, LIFE].flatMap(ChatAi.parts))] };
   if (typeof module !== 'undefined' && module.exports) module.exports = DeskAi;
   else root.DeskAi = DeskAi;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
