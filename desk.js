@@ -7,6 +7,7 @@
  *   {ask({id, from, text}) → {id, place} | {bad}, reply(id, слова), drop(id), cut() — замолчать и очистить очередь, set({on, only, pin, wait}), hear(сосед), tick(), view(), saved(), hist()}
  *   Вопрос: {id, from, text, at, st: 'wait' | 'think' | 'ready' | 'say' | 'done' | 'late' | 'drop' | 'fail', kind: 'say' | 'no' | 'alarm', say, more — что добавил мастер, seen}
  *   Отвечает по одному, по порядку; пока звучит один ответ, следующий уже считается. Настоящая беда и слова мастера — вне очереди. От одного человека ждёт один вопрос: новый заменяет прежний. Ждал дольше LATE — не отвечает: разговор ушёл.
+ *   busy(мс) — сейчас вслух говорит корабль (центр: терминал читает объявление): обдумывать, но не начинать; беда и слова мастера не ждут. 0 — кончил.
  *   kind 'no' — ответа в записях нет: звучит «Доступ ограничен», вопрос остаётся у мастера открытым, пока тот не ответит или не уберёт.
  * Несколько ноутбуков: отвечает один — закреплённый (pin), иначе с меньшим id; остальные передают ему вопросы своих микрофонов и ждут, пока он их не возьмёт; пропал — отвечает следующий.
  * События центру: {t: 'say', on: true, id, from, text, max — не дольше, мс} — ассистент заговорил (телефоны выключают фильтр речи), повторяется каждые 2 с; {t: 'say', on: false, id}; {t: 'ask', id, from, st, kind, text?, say?} — что с вопросом.
@@ -19,7 +20,7 @@
   const lasts = (t) => Math.round(4000 + String(t).length * 110);
   function createDesk(o) {
     const now = o.now || (() => Date.now()), me = String(o.id), LATE = o.LATE || 90000, was = isObj(o.saved) ? o.saved : {}, changed = o.changed || (() => {}), send = o.send || (() => {}), event = o.event || (() => {});
-    const conf = { on: !!was.on, only: was.only !== false, pin: !!was.pin, wait: Math.min(30, Math.max(0, was.wait | 0)) }; let log = (Array.isArray(was.log) ? was.log : []).filter((q) => isObj(q) && okId(q.id)).slice(-KEEP).map((q) => Object.assign({}, q, { st: LIVE.test(q.st) ? 'late' : q.st })), n = 0, talking = null, beatAt = -1e15, saidAt = 0;
+    const conf = { on: !!was.on, only: was.only !== false, pin: !!was.pin, wait: Math.min(30, Math.max(0, was.wait | 0)) }; let log = (Array.isArray(was.log) ? was.log : []).filter((q) => isObj(q) && okId(q.id)).slice(-KEEP).map((q) => Object.assign({}, q, { st: LIVE.test(q.st) ? 'late' : q.st })), n = 0, talking = null, mute = 0, beatAt = -1e15, saidAt = 0;
     const near = new Map(), out = new Map(), find = (id) => log.find((q) => q.id === id), alive = (p) => now() - p.seen < LOST;
     // ---------- кто отвечает ----------
     const mine = () => ({ id: me, name: cl(o.name ? o.name() : '', 40), pin: conf.pin }), able = () => conf.on && o.ready() !== false;
@@ -30,7 +31,7 @@
     const tell = (q) => event(Object.assign({ t: 'ask', id: q.id, from: q.from, st: q.st }, q.kind ? { kind: q.kind } : null, q.st === 'done' || q.st === 'drop' || q.kind ? { text: q.text, say: q.say || '' } : null));
     function put(q, st, x) { Object.assign(q, { st }, x); tell(q); changed(); }
     function ask(x) {
-      x = isObj(x) ? x : {}; const text = cl(x.text, 300), from = cl(x.from, 40) || 'игрок', id = okId(x.id) ? String(x.id) : me.slice(0, 8) + '-' + now().toString(36) + (n++); if (!text) return { bad: 'Пустой вопрос' }; if (!conf.on && !top()) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' };
+      x = isObj(x) ? x : {}; const text = cl(x.text, 400), from = cl(x.from, 40) || 'игрок', id = okId(x.id) ? String(x.id) : me.slice(0, 8) + '-' + now().toString(36) + (n++); if (!text) return { bad: 'Пустой вопрос' }; if (!conf.on && !top()) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' };
       if (!lead()) { const t = top(); if (!t) return { bad: 'Отвечать некому: ни на одном ноутбуке нет моделей для беседы' }; out.set(id, { id, from, text, at: now(), sent: -1e15 }); pass(); return { id, place: 0, by: t.name }; }
       return take({ id, from, text });
     }
@@ -50,7 +51,7 @@
     const voice = () => { if (!talking) return; saidAt = now(); event({ t: 'say', on: true, id: talking.id, from: talking.q.from, text: talking.text, max: Math.max(3000, talking.at + talking.max - now()) }); };
     function go() {
       if (!conf.on) return; const t = now(); log.forEach((q) => { if (q.st === 'wait' && t - q.at > LATE) put(q, 'late', { open: false }); });
-      if (!talking) { const m = log.find((q) => q.add), r = order(log.filter((q) => q.st === 'ready' && !(q.hold > t)))[0]; if (m && !(r && r.kind === 'alarm')) { const text = m.add; m.add = ''; say(m, text, true); } else if (r) say(r, r.say); }
+      if (!talking) { const m = log.find((q) => q.add), r = order(log.filter((q) => q.st === 'ready' && !(q.hold > t)))[0]; if (r && r.kind !== 'alarm' && !m && t < mute) { /* говорит корабль — подождём */ } else if (m && !(r && r.kind === 'alarm')) { const text = m.add; m.add = ''; say(m, text, true); } else if (r) say(r, r.say); }
       if (!log.some((q) => q.st === 'think') && log.filter((q) => q.st === 'ready').length < 2) { const w = log.find((q) => q.st === 'wait'); if (w && able()) think(w); }
     }
     // ---------- соседи ----------
@@ -60,17 +61,18 @@
       if (m.t === 'desk-ask' && m.to === me && isObj(m.ask) && lead()) { ask(m.ask); beat(); }
     }
     const api = {
-      ask, hear, lead, get on() { return conf.on; }, get conf() { return Object.assign({}, conf); }, get talking() { return talking && talking.id; },
+      ask, hear, lead, get on() { return conf.on; }, get able() { return o.ready() !== false; }, get conf() { return Object.assign({}, conf); }, get talking() { return talking && talking.id; },
       // слова мастера — голосом ассистента, сразу после того, что звучит сейчас; без вопроса (id нет) — просто сказать
       reply(id, text) { text = cl(text, 600); if (!text) return { bad: 'Пустой ответ' }; if (!conf.on) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' }; let q = id && find(id); if (!q) { q = { id: me.slice(0, 8) + '-m' + now().toString(36) + (n++), from: 'мастер', text: '', at: now(), st: 'done', kind: 'say', say: '' }; log = log.concat(q).slice(-KEEP); } if (q.st === 'ready' && q.kind === 'no') { q.kind = 'say'; q.say = text; q.hold = 0; q.open = false; q.more = text; tell(q); } else { q.add = text; q.more = text; q.open = false; } changed(); go(); return { id: q.id }; },
-      drop(id) { const q = find(id); if (!q) return; if (q.st === 'say') { api.cut(true); return; } q.open = false; q.hold = 0; if (LIVE.test(q.st)) put(q, 'drop'); else { q.seen = true; changed(); } go(); },
+      busy(ms) { mute = ms > 0 ? now() + Math.min(600000, +ms) : 0; changed(); go(); },
+      drop(id) { out.delete(id); const q = find(id); if (!q) return; if (q.st === 'say') { api.cut(true); return; } q.open = false; q.hold = 0; if (LIVE.test(q.st)) put(q, 'drop'); else { q.seen = true; changed(); } go(); },
       // замолчать: one — только то, что звучит сейчас
       cut(one) { if (!one) log.forEach((q) => { q.add = ''; if (/^(wait|think|ready)$/.test(q.st)) put(q, 'drop', { open: false }); }); if (talking) { talking.cut = true; if (o.hush) o.hush(); const t = talking; if (t.end) t.end(); } },
       set(x) { x = isObj(x) ? x : {}; const up = conf.on; ['on', 'only', 'pin'].forEach((k) => { if (x[k] != null) conf[k] = !!x[k]; }); if (x.wait != null) conf.wait = Math.min(30, Math.max(0, Math.round(+x.wait) || 0)); if (up && !conf.on) { api.cut(); out.clear(); } beat(); changed(); go(); },
       clear() { log = log.filter((q) => LIVE.test(q.st)); changed(); },
-      tick() { const t = now(); if (talking && t - saidAt > 2000) voice(); if (talking && t - talking.at > talking.max + 20000 && talking.end) talking.end(); /* звук так и не кончился — не молчать же до конца игры */ if (conf.on && t - beatAt > 1000) beat(); near.forEach((p, id) => { if (t - p.seen > 60000) near.delete(id); }); pass(); go(); },
+      tick() { const t = now(); if (talking && t - saidAt > 2000) voice(); if (talking && t - talking.at > talking.max + 20000 && talking.end) talking.end(); /* звук так и не кончился — не молчать же до конца игры */ if (conf.on && t - beatAt > 1000) beat(); near.forEach((p, id) => { if (t - p.seen > 60000) near.delete(id); }); if (mute && mute <= now()) { mute = 0; changed(); } pass(); go(); },
       hist: () => log.filter((q) => q.st === 'done' && q.say && q.text && now() - q.at < 5 * 60000).slice(-4).map((q) => ({ q: q.text, a: q.more || q.say, no: q.kind === 'no' && !q.more })),
-      view() { const t = top(); return { on: conf.on, only: conf.only, pin: conf.pin, wait: conf.wait, lead: lead(), by: t ? t.name : '', able: o.ready() !== false, say: talking ? { id: talking.id, text: talking.text } : null, line: log.filter((q) => /^(wait|think|ready)$/.test(q.st)).length, sent: out.size, log: log.slice(-14).map((q) => ({ id: q.id, from: q.from, text: q.text, at: q.at, st: q.st, kind: q.kind || '', say: q.say || '', more: q.more || '', open: !!q.open && !q.seen, err: q.err || '' })) }; },
+      view() { const t = top(); return { on: conf.on, only: conf.only, pin: conf.pin, wait: conf.wait, lead: lead(), by: t ? t.name : '', able: o.ready() !== false, say: talking ? { id: talking.id, text: talking.text } : null, busy: mute > now(), line: log.filter((q) => /^(wait|think|ready)$/.test(q.st)).length, sent: out.size, log: log.slice(-14).map((q) => ({ id: q.id, from: q.from, text: q.text, at: q.at, st: q.st, kind: q.kind || '', say: q.say || '', more: q.more || '', open: !!q.open && !q.seen, err: q.err || '' })) }; },
       saved: () => Object.assign({}, conf, { log: log.slice(-KEEP).map((q) => ({ id: q.id, from: q.from, text: q.text, at: q.at, st: q.st, kind: q.kind, say: q.say, more: q.more, open: q.open && !q.seen })) }),
     };
     return api;

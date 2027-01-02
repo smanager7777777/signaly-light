@@ -26,7 +26,7 @@ ${c.own ? 'Твоя роль и характер: ' + c.own : 'Говоришь 
   function messages(q, c) {
     c = conf(c); const l = (q.mem || []).map((x) => cl(x, 200)).filter(Boolean), m = [{ role: 'system', content: system(c) + '\n\nЗаписи — всё, что тебе известно об этом месте и людях:\n' + (l.length ? l.map((x) => '— ' + x).join('\n') : '— записей нет') }];
     EX.forEach((e) => m.push({ role: 'user', content: '«' + e[0] + '»' }, { role: 'assistant', content: two(e[1], e[2]) })); (q.hist || []).slice(-4).forEach((h) => { if (h && h.q && h.a) m.push({ role: 'user', content: '«' + cl(h.q, 300) + '»' }, { role: 'assistant', content: two(h.no ? 'нет данных' : 'ответ', cl(h.a, 600)) }); });
-    const ex = (q.extra || []).map((x) => cl(x, 200)).filter(Boolean); m.push({ role: 'user', content: (ex.length ? '[ещё из записей: ' + ex.join('; ') + ']\n' : '') + '«' + cl(q.text, 300) + '»' }); return m;
+    const ex = (q.extra || []).map((x) => cl(x, 200)).filter(Boolean); m.push({ role: 'user', content: (ex.length ? '[ещё из записей: ' + ex.join('; ') + ']\n' : '') + '«' + cl(q.text, 400) + '»' }); return m;
   }
   const grammar = (c) => ['root ::= "вид: " ( "ответ\\nответ: " say | "нет данных\\nответ: Доступ ограничен." )', 'say ::= [А-ЯЁ«] ch{' + Math.max(1, Math.min(200, c.from - 2)) + ',} end', 'ch ::= [а-яёА-ЯЁ0-9 ,.;:!?«»—…-]', 'end ::= [.!?…]'].join('\n');
   const body = (q, c) => { const k = conf(c); return { messages: messages(q, k), temperature: 0.6, top_p: 0.9, min_p: 0.05, max_tokens: Math.round(k.to / 2.2) + 60, cache_prompt: true, chat_template_kwargs: { enable_thinking: false }, grammar: grammar(k) }; };

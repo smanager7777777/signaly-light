@@ -21,7 +21,7 @@
   'use strict';
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x), isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c || ''));
   const num = (v, a, b, d) => (v !== null && v !== '' && typeof v !== 'boolean' && isFinite(v) ? clamp(Math.round(+v), a, b) : d), text = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, n), isKey = (v) => /^[\wа-яё.:-]{1,40}$/i.test(String(v || ''));
-  const STATES = { work: 'работает', repair: 'ремонтируется', broken: 'требует ремонта', closed: 'не открыта' }, KINDS = { sys: 'Система', total: 'Общий прогресс', hero: 'Прогресс персонажа' };
+  const STATES = { work: 'работает', repair: 'ремонтировалась', broken: 'требует ремонта', closed: 'не открыта' }, KINDS = { sys: 'Система', total: 'Общий прогресс', hero: 'Прогресс персонажа' };
   const COLORS = { work: '#00C853', repair: '#FFB000', broken: '#FF1414', closed: '#2E3138' }, BLINK = { slow: [1600, 'Медленно'], mid: [1000, 'Обычно'], fast: [600, 'Быстро'] };
   const LIMIT = { gauges: 40, zones: 32, moments: 40, ranges: 100 }, SETTLE = 450, LOST = 4500, BEAT = 1000, uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
