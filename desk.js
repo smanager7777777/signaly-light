@@ -7,6 +7,7 @@
  *   {ask({id, from, text}) → {id, place} | {bad}, reply(id, слова), drop(id), cut() — замолчать и очистить очередь, set({on, only, pin, wait}), hear(сосед), tick(), view(), saved(), hist()}
  *   Вопрос: {id, from, text, at, st: 'wait' | 'think' | 'ready' | 'say' | 'done' | 'late' | 'drop' | 'fail', kind: 'say' | 'no' | 'alarm', say, more — что добавил мастер, seen}
  *   Отвечает по одному, по порядку; пока звучит один ответ, следующий уже считается. Настоящая беда и слова мастера — вне очереди. От одного человека ждёт один вопрос: новый заменяет прежний. Ждал дольше LATE — не отвечает: разговор ушёл.
+ *   report() → что с вопросами центра (после обрыва связи — сказать ещё раз); far у вопроса — спросил центр, повтор с тем же id — не новый вопрос: центру ещё раз сказано, что с ним
  *   busy(мс) — сейчас вслух говорит корабль (центр: терминал читает объявление): обдумывать, но не начинать; беда и слова мастера не ждут. 0 — кончил.
  *   kind 'no' — ответа в записях нет: звучит «Доступ ограничен», вопрос остаётся у мастера открытым, пока тот не ответит или не уберёт.
  * Несколько ноутбуков: отвечает один — закреплённый (pin), иначе с меньшим id; остальные передают ему вопросы своих микрофонов и ждут, пока он их не возьмёт; пропал — отвечает следующий.
@@ -28,16 +29,17 @@
     const lead = () => { const t = top(); return !!t && t.id === me; };
     function beat() { beatAt = now(); send(Object.assign({ t: 'desk', able: able(), got: log.slice(-12).map((q) => q.id) }, mine())); }
     // ---------- очередь ----------
-    const tell = (q) => event(Object.assign({ t: 'ask', id: q.id, from: q.from, st: q.st, text: q.text }, q.kind ? { kind: q.kind } : null, q.st === 'done' || q.st === 'drop' || q.kind ? { say: q.say || '' } : null));
+    const line = (q, again) => Object.assign({ t: 'ask', id: q.id, from: q.from, st: q.st, text: q.text }, again ? { again: true } : null, q.kind ? { kind: q.kind } : null, q.st === 'done' || q.st === 'drop' || q.kind ? { say: q.say || '' } : null), tell = (q, again) => event(line(q, again));
     function put(q, st, x) { Object.assign(q, { st }, x); tell(q); changed(); }
     function ask(x) {
-      x = isObj(x) ? x : {}; const text = cl(x.text, 400), from = cl(x.from, 40) || 'игрок', id = okId(x.id) ? String(x.id) : me.slice(0, 8) + '-' + now().toString(36) + (n++); if (!text) return { bad: 'Пустой вопрос' }; if (!conf.on && !top()) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' };
-      if (!lead()) { const t = top(); if (!t) return { bad: 'Отвечать некому: ни на одном ноутбуке нет моделей для беседы' }; out.set(id, { id, from, text, at: now(), sent: -1e15 }); pass(); return { id, place: 0, by: t.name }; }
-      return take({ id, from, text });
+      x = isObj(x) ? x : {}; const far = !!x.far, text = cl(x.text, 400), from = cl(x.from, 40) || 'игрок', id = okId(x.id) ? String(x.id) : me.slice(0, 8) + '-' + now().toString(36) + (n++); if (!text) return { bad: 'Пустой вопрос' }; if (!conf.on && !top()) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' };
+      const had = find(id); if (had) { if (far) tell(had, true); /* центр спросил ещё раз — прежний ответ до него не дошёл */ return { id, place: 0 }; }
+      if (!lead()) { const t = top(); if (!t) return { bad: 'Отвечать некому: ни на одном ноутбуке нет моделей для беседы' }; out.set(id, { id, from, text, far, at: now(), sent: -1e15 }); pass(); return { id, place: 0, by: t.name }; }
+      return take({ id, from, text, far });
     }
-    function take({ id, from, text }) {
+    function take({ id, from, text, far }) {
       const old = find(id); if (old) return { id, place: 0 }; const wait = log.filter((q) => q.st === 'wait' || q.st === 'think' || q.st === 'ready'), twin = wait.find((q) => q.from === from && q.st === 'wait'); if (twin) put(twin, 'drop'); else if (wait.length >= MANY) return { bad: 'Слишком много вопросов — спросите чуть позже' };
-      const q = { id, from, text, at: now(), st: 'wait' }, al = o.alarm ? o.alarm(text) : ''; if (al) Object.assign(q, { st: 'ready', kind: 'alarm', say: al, open: true }); log = log.concat(q).slice(-KEEP); tell(q); changed(); go(); return { id, place: wait.length + (talking ? 1 : 0) };
+      const q = { id, from, text, far: !!far, at: now(), st: 'wait' }, al = o.alarm ? o.alarm(text) : ''; if (al) Object.assign(q, { st: 'ready', kind: 'alarm', say: al, open: true }); log = log.concat(q).slice(-KEEP); tell(q); changed(); go(); return { id, place: wait.length + (talking ? 1 : 0) };
     }
     // готовые — по порядку; беда и слова мастера — первыми
     const order = (l) => l.sort((a, b) => (b.kind === 'alarm') - (a.kind === 'alarm') || (b.more ? 1 : 0) - (a.more ? 1 : 0) || a.at - b.at);
@@ -55,12 +57,14 @@
       if (!log.some((q) => q.st === 'think') && log.filter((q) => q.st === 'ready').length < 2) { const w = log.find((q) => q.st === 'wait'); if (w && able()) think(w); }
     }
     // ---------- соседи ----------
-    function pass() { const t = top(), at = now(); out.forEach((x, id) => { if (at - x.at > LATE) { out.delete(id); return; } if (t && t.id === me) { out.delete(id); take(x); return; } if (t && at - x.sent > 900) { x.sent = at; send({ t: 'desk-ask', id: me, to: t.id, ask: { id: x.id, from: x.from, text: x.text } }); } }); }
+    function pass() { const t = top(), at = now(); out.forEach((x, id) => { if (at - x.at > LATE) { out.delete(id); return; } if (t && t.id === me) { out.delete(id); take(x); return; } if (t && at - x.sent > 900) { x.sent = at; send({ t: 'desk-ask', id: me, to: t.id, ask: { id: x.id, from: x.from, text: x.text, far: x.far } }); } }); }
     function hear(m) {
       if (!isObj(m) || !okId(m.id) || m.id === me) return; if (m.t === 'desk') { const was2 = (top() || {}).id; near.set(String(m.id), { id: String(m.id), name: cl(m.name, 40) || 'ноутбук', able: !!m.able, pin: !!m.pin, seen: now() }); const got = new Set(Array.isArray(m.got) ? m.got : []); if ((top() || {}).id === String(m.id)) out.forEach((x, id) => { if (got.has(id)) out.delete(id); }); if (was2 !== (top() || {}).id) changed(); }
-      if (m.t === 'desk-ask' && m.to === me && isObj(m.ask) && lead()) { ask(m.ask); beat(); }
+      if (m.t === 'desk-ask' && m.to === me && isObj(m.ask) && lead()) { if (!find(String(m.ask.id))) ask(m.ask); beat(); }
     }
     const api = {
+      // связь с центром вернулась: что стало с его вопросами, пока её не было (последние пять минут)
+      report: () => log.filter((q) => q.far && now() - q.at < 300000).map((q) => line(q, true)),
       ask, hear, lead, get on() { return conf.on; }, get able() { return o.ready() !== false; }, get conf() { return Object.assign({}, conf); }, get talking() { return talking && talking.id; },
       // слова мастера — голосом ассистента, сразу после того, что звучит сейчас; без вопроса (id нет) — просто сказать
       reply(id, text) { text = cl(text, 600); if (!text) return { bad: 'Пустой ответ' }; if (!conf.on) return { bad: 'Ассистент на игре выключен — включите его на экране «Игра»' }; let q = id && find(id); if (!q) { q = { id: me.slice(0, 8) + '-m' + now().toString(36) + (n++), from: 'мастер', text: '', at: now(), st: 'done', kind: 'say', say: '' }; log = log.concat(q).slice(-KEEP); } if (q.st === 'ready' && q.kind === 'no') { q.kind = 'say'; q.say = text; q.hold = 0; q.open = false; q.more = text; tell(q); } else { q.add = text; q.more = text; q.open = false; } changed(); go(); return { id: q.id }; },
