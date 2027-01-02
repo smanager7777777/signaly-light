@@ -68,6 +68,7 @@
       "shared.js",
       "desk.js",
       "desk-ai.js",
+      "desk-know.js",
       "mem-file.js",
       "analyze.js",
       "score.js",

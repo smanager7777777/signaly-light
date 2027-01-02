@@ -89,6 +89,9 @@
   // пример без голоса: «слоги» фразы на три секунды
   function demo() { const lv = new Float32Array(330), S = [[10, 14, 0.8], [28, 12, 1], [44, 16, 0.7], [66, 20, 0.95], [100, 12, 0.6], [116, 14, 1], [134, 12, 0.75], [152, 26, 0.9], [200, 14, 0.7], [218, 12, 1], [234, 14, 0.8], [252, 40, 0.85]]; S.forEach(([a, l, v]) => { for (let i = 0; i < l; i++) lv[a + i] = v * Math.sin(Math.PI * Math.pow((i + 1) / (l + 1), 0.6)); }); return { hz: HZ, lv, hits: hits0(lv), ms: 3300 }; }
 
+  // то же на sec секунд: слоги и паузы разные каждый раз
+  function murmur(sec, rnd) { rnd = rnd || Math.random; const n = Math.round(sec * 100), lv = new Float32Array(n + 30); for (let i = 8; i < n - 12;) { const l = 10 + Math.floor(rnd() * 16), v = 0.55 + rnd() * 0.45; for (let j = 0; j < l && i + j < n; j++) lv[i + j] = v * Math.sin(Math.PI * Math.pow((j + 1) / (l + 1), 0.6)); i += l + 2 + Math.floor(rnd() * (rnd() < 0.2 ? 34 : 9)); } return { hz: HZ, lv, hits: hits0(lv), ms: n * 10 }; }
+
   // ---------- вместе: хранение, вывод, правка голосом, экран ----------
   function create(o) {
     let cfg = norm(o.store.get('speech', {})), dev = 'own', turn = 0, box = null, head = null, U = null; const keep = () => { o.store.set('speech', cfg); layer.set(cfg); if (!cfg.on) { turn++; layer.cut(); } draw(); }, put = (x) => { cfg = norm(Object.assign({}, cfg, x)); keep(); };
@@ -97,6 +100,8 @@
       layer, get cfg() { return cfg; }, put, prepare() { if (cfg.on) o.over.prepare().catch(() => {}); },
       begin(x) { if (!cfg.on && !(x && x.test)) return 0; o.over.begin(); layer.begin(x); return ++turn; },
       sound(a, pos, d, id) { if (id && id !== turn) return; dev = cfg.d[d] != null ? d : 'own'; const env = () => (a.env ? (typeof a.env === 'string' ? unpack(a.env) : a.env) : envelope(a.pcm, a.sr)); layer.sound(env(), pos); if (a.end === false) a.on(() => { if (!id || id === turn) layer.grow(env()); }); }, end(id) { if (id === turn) layer.end(); }, cut() { turn++; layer.cut(); },
+      // горит, как при речи, но звука нет (ассистент на игре: вопрос прошёл); кто-то говорит — не мешать
+      glow(sec) { if (layer.state.open || layer.state.playing) return false; const t0 = Date.now(), id = api.begin({ mood: 'calm' }); if (!id) return false; layer.sound(murmur(sec), () => Date.now() - t0); setTimeout(() => api.end(id), Math.max(0, sec * 1000 - 200)); return true; },
       demo() { const t0 = Date.now(); api.begin({ mood: 'joy', test: true }); layer.sound(demo(), () => Date.now() - t0); layer.end(); }, change, show(b, ui, h) { box = b; U = ui; head = h; draw(); }, title: () => 'Речь светом на ленте: ' + (cfg.on ? VIEWS[cfg.view][0].toLowerCase() : 'выключена'),
     };
     function change(x) {
@@ -136,7 +141,7 @@
     return api;
   }
 
-  const VoiceLight = { envelope, pack: Wave.pack, unpack, mood, MOODS, VIEWS, WHERE, PARTS, DEF, norm, colorOf, createLayer, create, demo };
+  const VoiceLight = { envelope, pack: Wave.pack, unpack, mood, MOODS, VIEWS, WHERE, PARTS, DEF, norm, colorOf, createLayer, create, demo, murmur };
   if (typeof module !== 'undefined' && module.exports) module.exports = VoiceLight;
   else root.VoiceLight = VoiceLight;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

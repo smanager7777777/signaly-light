@@ -4,7 +4,7 @@
  *
  * Отвечает игрокам вслух: по записям своей памяти и из общих знаний. О корабле, людях и событиях игры, чего в записях нет, не выдумывает — «нет данных»: тогда звучит готовая фраза (DENY), а вопрос видит мастер.
  * Светом, музыкой и системами не управляет: в ответе им просто нет места.
- * body({text, from, hist: [{q, a}], mem: [строки], extra: [вспомнилось]}, {name, own — характер, from, to}) → тело запроса; read(ответ модели, c) → {kind: 'say' | 'no' | 'alarm', say} | null
+ * body({text, from, hist: [{q, a}], mem: [строки], extra: [вспомнилось], facts — данные игры, way — в каком виде ответить (desk-know.js), said — что он же объявил вслух}, {name, own — характер, from, to}) → тело запроса; read(ответ модели, c) → {kind: 'say' | 'no' | 'alarm', say} | null
  * nowOf(фраза, показатели — из game.js, view().gauges) → [строки]: спросили о состоянии систем — что с ними прямо сейчас (сообщил центр игры); идут вместе с «вспомнилось»
  * alarm(фраза) → '' или готовые слова: похоже на настоящую беду — роль прекращается, мастер видит вопрос первым
  */
@@ -27,7 +27,8 @@ ${c.own ? 'Твоя роль и характер: ' + c.own : 'Говоришь 
   function messages(q, c) {
     c = conf(c); const l = (q.mem || []).map((x) => cl(x, 200)).filter(Boolean), m = [{ role: 'system', content: system(c) + '\n\nЗаписи — всё, что тебе известно об этом месте и людях:\n' + (l.length ? l.map((x) => '— ' + x).join('\n') : '— записей нет') }];
     EX.forEach((e) => m.push({ role: 'user', content: '«' + e[0] + '»' }, { role: 'assistant', content: two(e[1], e[2]) })); (q.hist || []).slice(-4).forEach((h) => { if (h && h.q && h.a) m.push({ role: 'user', content: '«' + cl(h.q, 300) + '»' }, { role: 'assistant', content: two(h.no ? 'нет данных' : 'ответ', cl(h.a, 600)) }); });
-    const ex = (q.extra || []).map((x) => cl(x, 200)).filter(Boolean); m.push({ role: 'user', content: (ex.length ? '[ещё из записей: ' + ex.join('; ') + ']\n' : '') + '«' + cl(q.text, 400) + '»' }); return m;
+    const part = (k, l, n) => { l = (l || []).map((x) => cl(x, n)).filter(Boolean); return l.length ? '[' + k + ': ' + l.join('; ') + ']\n' : ''; };
+    m.push({ role: 'user', content: part('недавно ты объявил вслух, не противоречь этому', q.said, 300) + part('ещё из записей', q.extra, 200) + part('данные прямо сейчас', q.facts, 220) + part('как ответить', q.way ? [q.way] : [], 300) + '«' + cl(q.text, 400) + '»' }); return m;
   }
   const grammar = (c) => ['root ::= "вид: " ( "ответ\\nответ: " say | "нет данных\\nответ: Доступ ограничен." )', 'say ::= [А-ЯЁ«] ch{' + Math.max(1, Math.min(200, c.from - 2)) + ',} end', 'ch ::= [а-яёА-ЯЁ0-9 ,.;:!?«»—…-]', 'end ::= [.!?…]'].join('\n');
   const body = (q, c) => { const k = conf(c); return { messages: messages(q, k), temperature: 0.6, top_p: 0.9, min_p: 0.05, max_tokens: Math.round(k.to / 2.2) + 60, cache_prompt: true, chat_template_kwargs: { enable_thinking: false }, grammar: grammar(k) }; };

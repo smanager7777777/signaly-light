@@ -22,5 +22,6 @@ windows/assist.js
 windows/shared.js
 windows/desk.js
 windows/desk-ai.js
+windows/desk-know.js
 windows/web-ask.js
 windows/game.js

@@ -619,7 +619,7 @@
     const voice = root.Voice ? root.Voice.create({ Host, api: voiceApi, store, models, tip, speak }) : null; if (voice) { $('voice').onclick = () => (voice.isOpen() && voice.state.mode !== 'idle' && voice.state.mode !== 'always' ? voice.press() : voice.press()); } else $('voice').style.display = 'none';
     // ассистент на игре: вопросы и очередь — в программе (desk.js), звук — отсюда, через колонки этого ноутбука
     if (Host.desk && Host.game && speak) Host.desk.on(async (m) => {
-      if (m.ev === 'deskStop') { speak.stop(); return; } if (m.ev !== 'desk') return; let a = null; try { a = await speak.tell(root.ChatAi.parts(m.text), { mood: 'calm', desk: true }); if (a && a.done) await a.done; } catch (e) { a = null; }
+      if (m.ev === 'deskStop') { speak.stop(); return; } if (m.ev === 'deskGlow') { lamp.glow(m.sec); return; } if (m.ev !== 'desk') return; let a = null; try { a = await speak.tell(root.ChatAi.parts(m.text), { mood: 'calm', desk: true }); if (a && a.done) await a.done; } catch (e) { a = null; }
       if (!a) await new Promise((r) => setTimeout(r, 1200 + m.text.length * 55)); /* голоса нет — ответ на экране: дать прочитать */ Host.game.cmd('said', m.id).catch(() => {});
     });
     // настройки, одни на ноутбук и телефон (shared.js): правка с любой стороны доходит до другой за секунды, без связи — когда она появится
