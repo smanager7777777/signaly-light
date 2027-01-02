@@ -17,8 +17,8 @@ function create(o) {
   // что происходит в игре, центр говорит сам — только то, что можно знать всем (desk-know.js). Вопрос о ней: факты — отсюда, словами — модель; ошиблась или её нет — готовый ответ
   const know = Know.create({}), ask0 = (o.desk && o.desk.think) || (() => Promise.reject(new Error('нет моделей')));
   async function think(q) {
-    const k = know.ask(q), x = { id: q.id, text: q.text, from: q.from, far: q.far, hist: desk.hist(q), said: know.said(), game: k }; if (k && !k.model) return { kind: 'say', say: k.plain }; let r = null; try { r = await ask0(x); } catch (e) { if (!k) throw e; }
-    return k && (!r || r.kind !== 'say' || k.check(r.say)) ? { kind: 'say', say: k.plain } : r;
+    const k = know.ask(q), x = { id: q.id, text: q.text, from: q.from, far: q.far, hist: desk.hist(q), said: know.said(q.text), game: k }; if (k && !k.model) return { kind: 'say', say: k.plain }; let r = null; try { r = await ask0(x); } catch (e) { if (!k) throw e; }
+    if (k) { const s = r && r.kind === 'say' ? k.finish(r.say) : ''; return s ? Object.assign({}, r, { say: s }) : { kind: 'say', say: k.plain }; } return r && r.kind === 'say' ? Object.assign({}, r, { say: know.guard(r.say) }) : r;
   }
   // игрок спросил с телефона о своём задании: ответ — у него, сюда — только знак. Лента — как при речи, без звука; аварийный свет, мастер и тот, кто сейчас говорит, — главнее
   function own(m) { if (m.how === 'say') { if (desk.lead()) desk.phrase(m.text); return; } const v = brain.view(); if (m.how !== 'light' || !desk.quiet() || v.alarm || v.who === 'master' || (brain.on && !v.mine)) return; if (o.desk && o.desk.glow) o.desk.glow(Math.min(30, Math.max(1, +m.sec || 7))); }
